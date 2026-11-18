@@ -1,6 +1,10 @@
 import { App, normalizePath, TFile } from 'obsidian';
 import type { Editor } from 'obsidian';
 import type { ConversionDestination, OutputAsset } from '../../domain/recognition';
+import type {
+  ConversionHistory,
+  ConversionHistoryRecord,
+} from './conversion-history';
 
 function parentPath(path: string): string {
   const index = path.lastIndexOf('/');
@@ -13,7 +17,7 @@ function baseName(path: string): string {
 }
 
 export class ObsidianConversionWriter {
-  constructor(private app: App) {}
+  constructor(private app: App, private history?: ConversionHistory) {}
 
   plan(sourcePath: string): ConversionDestination {
     const parent = parentPath(sourcePath);
@@ -97,20 +101,36 @@ export class ObsidianConversionWriter {
 
     if (assets.length > 0) await this.writeAssets(destination, assets);
 
+    const historyDraft = this.history
+      ? await this.history.createDraft(
+        destination.notePath,
+        clean,
+        destination.idempotencyKey ?? '',
+      )
+      : null;
     const marker = destination.idempotencyKey
       ? `<!-- caelestia-ocr:${destination.idempotencyKey} -->`
       : '';
     const editor = this.editorFor(destination.notePath);
+    let operation: ConversionHistoryRecord | null = null;
     if (editor) {
       const current = editor.getValue();
-      const addition = this.insertion(current, clean, marker);
+      operation = historyDraft
+        ? this.history!.buildInsertion(current, historyDraft)
+        : null;
+      const addition = operation?.insertedText ?? this.insertion(current, clean, marker);
       const lines = current.split('\n');
       const line = Math.max(0, lines.length - 1);
       editor.replaceRange(addition, { line, ch: lines[line]?.length ?? 0 });
-      return;
+    } else {
+      await this.app.vault.process(file, (current) => {
+        operation = historyDraft
+          ? this.history!.buildInsertion(current, historyDraft)
+          : null;
+        return current + (operation?.insertedText ?? this.insertion(current, clean, marker));
+      });
     }
-
-    await this.app.vault.process(file, (current) => current + this.insertion(current, clean, marker));
+    if (operation && this.history) await this.history.record(operation);
   }
 
   private editorFor(notePath: string): Editor | null {

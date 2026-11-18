@@ -635,6 +635,59 @@ describe('host-driven sizing (no file-mutating resize handle)', () => {
     expect(surfaceManager.notifyStrokeEnd).toHaveBeenCalledTimes(1);
   });
 
+  it('uses Z+horizontal drag for embed zoom without starting or saving a stroke', async () => {
+    let activeSurface: unknown = null;
+    const surfaceManager = {
+      register: vi.fn(),
+      unregister: vi.fn(),
+      setActive: vi.fn((surface: unknown) => { activeSurface = surface; }),
+      getActive: vi.fn(() => activeSurface),
+      notifyStrokeStart: vi.fn(),
+      notifyStrokeEnd: vi.fn(),
+    } as any;
+    cleanup = await mountBlackboardEmbed(repo, embedEl, filePath, settings, surfaceManager);
+    const engineInstance = engineInstances.at(-1)!;
+    const drawingContainer = embedEl.querySelector('.blackboard-drawing-container') as HTMLElement;
+
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+    }));
+    const down = new PointerEvent('pointerdown', {
+      pointerId: 41,
+      pointerType: 'pen',
+      button: 0,
+      clientX: 50,
+      clientY: 60,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(down, 'target', { value: drawingContainer });
+    document.dispatchEvent(down);
+    document.dispatchEvent(new PointerEvent('pointermove', {
+      pointerId: 41,
+      pointerType: 'pen',
+      clientX: 90,
+      clientY: 60,
+      bubbles: true,
+      cancelable: true,
+    }));
+    document.dispatchEvent(new PointerEvent('pointerup', {
+      pointerId: 41,
+      pointerType: 'pen',
+      clientX: 90,
+      clientY: 60,
+      bubbles: true,
+      cancelable: true,
+    }));
+    document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', key: 'z', bubbles: true }));
+
+    expect(engineInstance.zoomAt).toHaveBeenCalledWith(expect.any(Number), 50, 60);
+    expect(engineInstance.beginStroke).not.toHaveBeenCalled();
+    expect(engineInstance.addPoint).not.toHaveBeenCalled();
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(surfaceManager.notifyStrokeStart).not.toHaveBeenCalled();
+  });
+
   it('binds the owning Markdown note to the exact embedded surface', async () => {
     const surfaceManager = { register: vi.fn(), unregister: vi.fn(), setActive: vi.fn(), notifyStrokeStart: vi.fn(), notifyStrokeEnd: vi.fn() } as any;
     const destination = vi.fn(() => 'Clases/Propietaria.md');

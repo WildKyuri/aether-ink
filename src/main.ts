@@ -1,4 +1,4 @@
-import { Plugin, Platform, TFile } from 'obsidian';
+import { Notice, Plugin, Platform, TFile } from 'obsidian';
 import type { WorkspaceLeaf } from 'obsidian';
 import type { PluginSettings } from './domain/entities';
 import { DEFAULT_PLUGIN_SETTINGS, DEFAULT_TOOL_STATE, validateSettings } from './domain/entities';
@@ -19,6 +19,10 @@ import { ConvertBlackboardUseCase } from './application/recognition/convert-blac
 import { SvgRegionExporter } from './infrastructure/recognition/region-svg-exporter';
 import { ObsidianConversionWriter } from './infrastructure/recognition/obsidian-output-writer';
 import { ConversionController } from './presentation/conversion-modals';
+import {
+  ConversionHistory,
+  type SerializedConversionHistory,
+} from './infrastructure/recognition/conversion-history';
 
 // Replaced by esbuild `define` (true in dev builds, false in production, where the
 // branch and the src/dev module behind it are eliminated from the bundle).
@@ -40,6 +44,9 @@ export default class BlackboardPlugin extends Plugin {
   private createDrawingUseCase!: CreateDrawingUseCase;
   private exportSvgUseCase!: ExportSvgUseCase;
   private conversionController!: ConversionController;
+  private conversionHistory!: ConversionHistory;
+  private loadedConversionHistory: unknown;
+  private pluginDataSaveQueue: Promise<void> = Promise.resolve();
   surfaceManager: SurfaceManager = new SurfaceManager();
   // Single source of truth for `.blackboard` stroke data, keyed by path. Every surface of a
   // file shares one canonical document so edits propagate across panes/embeds/canvas nodes,
@@ -64,16 +71,32 @@ export default class BlackboardPlugin extends Plugin {
     this.createDrawingUseCase = new CreateDrawingUseCase(this.repo);
     this.exportSvgUseCase = new ExportSvgUseCase(this.repo);
     const regionExporter = new SvgRegionExporter();
+    this.conversionHistory = new ConversionHistory(
+      this.app,
+      this.loadedConversionHistory,
+      () => this.savePluginData(),
+    );
     this.conversionController = new ConversionController(
       this.app,
       this.surfaceManager,
       null,
-      new ObsidianConversionWriter(this.app),
+      new ObsidianConversionWriter(this.app, this.conversionHistory),
       regionExporter,
       () => this.loadRecognitionUseCase(),
     );
 
-    this.registerView(VIEW_TYPE, (leaf) => new BlackboardView(leaf, this.settings, this.surfaceManager, this.toolManager, this.documentStore, this.repo));
+    this.registerView(VIEW_TYPE, (leaf) => new BlackboardView(
+      leaf,
+      this.settings,
+      this.surfaceManager,
+      this.toolManager,
+      this.documentStore,
+      this.repo,
+      {
+        undo: () => { void this.undoConversion(); },
+        redo: () => { void this.redoConversion(); },
+      },
+    ));
 
     // One floating toolbar per Obsidian window. A popout has its own document and viewport,
     // so sharing the main window's toolbar left the popout without controls and hid it when
@@ -188,6 +211,26 @@ export default class BlackboardPlugin extends Plugin {
         const view = this.app.workspace.getActiveViewOfType(BlackboardView);
         if (!view) return false;
         if (!checking) view.redo();
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'undo-conversion',
+      name: 'Deshacer última conversión',
+      checkCallback: (checking) => {
+        if (!this.conversionHistory.canUndo()) return false;
+        if (!checking) void this.undoConversion();
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'redo-conversion',
+      name: 'Rehacer última conversión',
+      checkCallback: (checking) => {
+        if (!this.conversionHistory.canRedo()) return false;
+        if (!checking) void this.redoConversion();
         return true;
       },
     });
@@ -329,6 +372,13 @@ export default class BlackboardPlugin extends Plugin {
     }));
 
     this.registerEvent(this.app.vault.on('rename', async (file, oldPath) => {
+      if (file instanceof TFile && file.extension === 'md') {
+        try {
+          await this.conversionHistory.noteRenamed(oldPath, file.path);
+        } catch {
+          new Notice('La nota se renombró, pero no se pudo persistir la nueva ruta del historial.', 8000);
+        }
+      }
       if (file instanceof TFile && file.extension === FILE_EXTENSION && this.settings.autoExportSvg) {
         const oldSvgPath = oldPath.replace(/\.[^.]+$/, '.svg');
         const newSvgPath = file.path.replace(/\.[^.]+$/, '.svg');
@@ -526,12 +576,18 @@ export default class BlackboardPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_PLUGIN_SETTINGS, await this.loadData() as Partial<PluginSettings>);
+    const loaded = await this.loadData() as
+      | (Partial<PluginSettings> & { conversionHistory?: SerializedConversionHistory })
+      | null;
+    this.loadedConversionHistory = loaded?.conversionHistory;
+    const settings = { ...(loaded ?? {}) };
+    delete settings.conversionHistory;
+    this.settings = Object.assign({}, DEFAULT_PLUGIN_SETTINGS, settings);
     this.validateSettings();
   }
 
   async saveSettings(): Promise<void> {
-    await this.saveData(this.settings);
+    await this.savePluginData();
     // Reflect the persistent-pill toggle immediately so a Canvas with no active surface
     // hides (or restores) the pill without needing a view switch.
     for (const toolbar of this.toolbars.values()) toolbar.setPillEnabled(this.settings.showToolbarPill);
@@ -554,5 +610,37 @@ export default class BlackboardPlugin extends Plugin {
 
   private validateSettings(): void {
     this.settings = validateSettings(this.settings);
+  }
+
+  private async savePluginData(): Promise<void> {
+    const payload = {
+      ...this.settings,
+      conversionHistory: this.conversionHistory?.serialize() ?? this.loadedConversionHistory,
+    };
+    const save = this.pluginDataSaveQueue
+      .catch(() => undefined)
+      .then(() => this.saveData(payload));
+    this.pluginDataSaveQueue = save;
+    await save;
+  }
+
+  private async undoConversion(): Promise<void> {
+    try {
+      const operation = await this.conversionHistory.undo();
+      new Notice(`Conversión deshecha en: ${operation.notePath}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(message, 8000);
+    }
+  }
+
+  private async redoConversion(): Promise<void> {
+    try {
+      const operation = await this.conversionHistory.redo();
+      new Notice(`Conversión rehecha en: ${operation.notePath}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      new Notice(message, 8000);
+    }
   }
 }

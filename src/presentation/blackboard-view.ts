@@ -15,6 +15,12 @@ import { inputDebugEnabled, inputDebugLog } from '../dev/input-debug';
 declare const __DEV_BUILD__: boolean;
 import type { SurfaceManager } from './surface-manager';
 import { engineSurface, type DrawingSurface } from './drawing-surface';
+import { ScrubbyZoom } from './scrubby-zoom';
+
+export interface ConversionHistoryControls {
+  undo(): void;
+  redo(): void;
+}
 
 function dbgTarget(t: EventTarget | null): string {
   const el = t as HTMLElement | null;
@@ -88,8 +94,17 @@ export class BlackboardView extends TextFileView {
   // The keyboard event already handled by either the scope or the document fallback, so the
   // two paths can never undo twice for one keypress.
   private handledKeyEvent: KeyboardEvent | null = null;
+  private scrubbyZoom: ScrubbyZoom | null = null;
 
-  constructor(leaf: WorkspaceLeaf, settings: PluginSettings, surfaceManager?: SurfaceManager, toolManager?: ToolManager, store?: DocumentStore, repo?: IDrawingRepository) {
+  constructor(
+    leaf: WorkspaceLeaf,
+    settings: PluginSettings,
+    surfaceManager?: SurfaceManager,
+    toolManager?: ToolManager,
+    store?: DocumentStore,
+    repo?: IDrawingRepository,
+    private conversionHistory?: ConversionHistoryControls,
+  ) {
     super(leaf);
     this.settings = settings;
     this.surfaceManager = surfaceManager ?? null;
@@ -238,6 +253,13 @@ export class BlackboardView extends TextFileView {
     });
     this.surfaceManager?.setActive(this.surface);
 
+    this.scrubbyZoom = new ScrubbyZoom(
+      this.drawingContainer.ownerDocument,
+      this.drawingContainer,
+      this.engine,
+      () => this.surfaceManager?.getActive() === this.surface,
+      () => { this.userInteracted = true; },
+    );
     this.setupDocumentListeners();
 
     // Join the shared document so edits in embeds and Canvas nodes reach this view and this
@@ -420,6 +442,8 @@ export class BlackboardView extends TextFileView {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
     }
+    this.scrubbyZoom?.destroy();
+    this.scrubbyZoom = null;
     if (this.surface) {
       this.surfaceManager?.unregister(this.surface);
       this.surface = null;
@@ -460,7 +484,16 @@ export class BlackboardView extends TextFileView {
     // Let a text field inside the pane keep its own native undo.
     if (this.isTextEntryTarget(e.target)) return true;
     this.handledKeyEvent = e;
-    if (redo) this.redo(); else this.undo();
+    const strokeHistory = redo
+      ? this.engine?.strokeManager.canRedo()
+      : this.engine?.strokeManager.canUndo();
+    if (strokeHistory) {
+      if (redo) this.redo(); else this.undo();
+    } else if (redo) {
+      this.conversionHistory?.redo();
+    } else {
+      this.conversionHistory?.undo();
+    }
     return false;
   }
 
@@ -571,16 +604,9 @@ export class BlackboardView extends TextFileView {
     const handlePoint = (e: PointerEvent): void => {
       let localX: number;
       let localY: number;
-      if (this.isEmbedded) {
-        const rect = dc.getBoundingClientRect();
-        const scaleX = engine.drawingWidth / rect.width;
-        const scaleY = engine.drawingHeight / rect.height;
-        localX = (e.clientX - rect.left) * scaleX;
-        localY = (e.clientY - rect.top) * scaleY;
-      } else {
-        // Standalone: invert the full pan + zoom view transform (scale and offset).
-        [localX, localY] = engine.screenToDrawing(e.clientX, e.clientY, dc);
-      }
+      // Invert the full transform for standalone and embedded surfaces. At the default embedded
+      // scale this is equivalent to the previous mapping; scrubby zoom also changes its view.
+      [localX, localY] = engine.screenToDrawing(e.clientX, e.clientY, dc);
       const tool = engine.toolManager.activeTool;
 
       if (tool === 'eraser') {
@@ -605,6 +631,7 @@ export class BlackboardView extends TextFileView {
         inputDebugLog(`DOWN ${e.pointerType} in=${inside ? 'Y' : 'N'} draw=${drawInput ? 'Y' : 'N'} tgt=${dbgTarget(e.target)}${inside && drawInput ? ' OK' : ' REJECT'}`);
       }
       if (!inside) return;
+      if (this.scrubbyZoom?.pointerDown(e)) return;
 
       // Standalone finger navigation: a touch pans or pinch-zooms the view and never draws.
       // While a pen stroke is active, fingers are ignored so a resting palm cannot pan.
@@ -657,6 +684,7 @@ export class BlackboardView extends TextFileView {
     };
 
     const onDocPointerMove = (e: PointerEvent) => {
+      if (this.scrubbyZoom?.pointerMove(e)) return;
       // Standalone finger navigation (pan, pinch-zoom). It only moves the view and never
       // touches the DocumentStore.
       if (!this.isEmbedded && this.navPointers.has(e.pointerId)) {
@@ -708,6 +736,7 @@ export class BlackboardView extends TextFileView {
     };
 
     const onDocPointerUp = (e: PointerEvent) => {
+      if (this.scrubbyZoom?.pointerEnd(e)) return;
       if (!this.isEmbedded && this.navPointers.has(e.pointerId)) {
         this.navPointers.delete(e.pointerId);
         this.pinchPrev = null;
@@ -783,10 +812,9 @@ export class BlackboardView extends TextFileView {
             const t = e.target as HTMLElement | null;
             const inField = !!t?.instanceOf?.(HTMLElement) && (t.isContentEditable || !!t.closest('input, textarea, select'));
             if (!inField && this.app?.workspace?.getActiveViewOfType?.(BlackboardView) === this) {
-              this.handledKeyEvent = e;
+              this.onHistoryKey(e, key === 'y' || e.shiftKey);
               e.preventDefault();
               e.stopPropagation();
-              if (key === 'y' || e.shiftKey) this.redo(); else this.undo();
               return;
             }
           }

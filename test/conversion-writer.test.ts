@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TFile } from 'obsidian';
 import { ObsidianConversionWriter } from '../src/infrastructure/recognition/obsidian-output-writer';
+import { ConversionHistory } from '../src/infrastructure/recognition/conversion-history';
 
 function fakeApp(existing: string[] = [], initialContent: Record<string, string> = {}) {
   const paths = new Set(existing);
@@ -158,5 +159,42 @@ describe('ObsidianConversionWriter', () => {
       assetFolder: 'Movida-assets',
       mode: 'append',
     }, 'texto', [])).rejects.toThrow('ya no existe');
+  });
+
+  it('records a successful closed-note insertion in the independent history', async () => {
+    const notePath = 'Clases/Historia.md';
+    const { app, contents } = fakeApp([notePath], { [notePath]: '# Historia' });
+    const history = new ConversionHistory(app, null, vi.fn(async () => undefined));
+    const writer = new ObsidianConversionWriter(app, history);
+    const destination = {
+      ...writer.planInsertion(notePath, 'Blackboard/Historia.blackboard'),
+      idempotencyKey: 'history-snapshot',
+    };
+
+    await writer.write(destination, 'Contenido histórico', []);
+
+    expect(history.canUndo()).toBe(true);
+    expect(contents.get(notePath)).toContain('caelestia-conversion:start:');
+    expect(contents.get(notePath)).toContain('<!-- caelestia-ocr:history-snapshot -->');
+    await expect(writer.write(destination, 'Contenido histórico', []))
+      .rejects.toThrow('ya fue insertado');
+  });
+
+  it('does not create history when the note write fails', async () => {
+    const notePath = 'Clases/Fallo.md';
+    const { app, vault } = fakeApp([notePath], { [notePath]: '# Fallo' });
+    vault.process.mockRejectedValueOnce(new Error('disk failure'));
+    const history = new ConversionHistory(app, null, vi.fn(async () => undefined));
+    const writer = new ObsidianConversionWriter(app, history);
+
+    await expect(writer.write(
+      {
+        ...writer.planInsertion(notePath, 'Blackboard/Fallo.blackboard'),
+        idempotencyKey: 'failed-snapshot',
+      },
+      'No debe registrarse',
+      [],
+    )).rejects.toThrow('disk failure');
+    expect(history.canUndo()).toBe(false);
   });
 });

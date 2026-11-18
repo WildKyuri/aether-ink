@@ -173,9 +173,8 @@ describe('BlackboardPlugin', () => {
 
       expect(plugin.registerView).toHaveBeenCalledWith('blackboard-view', expect.any(Function));
       expect(plugin.registerExtensions).toHaveBeenCalledWith(['blackboard'], 'blackboard-view');
-      // new-drawing, insert-drawing, insert-existing-drawing, undo-stroke, redo-stroke,
-      // clear-board, convert-to-note.
-      expect(plugin.addCommand).toHaveBeenCalledTimes(7);
+      // Drawing commands, stroke history, conversion history, clear and convert.
+      expect(plugin.addCommand).toHaveBeenCalledTimes(9);
       expect(plugin.addSettingTab).toHaveBeenCalledTimes(1);
     });
 

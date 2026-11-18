@@ -97,9 +97,22 @@ function createView(settings = DEFAULT_PLUGIN_SETTINGS): BlackboardView {
   return new BlackboardView(leaf, settings);
 }
 
-function createViewWith(surfaceManager: any, toolManager: any, settings = DEFAULT_PLUGIN_SETTINGS): BlackboardView {
+function createViewWith(
+  surfaceManager: any,
+  toolManager: any,
+  settings = DEFAULT_PLUGIN_SETTINGS,
+  conversionHistory?: { undo(): void; redo(): void },
+): BlackboardView {
   const leaf = new WorkspaceLeaf();
-  return new BlackboardView(leaf, settings, surfaceManager, toolManager);
+  return new BlackboardView(
+    leaf,
+    settings,
+    surfaceManager,
+    toolManager,
+    undefined,
+    undefined,
+    conversionHistory,
+  );
 }
 
 describe('BlackboardView', () => {
@@ -494,6 +507,52 @@ describe('BlackboardView', () => {
 
       expect(engine.strokeManager.redo).toHaveBeenCalledTimes(2);
       expect(engine.strokeManager.undo).not.toHaveBeenCalled();
+    });
+
+    it('falls back to conversion undo only when no stroke can be undone', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      engine.strokeManager.canUndo.mockReturnValue(false);
+
+      pressScope(view, 'z', ['Mod']);
+
+      expect(engine.strokeManager.undo).not.toHaveBeenCalled();
+      expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.redo).not.toHaveBeenCalled();
+    });
+
+    it('falls back to conversion redo only when no stroke can be redone', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      engine.strokeManager.canRedo.mockReturnValue(false);
+
+      pressScope(view, 'z', ['Mod', 'Shift']);
+
+      expect(engine.strokeManager.redo).not.toHaveBeenCalled();
+      expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.undo).not.toHaveBeenCalled();
+    });
+
+    it('keeps native undo in text fields inside the Blackboard pane', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      const input = document.createElement('input');
+      (view as any).contentEl.appendChild(input);
+      const scope = (view as any).scope;
+      const handler = scope.handlers.find((entry: any) =>
+        entry.key === 'z' && entry.modifiers?.length === 1 && entry.modifiers[0] === 'Mod');
+      const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, cancelable: true });
+      Object.defineProperty(event, 'target', { value: input });
+
+      expect(handler.func(event, {})).toBe(true);
+      expect(engine.strokeManager.undo).not.toHaveBeenCalled();
+      expect(conversionHistory.undo).not.toHaveBeenCalled();
     });
   });
 
@@ -1100,6 +1159,36 @@ describe('BlackboardView', () => {
 
       expect(engine.panBy).toHaveBeenCalledWith(-30, 50);
       expect(wheel.defaultPrevented).toBe(true);
+    });
+
+    it('Z+horizontal drag uses zoomAt and never starts a drawing stroke', async () => {
+      let activeSurface: unknown = null;
+      const surfaceManager = {
+        register: vi.fn((surface: unknown) => { activeSurface = surface; }),
+        unregister: vi.fn(),
+        setActive: vi.fn((surface: unknown) => { activeSurface = surface; }),
+        getActive: vi.fn(() => activeSurface),
+        refresh: vi.fn(),
+      };
+      const view = createViewWith(surfaceManager, undefined);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      const dc = (view as any).drawingContainer as HTMLElement;
+      const originalTool = engine.toolManager.activeTool;
+
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+      }));
+      downAt(dc, 100, 100, 'mouse', 31);
+      moveAt(150, 100, 'mouse', 31);
+      upAt(150, 100, 'mouse', 31);
+      document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', key: 'z', bubbles: true }));
+
+      expect(engine.zoomAt).toHaveBeenCalledWith(expect.any(Number), 100, 100);
+      expect(engine.beginStroke).not.toHaveBeenCalled();
+      expect(engine.addPoint).not.toHaveBeenCalled();
+      expect(engine.toolManager.activeTool).toBe(originalTool);
+      await view.onClose();
     });
 
     it('space+drag pans on desktop (mouse) via engine.panBy', async () => {

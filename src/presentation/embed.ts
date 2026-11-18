@@ -11,6 +11,7 @@ declare const __DEV_BUILD__: boolean;
 import type { SurfaceManager } from './surface-manager';
 import type { DocumentStore, SharedDocumentHandle } from '../application/document-store';
 import { engineSurface } from './drawing-surface';
+import { ScrubbyZoom } from './scrubby-zoom';
 
 // Tracked document/observer teardown callbacks. Handlers are registered with concrete event
 // types (PointerEvent, TouchEvent) and observer entries are called with null. Method syntax
@@ -261,6 +262,12 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   // Show the shared toolbar as soon as a note or node with a drawing mounts, instead of
   // waiting for the first pointer interaction.
   surfaceManager?.setActive(surface);
+  const scrubbyZoom = new ScrubbyZoom(
+    drawingContainer.ownerDocument,
+    drawingContainer,
+    engine,
+    () => surfaceManager?.getActive() === surface,
+  );
 
   let strokeActive = false;
 
@@ -318,6 +325,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
       inputDebugLog(`DOWN ${e.pointerType} in=${inside ? 'Y' : 'N'} draw=${drawInput ? 'Y' : 'N'} tgt=${dbgTarget(e.target)}${inside && drawInput ? ' OK' : ' REJECT'}`);
     }
     if (!inside) return;
+    if (scrubbyZoom.pointerDown(e)) return;
     if (!drawInput) return;
 
     e.stopPropagation();
@@ -342,6 +350,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   };
 
   const onDocPointerMove = (e: PointerEvent) => {
+    if (scrubbyZoom.pointerMove(e)) return;
     if (!strokeActive) return;
     if (!isDrawingInput(e)) return;
     e.stopPropagation();
@@ -350,6 +359,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   };
 
   const onDocPointerUp = (e: PointerEvent) => {
+    if (scrubbyZoom.pointerEnd(e)) return;
     if (!strokeActive) return;
     if (!isDrawingInput(e)) return;
     strokeActive = false;
@@ -445,6 +455,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     embedEl.removeEventListener('dblclick', swallowClick, true);
     embedEl.removeEventListener('touchstart', blockScribble);
     embedEl.removeEventListener('touchmove', blockScribble);
+    scrubbyZoom.destroy();
     surfaceManager?.unregister(surface);
     engine.destroy();
     handle?.release();
