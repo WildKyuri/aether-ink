@@ -475,15 +475,16 @@ describe('BlackboardView', () => {
       return evt;
     }
 
-    it('registers Mod+Z, Mod+Shift+Z and Mod+Y on the view scope', async () => {
+    it('registers separate stroke and conversion undo/redo shortcuts on the view scope', async () => {
       const view = createView();
       await view.onOpen();
 
       const scope = (view as any).scope;
       const combos = scope.handlers.map((h: any) => `${h.modifiers.join('+')}:${h.key}`);
       expect(combos).toContain('Mod:z');
-      expect(combos).toContain('Mod+Shift:z');
       expect(combos).toContain('Mod:y');
+      expect(combos).toContain('Mod+Shift:z');
+      expect(combos).toContain('Mod+Shift:y');
     });
 
     it('Mod+Z undoes the last stroke', async () => {
@@ -497,14 +498,28 @@ describe('BlackboardView', () => {
       expect(engine.strokeManager.redo).not.toHaveBeenCalled();
     });
 
-    it('Mod+Shift+Z undoes a conversion and Mod+Y redoes it', async () => {
+    it('Mod+Y redoes a stroke without modifying conversion history', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
+      await view.onOpen();
+      const engine = (view as any).engine;
+
+      pressScope(view, 'y', ['Mod']);
+
+      expect(engine.strokeManager.undo).not.toHaveBeenCalled();
+      expect(engine.strokeManager.redo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.undo).not.toHaveBeenCalled();
+      expect(conversionHistory.redo).not.toHaveBeenCalled();
+    });
+
+    it('Mod+Shift+Z undoes a conversion and Mod+Shift+Y redoes it', async () => {
       const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
       const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
       await view.onOpen();
       const engine = (view as any).engine;
 
       pressScope(view, 'z', ['Mod', 'Shift']);
-      pressScope(view, 'y', ['Mod']);
+      pressScope(view, 'y', ['Mod', 'Shift']);
 
       expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
       expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
@@ -522,6 +537,20 @@ describe('BlackboardView', () => {
       pressScope(view, 'z', ['Mod']);
 
       expect(engine.strokeManager.undo).not.toHaveBeenCalled();
+      expect(conversionHistory.undo).not.toHaveBeenCalled();
+      expect(conversionHistory.redo).not.toHaveBeenCalled();
+    });
+
+    it('Mod+Y never falls back to conversion history when there is no stroke to redo', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      engine.strokeManager.canRedo.mockReturnValue(false);
+
+      pressScope(view, 'y', ['Mod']);
+
+      expect(engine.strokeManager.redo).not.toHaveBeenCalled();
       expect(conversionHistory.undo).not.toHaveBeenCalled();
       expect(conversionHistory.redo).not.toHaveBeenCalled();
     });
@@ -573,8 +602,12 @@ describe('BlackboardView', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', {
         key: 'y', code: 'KeyY', ctrlKey: true, bubbles: true, cancelable: true,
       }));
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'y', code: 'KeyY', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+      }));
 
       expect(engine.strokeManager.undo).toHaveBeenCalledTimes(1);
+      expect(engine.strokeManager.redo).toHaveBeenCalledTimes(1);
       expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
       expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
 
@@ -1285,7 +1318,7 @@ describe('BlackboardView', () => {
       await view.onClose();
     });
 
-    it('keeps Z zoom working after Ctrl+Z and after returning to the tab', async () => {
+    it('keeps Z zoom working after stroke undo/redo and after returning to the tab', async () => {
       let visible = true;
       let registeredSurface: unknown = null;
       const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
@@ -1314,6 +1347,23 @@ describe('BlackboardView', () => {
       undoHandler.func(new KeyboardEvent('keydown', {
         key: 'z', ctrlKey: true, cancelable: true,
       }), {});
+      const redoHandler = (view as any).scope.handlers.find((entry: any) =>
+        entry.key === 'y' && entry.modifiers?.length === 1 && entry.modifiers[0] === 'Mod');
+      redoHandler.func(new KeyboardEvent('keydown', {
+        key: 'y', ctrlKey: true, cancelable: true,
+      }), {});
+      const undoConversionHandler = (view as any).scope.handlers.find((entry: any) =>
+        entry.key === 'z' && entry.modifiers?.length === 2 &&
+        entry.modifiers.includes('Mod') && entry.modifiers.includes('Shift'));
+      undoConversionHandler.func(new KeyboardEvent('keydown', {
+        key: 'z', ctrlKey: true, shiftKey: true, cancelable: true,
+      }), {});
+      const redoConversionHandler = (view as any).scope.handlers.find((entry: any) =>
+        entry.key === 'y' && entry.modifiers?.length === 2 &&
+        entry.modifiers.includes('Mod') && entry.modifiers.includes('Shift'));
+      redoConversionHandler.func(new KeyboardEvent('keydown', {
+        key: 'y', ctrlKey: true, shiftKey: true, cancelable: true,
+      }), {});
       visible = false;
       const inactiveZ = new KeyboardEvent('keydown', {
         code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
@@ -1334,7 +1384,9 @@ describe('BlackboardView', () => {
       upAt(130, 100, 'mouse', 34);
 
       expect(engine.strokeManager.undo).toHaveBeenCalledTimes(1);
-      expect(conversionHistory.undo).not.toHaveBeenCalled();
+      expect(engine.strokeManager.redo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
       expect(engine.zoomAt).toHaveBeenCalledTimes(1);
       await view.onClose();
     });

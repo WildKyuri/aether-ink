@@ -477,20 +477,22 @@ export class BlackboardView extends TextFileView {
     this.scope = scope;
     this.keyHandlers.push(
       scope.register(['Mod'], 'z', (e) => this.onHistoryKey(e, 'undo-stroke')),
+      scope.register(['Mod'], 'y', (e) => this.onHistoryKey(e, 'redo-stroke')),
       scope.register(['Mod', 'Shift'], 'z', (e) => this.onHistoryKey(e, 'undo-conversion')),
-      scope.register(['Mod'], 'y', (e) => this.onHistoryKey(e, 'redo-conversion')),
+      scope.register(['Mod', 'Shift'], 'y', (e) => this.onHistoryKey(e, 'redo-conversion')),
     );
   }
 
   private onHistoryKey(
     e: KeyboardEvent,
-    action: 'undo-stroke' | 'undo-conversion' | 'redo-conversion',
+    action: 'undo-stroke' | 'redo-stroke' | 'undo-conversion' | 'redo-conversion',
   ): boolean {
     if (this.handledKeyEvent === e) return false;
     // Let a text field inside the pane keep its own native undo.
     if (this.isTextEntryTarget(e.target)) return true;
     this.handledKeyEvent = e;
     if (action === 'undo-stroke') this.undo();
+    else if (action === 'redo-stroke') this.redo();
     else if (action === 'undo-conversion') this.conversionHistory?.undo();
     else this.conversionHistory?.redo();
     return false;
@@ -807,15 +809,13 @@ export class BlackboardView extends TextFileView {
         // the active one. The scope handler marks the event, so this never runs twice.
         if ((e.ctrlKey || e.metaKey) && !e.altKey && this.handledKeyEvent !== e) {
           const key = e.key.toLowerCase();
-          if (key === 'z' || (key === 'y' && !e.shiftKey)) {
+          if (key === 'z' || key === 'y') {
             const t = e.target as HTMLElement | null;
             const inField = !!t?.instanceOf?.(HTMLElement) && (t.isContentEditable || !!t.closest('input, textarea, select'));
             if (!inField && this.app?.workspace?.getActiveViewOfType?.(BlackboardView) === this) {
-              const action = key === 'y'
-                ? 'redo-conversion'
-                : e.shiftKey
-                  ? 'undo-conversion'
-                  : 'undo-stroke';
+              const action = key === 'z'
+                ? e.shiftKey ? 'undo-conversion' : 'undo-stroke'
+                : e.shiftKey ? 'redo-conversion' : 'redo-stroke';
               this.onHistoryKey(e, action);
               e.preventDefault();
               e.stopPropagation();

@@ -6,6 +6,7 @@ import type { DrawingSurface, ToolName } from '../src/presentation/drawing-surfa
 import { ToolManager } from '../src/domain/tool-manager';
 import { DEFAULT_TOOL_STATE, DEFAULT_PLUGIN_SETTINGS } from '../src/domain/entities';
 import type { PluginSettings } from '../src/domain/entities';
+import { ScrubbyZoom } from '../src/presentation/scrubby-zoom';
 
 /** A surface backed by a shared ToolManager. Mirrors `engineSurface`, so the toolbar
  * drives the one global tool state. */
@@ -392,6 +393,95 @@ describe('GlobalToolbar zoom controls', () => {
       expect(button.disabled).toBe(true);
       expect(button.hidden).toBe(true);
     }
+  });
+
+  it('releases pointer focus after every view control and tool change so Scrubby Zoom remains available', () => {
+    const host = document.createElement('div');
+    const drawing = document.createElement('div');
+    document.body.append(host, drawing);
+    Object.defineProperty(drawing, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(drawing, 'clientHeight', { configurable: true, value: 300 });
+    vi.spyOn(drawing, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300,
+      x: 0, y: 0, toJSON: () => ({}),
+    });
+    const mgr = new SurfaceManager();
+    const surface = mockSurface() as DrawingSurface & {
+      zoomIn: ReturnType<typeof vi.fn>;
+      zoomOut: ReturnType<typeof vi.fn>;
+      resetView: ReturnType<typeof vi.fn>;
+    };
+    surface.zoomIn = vi.fn();
+    surface.zoomOut = vi.fn();
+    surface.resetView = vi.fn();
+    tb = new GlobalToolbar(host, mgr);
+    mgr.register(surface, drawing);
+    mgr.setActive(surface);
+    const engine = { zoomAt: vi.fn() };
+    const scrubby = new ScrubbyZoom(
+      document,
+      drawing,
+      engine as any,
+      () => mgr.surfaceForDocument(document)?.surface === surface,
+    );
+
+    const controls = [
+      '[data-action="zoom-out"]',
+      '[data-action="reset-view"]',
+      '[data-action="zoom-in"]',
+      '[data-tool="highlighter"]',
+    ];
+    for (const [index, selector] of controls.entries()) {
+      const button = host.querySelector(selector) as HTMLButtonElement;
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      button.dispatchEvent(new PointerEvent('pointerup', {
+        pointerId: index + 1,
+        pointerType: 'mouse',
+        bubbles: true,
+      }));
+      button.click();
+      expect(document.activeElement).not.toBe(button);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+      }));
+      const down = new PointerEvent('pointerdown', {
+        pointerId: index + 10,
+        pointerType: index === 2 ? 'pen' : 'mouse',
+        button: 0,
+        clientX: 100,
+        clientY: 80,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(down, 'target', { value: drawing });
+      expect(scrubby.pointerDown(down)).toBe(true);
+      const move = new PointerEvent('pointermove', {
+        pointerId: index + 10,
+        pointerType: index === 2 ? 'pen' : 'mouse',
+        clientX: 125,
+        clientY: 80,
+        bubbles: true,
+        cancelable: true,
+      });
+      scrubby.pointerMove(move);
+      scrubby.pointerEnd(new PointerEvent('pointerup', {
+        pointerId: index + 10,
+        pointerType: index === 2 ? 'pen' : 'mouse',
+      }));
+      document.dispatchEvent(new KeyboardEvent('keyup', {
+        code: 'KeyZ', key: 'z', bubbles: true,
+      }));
+    }
+
+    expect(surface.zoomOut).toHaveBeenCalledOnce();
+    expect(surface.resetView).toHaveBeenCalledOnce();
+    expect(surface.zoomIn).toHaveBeenCalledOnce();
+    expect(surface.setTool).toHaveBeenCalledWith('highlighter');
+    expect(engine.zoomAt).toHaveBeenCalledTimes(4);
+    scrubby.destroy();
+    drawing.remove();
   });
 });
 

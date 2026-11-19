@@ -89,6 +89,15 @@ export class GlobalToolbar {
     this.root = host.createDiv({ cls: 'blackboard-global-toolbar' });
     this.pill = host.createDiv({ cls: 'blackboard-global-toolbar-pill' });
     this.build();
+    // Pointer activation leaves a native <button> focused. Scrubby Zoom deliberately ignores
+    // keydown from interactive elements, so keeping that focus made Z appear permanently broken
+    // after any toolbar control. Release pointer-acquired focus after the gesture; keyboard
+    // navigation remains untouched because it does not emit pointerup.
+    this.root.addEventListener('pointerup', (event) => {
+      const target = event.target as HTMLElement | null;
+      const button = target?.closest?.('button');
+      if (button && this.root.contains(button)) button.blur();
+    }, true);
     // The full toolbar can be dragged by mouse, or by touch from its explicit grip. The
     // collapsed pill stays pinned to the right edge. Pen drag is intentionally not allowed.
     this.pill.addEventListener('click', (e) => { e.stopPropagation(); this.setCollapsed(false); });
