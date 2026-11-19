@@ -642,6 +642,9 @@ describe('host-driven sizing (no file-mutating resize handle)', () => {
       unregister: vi.fn(),
       setActive: vi.fn((surface: unknown) => { activeSurface = surface; }),
       getActive: vi.fn(() => activeSurface),
+      surfaceForDocument: vi.fn(() => activeSurface
+        ? { surface: activeSurface, el: embedEl }
+        : null),
       notifyStrokeStart: vi.fn(),
       notifyStrokeEnd: vi.fn(),
     } as any;

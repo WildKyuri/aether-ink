@@ -29,12 +29,12 @@ export class ScrubbyZoom {
     private doc: Document,
     private element: HTMLElement,
     private engine: Pick<DrawingEngine, 'zoomAt'>,
-    private isSurfaceActive: () => boolean,
+    private isKeyboardContextActive: () => boolean,
     private onInteraction: () => void = () => {},
   ) {
     this.onKeyDown = (event) => {
       if (event.code !== 'KeyZ' || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.repeat || isInteractiveTarget(event.target) || !this.isSurfaceActive()) return;
+      if (event.repeat || isInteractiveTarget(event.target) || !this.isKeyboardContextActive()) return;
       this.keyDown = true;
       event.preventDefault();
     };
@@ -52,7 +52,7 @@ export class ScrubbyZoom {
   }
 
   pointerDown(event: PointerEvent): boolean {
-    if (!this.keyDown || this.pointerId !== null || !this.isSurfaceActive()) return false;
+    if (!this.keyDown || this.pointerId !== null || !this.isKeyboardContextActive()) return false;
     if (event.pointerType === 'touch' || event.button !== 0 || !this.element.contains(event.target as Node)) {
       return false;
     }
@@ -71,7 +71,7 @@ export class ScrubbyZoom {
 
   pointerMove(event: PointerEvent): boolean {
     if (event.pointerId !== this.pointerId) return false;
-    if (!this.isSurfaceActive()) {
+    if (!this.isKeyboardContextActive()) {
       this.pointerId = null;
       event.preventDefault();
       event.stopPropagation();

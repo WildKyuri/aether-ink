@@ -497,19 +497,22 @@ describe('BlackboardView', () => {
       expect(engine.strokeManager.redo).not.toHaveBeenCalled();
     });
 
-    it('Mod+Shift+Z and Mod+Y redo', async () => {
-      const view = createView();
+    it('Mod+Shift+Z undoes a conversion and Mod+Y redoes it', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
       await view.onOpen();
       const engine = (view as any).engine;
 
       pressScope(view, 'z', ['Mod', 'Shift']);
       pressScope(view, 'y', ['Mod']);
 
-      expect(engine.strokeManager.redo).toHaveBeenCalledTimes(2);
+      expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
       expect(engine.strokeManager.undo).not.toHaveBeenCalled();
+      expect(engine.strokeManager.redo).not.toHaveBeenCalled();
     });
 
-    it('falls back to conversion undo only when no stroke can be undone', async () => {
+    it('Mod+Z never falls back to conversion history when there is no stroke to undo', async () => {
       const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
       const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
       await view.onOpen();
@@ -519,22 +522,21 @@ describe('BlackboardView', () => {
       pressScope(view, 'z', ['Mod']);
 
       expect(engine.strokeManager.undo).not.toHaveBeenCalled();
-      expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.undo).not.toHaveBeenCalled();
       expect(conversionHistory.redo).not.toHaveBeenCalled();
     });
 
-    it('falls back to conversion redo only when no stroke can be redone', async () => {
+    it('Mod+Z undoes a stroke without modifying conversion history', async () => {
       const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
       const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
       await view.onOpen();
       const engine = (view as any).engine;
-      engine.strokeManager.canRedo.mockReturnValue(false);
 
-      pressScope(view, 'z', ['Mod', 'Shift']);
+      pressScope(view, 'z', ['Mod']);
 
-      expect(engine.strokeManager.redo).not.toHaveBeenCalled();
-      expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
+      expect(engine.strokeManager.undo).toHaveBeenCalledTimes(1);
       expect(conversionHistory.undo).not.toHaveBeenCalled();
+      expect(conversionHistory.redo).not.toHaveBeenCalled();
     });
 
     it('keeps native undo in text fields inside the Blackboard pane', async () => {
@@ -553,6 +555,59 @@ describe('BlackboardView', () => {
       expect(handler.func(event, {})).toBe(true);
       expect(engine.strokeManager.undo).not.toHaveBeenCalled();
       expect(conversionHistory.undo).not.toHaveBeenCalled();
+    });
+
+    it('document fallback applies the new mapping only while Blackboard is active', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      (view as any).app = { workspace: { getActiveViewOfType: () => view } };
+
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true,
+      }));
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'z', code: 'KeyZ', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+      }));
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'y', code: 'KeyY', ctrlKey: true, bubbles: true, cancelable: true,
+      }));
+
+      expect(engine.strokeManager.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
+
+      (view as any).app = { workspace: { getActiveViewOfType: () => null } };
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true,
+      }));
+      expect(engine.strokeManager.undo).toHaveBeenCalledTimes(1);
+      await view.onClose();
+    });
+
+    it('scope and document handlers cannot execute one shortcut twice', async () => {
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);
+      await view.onOpen();
+      (view as any).app = { workspace: { getActiveViewOfType: () => view } };
+      const handler = (view as any).scope.handlers.find((entry: any) =>
+        entry.key === 'z' && entry.modifiers?.length === 2 &&
+        entry.modifiers.includes('Mod') && entry.modifiers.includes('Shift'));
+      const event = new KeyboardEvent('keydown', {
+        key: 'z',
+        code: 'KeyZ',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+
+      handler.func(event, {});
+      document.dispatchEvent(event);
+
+      expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
+      await view.onClose();
     });
   });
 
@@ -1163,11 +1218,18 @@ describe('BlackboardView', () => {
 
     it('Z+horizontal drag uses zoomAt and never starts a drawing stroke', async () => {
       let activeSurface: unknown = null;
+      let registeredSurface: unknown = null;
       const surfaceManager = {
-        register: vi.fn((surface: unknown) => { activeSurface = surface; }),
+        register: vi.fn((surface: unknown) => {
+          registeredSurface = surface;
+          activeSurface = surface;
+        }),
         unregister: vi.fn(),
         setActive: vi.fn((surface: unknown) => { activeSurface = surface; }),
         getActive: vi.fn(() => activeSurface),
+        surfaceForDocument: vi.fn(() => registeredSurface
+          ? { surface: registeredSurface, el: document.body }
+          : null),
         refresh: vi.fn(),
       };
       const view = createViewWith(surfaceManager, undefined);
@@ -1188,6 +1250,92 @@ describe('BlackboardView', () => {
       expect(engine.beginStroke).not.toHaveBeenCalled();
       expect(engine.addPoint).not.toHaveBeenCalled();
       expect(engine.toolManager.activeTool).toBe(originalTool);
+      await view.onClose();
+    });
+
+    it('restores Z zoom after startup even when the global active surface was cleared', async () => {
+      let activeSurface: unknown = null;
+      let registeredSurface: unknown = null;
+      const surfaceManager = {
+        register: vi.fn((surface: unknown) => { registeredSurface = surface; }),
+        unregister: vi.fn(),
+        setActive: vi.fn((surface: unknown) => { activeSurface = surface; }),
+        getActive: vi.fn(() => activeSurface),
+        surfaceForDocument: vi.fn(() => registeredSurface
+          ? { surface: registeredSurface, el: document.body }
+          : null),
+        refresh: vi.fn(),
+      };
+      const view = createViewWith(surfaceManager, undefined);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      const dc = (view as any).drawingContainer as HTMLElement;
+      activeSurface = null;
+
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+      }));
+      downAt(dc, 100, 100, 'mouse', 32);
+      moveAt(135, 100, 'mouse', 32);
+      upAt(135, 100, 'mouse', 32);
+
+      expect(engine.zoomAt).toHaveBeenCalled();
+      expect(engine.beginStroke).not.toHaveBeenCalled();
+      expect(surfaceManager.setActive).toHaveBeenLastCalledWith(registeredSurface);
+      await view.onClose();
+    });
+
+    it('keeps Z zoom working after Ctrl+Z and after returning to the tab', async () => {
+      let visible = true;
+      let registeredSurface: unknown = null;
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const surfaceManager = {
+        register: vi.fn((surface: unknown) => { registeredSurface = surface; }),
+        unregister: vi.fn(),
+        setActive: vi.fn(),
+        getActive: vi.fn(),
+        surfaceForDocument: vi.fn(() => visible && registeredSurface
+          ? { surface: registeredSurface, el: document.body }
+          : null),
+        refresh: vi.fn(),
+      };
+      const view = createViewWith(
+        surfaceManager,
+        undefined,
+        DEFAULT_PLUGIN_SETTINGS,
+        conversionHistory,
+      );
+      await view.onOpen();
+      const engine = (view as any).engine;
+      const dc = (view as any).drawingContainer as HTMLElement;
+
+      const undoHandler = (view as any).scope.handlers.find((entry: any) =>
+        entry.key === 'z' && entry.modifiers?.length === 1 && entry.modifiers[0] === 'Mod');
+      undoHandler.func(new KeyboardEvent('keydown', {
+        key: 'z', ctrlKey: true, cancelable: true,
+      }), {});
+      visible = false;
+      const inactiveZ = new KeyboardEvent('keydown', {
+        code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+      });
+      document.dispatchEvent(inactiveZ);
+      document.dispatchEvent(new KeyboardEvent('keyup', {
+        code: 'KeyZ', key: 'z', bubbles: true,
+      }));
+      expect(inactiveZ.defaultPrevented).toBe(false);
+      expect(engine.zoomAt).not.toHaveBeenCalled();
+
+      visible = true;
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+      }));
+      downAt(dc, 100, 100, 'mouse', 34);
+      moveAt(130, 100, 'mouse', 34);
+      upAt(130, 100, 'mouse', 34);
+
+      expect(engine.strokeManager.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.undo).not.toHaveBeenCalled();
+      expect(engine.zoomAt).toHaveBeenCalledTimes(1);
       await view.onClose();
     });
 

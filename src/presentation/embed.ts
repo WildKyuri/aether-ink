@@ -266,7 +266,8 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     drawingContainer.ownerDocument,
     drawingContainer,
     engine,
-    () => surfaceManager?.getActive() === surface,
+    () => surfaceManager?.surfaceForDocument(drawingContainer.ownerDocument)?.surface === surface,
+    () => surfaceManager?.setActive(surface),
   );
 
   let strokeActive = false;

@@ -257,8 +257,11 @@ export class BlackboardView extends TextFileView {
       this.drawingContainer.ownerDocument,
       this.drawingContainer,
       this.engine,
-      () => this.surfaceManager?.getActive() === this.surface,
-      () => { this.userInteracted = true; },
+      () => this.surfaceManager?.surfaceForDocument(this.drawingContainer!.ownerDocument)?.surface === this.surface,
+      () => {
+        this.userInteracted = true;
+        if (this.surface) this.surfaceManager?.setActive(this.surface);
+      },
     );
     this.setupDocumentListeners();
 
@@ -462,7 +465,7 @@ export class BlackboardView extends TextFileView {
   }
 
   /**
-   * Bind Ctrl/Cmd+Z (undo), Ctrl/Cmd+Shift+Z and Ctrl/Cmd+Y (redo) to the view's keymap
+   * Bind stroke undo and conversion history to separate shortcuts in the view's keymap
    * scope, so they work while the board is focused and take priority over Obsidian's global
    * undo (which belongs to the Markdown editor behind the split). A document-level fallback
    * in setupDocumentListeners covers the case where the pane holds focus without an active
@@ -473,27 +476,23 @@ export class BlackboardView extends TextFileView {
     const scope = new Scope(this.app?.scope);
     this.scope = scope;
     this.keyHandlers.push(
-      scope.register(['Mod'], 'z', (e) => this.onHistoryKey(e, false)),
-      scope.register(['Mod', 'Shift'], 'z', (e) => this.onHistoryKey(e, true)),
-      scope.register(['Mod'], 'y', (e) => this.onHistoryKey(e, true)),
+      scope.register(['Mod'], 'z', (e) => this.onHistoryKey(e, 'undo-stroke')),
+      scope.register(['Mod', 'Shift'], 'z', (e) => this.onHistoryKey(e, 'undo-conversion')),
+      scope.register(['Mod'], 'y', (e) => this.onHistoryKey(e, 'redo-conversion')),
     );
   }
 
-  private onHistoryKey(e: KeyboardEvent, redo: boolean): boolean {
+  private onHistoryKey(
+    e: KeyboardEvent,
+    action: 'undo-stroke' | 'undo-conversion' | 'redo-conversion',
+  ): boolean {
     if (this.handledKeyEvent === e) return false;
     // Let a text field inside the pane keep its own native undo.
     if (this.isTextEntryTarget(e.target)) return true;
     this.handledKeyEvent = e;
-    const strokeHistory = redo
-      ? this.engine?.strokeManager.canRedo()
-      : this.engine?.strokeManager.canUndo();
-    if (strokeHistory) {
-      if (redo) this.redo(); else this.undo();
-    } else if (redo) {
-      this.conversionHistory?.redo();
-    } else {
-      this.conversionHistory?.undo();
-    }
+    if (action === 'undo-stroke') this.undo();
+    else if (action === 'undo-conversion') this.conversionHistory?.undo();
+    else this.conversionHistory?.redo();
     return false;
   }
 
@@ -808,11 +807,16 @@ export class BlackboardView extends TextFileView {
         // the active one. The scope handler marks the event, so this never runs twice.
         if ((e.ctrlKey || e.metaKey) && !e.altKey && this.handledKeyEvent !== e) {
           const key = e.key.toLowerCase();
-          if (key === 'z' || key === 'y') {
+          if (key === 'z' || (key === 'y' && !e.shiftKey)) {
             const t = e.target as HTMLElement | null;
             const inField = !!t?.instanceOf?.(HTMLElement) && (t.isContentEditable || !!t.closest('input, textarea, select'));
             if (!inField && this.app?.workspace?.getActiveViewOfType?.(BlackboardView) === this) {
-              this.onHistoryKey(e, key === 'y' || e.shiftKey);
+              const action = key === 'y'
+                ? 'redo-conversion'
+                : e.shiftKey
+                  ? 'undo-conversion'
+                  : 'undo-stroke';
+              this.onHistoryKey(e, action);
               e.preventDefault();
               e.stopPropagation();
               return;
