@@ -23,7 +23,6 @@ import {
   ConversionHistory,
   type SerializedConversionHistory,
 } from './infrastructure/recognition/conversion-history';
-import { VaultNoteCommands } from './presentation/vault-note-commands';
 
 // Replaced by esbuild `define` (true in dev builds, false in production, where the
 // branch and the src/dev module behind it are eliminated from the bundle).
@@ -46,7 +45,6 @@ export default class BlackboardPlugin extends Plugin {
   private exportSvgUseCase!: ExportSvgUseCase;
   private conversionController!: ConversionController;
   private conversionHistory!: ConversionHistory;
-  private vaultNoteCommands!: VaultNoteCommands;
   private loadedConversionHistory: unknown;
   private pluginDataSaveQueue: Promise<void> = Promise.resolve();
   surfaceManager: SurfaceManager = new SurfaceManager();
@@ -74,7 +72,6 @@ export default class BlackboardPlugin extends Plugin {
     }
 
     this.repo = new ObsidianDrawingRepository(this.app);
-    this.vaultNoteCommands = new VaultNoteCommands(this.app);
     this.createDrawingUseCase = new CreateDrawingUseCase(this.repo);
     this.exportSvgUseCase = new ExportSvgUseCase(this.repo);
     const regionExporter = new SvgRegionExporter();
@@ -200,18 +197,6 @@ export default class BlackboardPlugin extends Plugin {
           // Best-effort like insert-drawing: a failure here must not surface as an error.
         }
       },
-    });
-
-    this.addCommand({
-      id: 'create-vault-note',
-      name: 'Caelestia: Nueva nota',
-      callback: () => { void this.vaultNoteCommands.createNote(); },
-    });
-
-    this.addCommand({
-      id: 'delete-vault-file',
-      name: 'Caelestia: Eliminar archivo',
-      callback: () => { void this.vaultNoteCommands.deleteFile(); },
     });
 
     // Stroke history and clear, exposed as commands so they appear in the command palette
