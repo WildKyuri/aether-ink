@@ -58,6 +58,10 @@ export default class BlackboardPlugin extends Plugin {
   // opening another drawing can't reset the tool or colour you picked.
   toolManager: ToolManager = new ToolManager({ ...DEFAULT_TOOL_STATE });
   private toolbars = new Map<Window, GlobalToolbar>();
+  // Obsidian emits file-open/active-leaf-change before a same-leaf view replacement has
+  // necessarily committed its new content/view type. Keep one deferred verification per
+  // window so Markdown's disabled-toolbar state cannot remain stuck after returning to a board.
+  private toolbarRouteTimers = new Map<Window, number>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -130,11 +134,11 @@ export default class BlackboardPlugin extends Plugin {
     });
     this.registerDomEvent(activeWindow, 'pagehide', () => this.documentStore.flushAll());
 
-    this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => this.routeToolbar(leaf)));
+    this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => this.routeToolbarAfterViewChange(leaf)));
     // A note can replace the drawing inside the same leaf without changing the active leaf,
     // and a tab switch inside a tab group only repaints the layout. Both must re-route the
     // toolbar, otherwise it stays bound to the drawing that just left the screen.
-    this.registerEvent(this.app.workspace.on('file-open', () => this.routeToolbar()));
+    this.registerEvent(this.app.workspace.on('file-open', () => this.routeToolbarAfterViewChange()));
     // Keep the toolbar clamped inside the active view when the layout changes
     // (sidebar toggled, pane resized, device rotated) and re-route what it drives.
     this.registerEvent(this.app.workspace.on('resize', () => this.repositionToolbars()));
@@ -142,6 +146,10 @@ export default class BlackboardPlugin extends Plugin {
       this.routeToolbar();
       this.repositionToolbars();
     }));
+    this.register(() => {
+      for (const [win, timer] of this.toolbarRouteTimers) win.clearTimeout(timer);
+      this.toolbarRouteTimers.clear();
+    });
     try {
       this.registerExtensions([FILE_EXTENSION], VIEW_TYPE);
     } catch {
@@ -497,6 +505,25 @@ export default class BlackboardPlugin extends Plugin {
 
   private repositionToolbars(): void {
     for (const toolbar of this.toolbars.values()) toolbar.reposition();
+  }
+
+  /**
+   * Route immediately to hide the outgoing view's controls, then verify once Obsidian has
+   * committed a same-leaf view replacement. Without the deferred pass, returning from Markdown
+   * could leave GlobalToolbar.surfaceBindingEnabled=false until an unrelated layout event.
+   */
+  private routeToolbarAfterViewChange(leaf?: WorkspaceLeaf | null): void {
+    this.routeToolbar(leaf);
+    const win = leaf ? this.leafWindow(leaf) : (activeWindow ?? this.mainWindow());
+    if (!win) return;
+    const pending = this.toolbarRouteTimers.get(win);
+    if (pending !== undefined) win.clearTimeout(pending);
+    const timer = win.setTimeout(() => {
+      this.toolbarRouteTimers.delete(win);
+      // Resolve the workspace's current active leaf rather than retaining an outgoing leaf.
+      this.routeToolbar();
+    }, 0);
+    this.toolbarRouteTimers.set(win, timer);
   }
 
   /**

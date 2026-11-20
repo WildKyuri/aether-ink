@@ -141,6 +141,56 @@ describe('BlackboardPlugin', () => {
   });
 
   describe('onload', () => {
+    it('re-routes after a same-leaf Markdown transition commits', async () => {
+      vi.useFakeTimers();
+      try {
+        const plugin = createPlugin();
+        const leafContainer = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+        const markdownContent = leafContainer.createDiv({ cls: 'view-content' });
+        let currentView = {
+          containerEl: leafContainer,
+          contentEl: markdownContent,
+          getViewType: () => 'markdown',
+        };
+        const leaf = { get view() { return currentView; } };
+        plugin.app.workspace.containerEl = document.body;
+        plugin.app.workspace.activeLeaf = leaf;
+        plugin.app.workspace.iterateAllLeaves = (callback: (entry: any) => void) => callback(leaf);
+
+        const toolbar = {
+          setSurfaceBindingEnabled: vi.fn(),
+          setHost: vi.fn(),
+          refreshBinding: vi.fn(),
+        };
+        (plugin as any).toolbars.set(window, toolbar);
+        const surface = {} as any;
+        const boardContent = document.createElement('div');
+        boardContent.className = 'view-content';
+        const drawing = boardContent.createDiv();
+        plugin.surfaceManager.register(surface, drawing);
+
+        // This is the event ordering that caused the regression: file-open runs while the leaf
+        // still reports Markdown, then Obsidian commits Blackboard later in the same task.
+        (plugin as any).routeToolbarAfterViewChange();
+        expect(toolbar.setSurfaceBindingEnabled).toHaveBeenLastCalledWith(false);
+        markdownContent.replaceWith(boardContent);
+        currentView = {
+          containerEl: leafContainer,
+          contentEl: boardContent,
+          getViewType: () => 'blackboard-view',
+        };
+
+        await vi.runAllTimersAsync();
+
+        expect(toolbar.setSurfaceBindingEnabled).toHaveBeenLastCalledWith(true);
+        expect(plugin.surfaceManager.getActive()).toBe(surface);
+        expect(toolbar.refreshBinding).toHaveBeenCalled();
+        leafContainer.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('heals stale bbMounted markers from a previous plugin instance at startup', async () => {
       // A prior instance (old version / hot-swap) left a mounted embed behind: marker
       // set and engine DOM present. onload must clear both so re-mount can happen.

@@ -45,6 +45,7 @@ vi.mock('../src/infrastructure/canvas-renderer', () => {
     setDisplaySize = vi.fn();
     refitToContent = vi.fn();
     panBy = vi.fn();
+    zoomBy = vi.fn();
     zoomAt = vi.fn();
     setView = vi.fn();
     getViewTransform = vi.fn().mockReturnValue({ scale: 1, offsetX: 0, offsetY: 0 });
@@ -91,6 +92,7 @@ import { BlackboardView, VIEW_TYPE } from '../src/presentation/blackboard-view';
 import { DrawingEngine } from '../src/infrastructure/canvas-renderer';
 import { DocumentStore } from '../src/application/document-store';
 import { serialize, deserialize } from '../src/application/file-format';
+import { SurfaceManager } from '../src/presentation/surface-manager';
 
 function createView(settings = DEFAULT_PLUGIN_SETTINGS): BlackboardView {
   const leaf = new WorkspaceLeaf();
@@ -1036,6 +1038,94 @@ describe('BlackboardView', () => {
       document.dispatchEvent(e);
       return e;
     }
+
+    it('restores pointer, drawing, navigation, zoom, tools and shortcuts after Markdown return', async () => {
+      const manager = new SurfaceManager();
+      const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
+      const view = createViewWith(
+        manager,
+        undefined,
+        DEFAULT_PLUGIN_SETTINGS,
+        conversionHistory,
+      );
+      const boardLeaf = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+      const boardContent = boardLeaf.createDiv({ cls: 'view-content' });
+      boardContent.appendChild(view.contentEl);
+      await view.onOpen();
+      const engine = (view as any).engine;
+      const dc = (view as any).drawingContainer as HTMLElement;
+      const surface = (view as any).surface;
+
+      // Conversion itself leaves the board mounted. Consulting Markdown moves the active view
+      // away; returning must resolve the same live surface without recreating its engine.
+      boardLeaf.removeClass('mod-active');
+      const noteLeaf = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+      const noteContent = noteLeaf.createDiv({ cls: 'view-content' });
+      manager.activateForView(noteContent);
+      expect(manager.getActive()).toBeNull();
+      noteLeaf.remove();
+      boardLeaf.addClass('mod-active');
+      manager.activateForView(boardContent);
+      expect(manager.getActive()).toBe(surface);
+      expect((view as any).engine).toBe(engine);
+
+      surface.setTool('highlighter');
+      surface.setColor('#ff0000');
+      surface.setSize(8);
+      expect(engine.toolManager.setTool).toHaveBeenCalledWith('highlighter');
+      expect(engine.toolManager.setColor).toHaveBeenCalledWith('#ff0000');
+      expect(engine.toolManager.setSize).toHaveBeenCalledWith(8);
+
+      downAt(dc, 30, 30, 'pen', 41);
+      moveAt(45, 40, 'pen', 41);
+      upAt(45, 40, 'pen', 41);
+      expect(engine.beginStroke).toHaveBeenCalledWith('pen');
+      expect(engine.addPoint).toHaveBeenCalled();
+      expect(engine.endStroke).toHaveBeenCalledTimes(1);
+
+      const pan = new WheelEvent('wheel', {
+        deltaX: 12, deltaY: -18, bubbles: true, cancelable: true,
+      });
+      dc.dispatchEvent(pan);
+      expect(engine.panBy).toHaveBeenCalledWith(-12, 18);
+      surface.zoomIn();
+      surface.zoomOut();
+      surface.resetView();
+      expect(engine.zoomBy).toHaveBeenNthCalledWith(1, 1.25);
+      expect(engine.zoomBy).toHaveBeenNthCalledWith(2, 0.8);
+      expect(engine.refitToContent).toHaveBeenCalled();
+
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+      }));
+      downAt(dc, 100, 100, 'mouse', 42);
+      moveAt(125, 100, 'mouse', 42);
+      upAt(125, 100, 'mouse', 42);
+      document.dispatchEvent(new KeyboardEvent('keyup', {
+        code: 'KeyZ', key: 'z', bubbles: true,
+      }));
+      expect(engine.zoomAt).toHaveBeenCalled();
+
+      const scope = (view as any).scope;
+      const press = (key: string, modifiers: string[]) => {
+        const handler = scope.handlers.find((entry: any) =>
+          entry.key === key &&
+          entry.modifiers?.length === modifiers.length &&
+          modifiers.every((modifier) => entry.modifiers.includes(modifier)));
+        handler.func(new KeyboardEvent('keydown', { key, ctrlKey: true }), {});
+      };
+      press('z', ['Mod']);
+      press('y', ['Mod']);
+      press('z', ['Mod', 'Shift']);
+      press('y', ['Mod', 'Shift']);
+      expect(engine.strokeManager.undo).toHaveBeenCalledTimes(1);
+      expect(engine.strokeManager.redo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.undo).toHaveBeenCalledTimes(1);
+      expect(conversionHistory.redo).toHaveBeenCalledTimes(1);
+
+      await view.onClose();
+      boardLeaf.remove();
+    });
 
     it('a finger touch the system cancels (pointercancel) does not block later pen strokes', async () => {
       const view = createView();
