@@ -328,6 +328,65 @@ button.blackboard-gt-size-dot.blackboard-gt-size-dot.blackboard-gt-size-dot {
   width: 100%;
   margin: 12px 0;
 }
+
+/* Vault note commands: native replacements for the Fish onew/odel flows. */
+.blackboard-vault-command-name {
+  box-sizing: border-box;
+  width: 100%;
+}
+.blackboard-vault-command-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.modal.blackboard-vault-delete-modal {
+  width: min(1000px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+.blackboard-vault-delete-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(260px, 3fr);
+  gap: 12px;
+  height: min(560px, 65vh);
+  min-height: 260px;
+}
+.blackboard-vault-delete-list,
+.blackboard-vault-delete-preview {
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+.blackboard-vault-delete-item {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-normal);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blackboard-vault-delete-item:hover,
+.blackboard-vault-delete-item.is-selected {
+  background: var(--background-modifier-hover);
+}
+.blackboard-vault-delete-preview {
+  padding: 10px;
+}
+.blackboard-vault-delete-preview pre {
+  margin: 10px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .blackboard-vault-delete-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(160px, 1fr) minmax(160px, 1fr);
+  }
+}
 .blackboard-conversion-section {
   margin-top: 16px;
   min-width: 0;

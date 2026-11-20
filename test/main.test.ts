@@ -223,8 +223,8 @@ describe('BlackboardPlugin', () => {
 
       expect(plugin.registerView).toHaveBeenCalledWith('blackboard-view', expect.any(Function));
       expect(plugin.registerExtensions).toHaveBeenCalledWith(['blackboard'], 'blackboard-view');
-      // Drawing commands, stroke history, conversion history, clear and convert.
-      expect(plugin.addCommand).toHaveBeenCalledTimes(9);
+      // Drawing, vault-note, stroke-history, conversion-history, clear and convert commands.
+      expect(plugin.addCommand).toHaveBeenCalledTimes(11);
       expect(plugin.addSettingTab).toHaveBeenCalledTimes(1);
     });
 
@@ -259,6 +259,17 @@ describe('BlackboardPlugin', () => {
       const cmd = commands.find((c: any) => c.id === 'insert-existing-drawing');
       expect(cmd).toBeDefined();
       expect(cmd.name).toBe('Insert existing drawing');
+    });
+
+    it('registers the Fish-compatible vault note commands', async () => {
+      const plugin = createPlugin();
+      await plugin.onload();
+
+      const commands = (plugin.addCommand as any).mock.calls.map((c: any) => c[0]);
+      expect(commands.find((c: any) => c.id === 'create-vault-note')?.name)
+        .toBe('Caelestia: Nueva nota');
+      expect(commands.find((c: any) => c.id === 'delete-vault-file')?.name)
+        .toBe('Caelestia: Eliminar archivo');
     });
 
     it('does not register a fit-drawing-to-content command', async () => {

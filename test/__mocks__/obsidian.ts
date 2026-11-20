@@ -7,6 +7,10 @@ export class TFile {
   extension = '';
   parent: { path: string } | null = null;
 }
+export class TFolder {
+  path = '';
+  name = '';
+}
 export class Plugin {
   app: any = {};
   loadData = vi.fn().mockResolvedValue({});
