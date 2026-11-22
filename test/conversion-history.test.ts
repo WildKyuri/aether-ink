@@ -112,6 +112,43 @@ describe('ConversionHistory', () => {
     expect(env.contents.get(env.file.path)).toContain('Segunda');
   });
 
+  it('keeps one ordered history across conversions inserted into different notes', async () => {
+    const env = environment();
+    const otherPath = 'Clases/Otra.md';
+    const other = Object.assign(new TFile(), { path: otherPath, extension: 'md', basename: 'Otra' });
+    env.files.set(otherPath, other);
+    env.contents.set(otherPath, '# Otra');
+    const history = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
+    await addOperation(history, env.contents, env.file.path, 'Primera nota', 'snapshot-a');
+    await addOperation(history, env.contents, otherPath, 'Segunda nota', 'snapshot-b');
+
+    await history.undo();
+    expect(env.contents.get(otherPath)).not.toContain('Segunda nota');
+    expect(env.contents.get(env.file.path)).toContain('Primera nota');
+    await history.undo();
+    expect(env.contents.get(env.file.path)).not.toContain('Primera nota');
+
+    await history.redo();
+    await history.redo();
+    expect(env.contents.get(env.file.path)).toContain('Primera nota');
+    expect(env.contents.get(otherPath)).toContain('Segunda nota');
+  });
+
+  it('discards only the redo branch when a new conversion follows an undo', async () => {
+    const env = environment();
+    const history = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
+    await addOperation(history, env.contents, env.file.path, 'Primera', 'snapshot-1');
+    const discarded = await addOperation(history, env.contents, env.file.path, 'Segunda', 'snapshot-2');
+    await history.undo();
+    await addOperation(history, env.contents, env.file.path, 'Alternativa', 'snapshot-3');
+
+    expect(history.canRedo()).toBe(false);
+    expect(history.serialize().records.some((record) => record.id === discarded.id)).toBe(false);
+    await history.undo();
+    expect(env.contents.get(env.file.path)).toContain('Primera');
+    expect(env.contents.get(env.file.path)).not.toContain('Alternativa');
+  });
+
   it('refuses to undo when converted content was edited', async () => {
     const env = environment();
     const history = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
@@ -138,7 +175,8 @@ describe('ConversionHistory', () => {
 
   it('tracks a renamed destination and rejects a deleted destination', async () => {
     const env = environment();
-    const history = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
+    const persist = vi.fn(async () => undefined);
+    const history = new ConversionHistory(env.app, null, persist);
     await addOperation(history, env.contents, env.file.path, 'Mover', 'snapshot-move');
     const renamed = 'Archivo/Movida.md';
     env.files.delete(env.file.path);
@@ -147,6 +185,7 @@ describe('ConversionHistory', () => {
     env.file.path = renamed;
     env.files.set(renamed, env.file);
     await history.noteRenamed('Clases/Destino.md', renamed);
+    expect(persist).toHaveBeenCalledTimes(2);
 
     await expect(history.undo()).resolves.toMatchObject({ notePath: renamed });
     env.files.delete(renamed);
@@ -165,5 +204,47 @@ describe('ConversionHistory', () => {
     expect(restored.canRedo()).toBe(true);
     await restored.redo();
     expect(env.contents.get(env.file.path)).toContain('Persistente');
+  });
+
+  it('restores an applied operation after restart and can still undo it', async () => {
+    const env = environment();
+    const first = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
+    await addOperation(first, env.contents, env.file.path, 'Aplicada', 'snapshot-applied');
+
+    const restored = new ConversionHistory(env.app, first.serialize(), vi.fn(async () => undefined));
+
+    expect(restored.canUndo()).toBe(true);
+    await restored.undo();
+    expect(env.contents.get(env.file.path)).not.toContain('Aplicada');
+  });
+
+  it('keeps only the newest fifty operations', async () => {
+    const env = environment();
+    const history = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
+    const ids: string[] = [];
+    for (let index = 0; index < 51; index++) {
+      const operation = await addOperation(
+        history,
+        env.contents,
+        env.file.path,
+        `Conversión ${index}`,
+        `snapshot-${index}`,
+      );
+      ids.push(operation.id);
+    }
+
+    const serialized = history.serialize();
+    expect(serialized.records).toHaveLength(50);
+    expect(serialized.records.some((record) => record.id === ids[0])).toBe(false);
+    expect(serialized.records.some((record) => record.id === ids[50])).toBe(true);
+  });
+
+  it('rejects an insertion larger than the bounded persistent history', async () => {
+    const env = environment();
+    const history = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
+
+    await expect(history.createDraft(env.file.path, 'x'.repeat(1_100_000), 'large'))
+      .rejects.toThrow('excede el tamaño');
+    expect(history.canUndo()).toBe(false);
   });
 });

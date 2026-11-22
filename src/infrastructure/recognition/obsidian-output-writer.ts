@@ -99,8 +99,6 @@ export class ObsidianConversionWriter {
     const clean = markdown.trim();
     if (!clean) throw new Error('El reconocimiento no contiene Markdown para insertar.');
 
-    if (assets.length > 0) await this.writeAssets(destination, assets);
-
     const historyDraft = this.history
       ? await this.history.createDraft(
         destination.notePath,
@@ -112,6 +110,15 @@ export class ObsidianConversionWriter {
       ? `<!-- caelestia-ocr:${destination.idempotencyKey} -->`
       : '';
     const editor = this.editorFor(destination.notePath);
+    // Reject a known duplicate before creating its asset folder. The final editor/vault update
+    // repeats the same check against the latest content, so a concurrent insertion is still
+    // refused rather than duplicated.
+    const preflightContent = editor ? editor.getValue() : await this.app.vault.read(file);
+    if (historyDraft) this.history!.buildInsertion(preflightContent, historyDraft);
+    else this.insertion(preflightContent, clean, marker);
+
+    if (assets.length > 0) await this.writeAssets(destination, assets);
+
     let operation: ConversionHistoryRecord | null = null;
     if (editor) {
       const current = editor.getValue();

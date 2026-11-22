@@ -33,6 +33,7 @@ function fakeApp(existing: string[] = [], initialContent: Record<string, string>
       writes.push({ type: 'process', path: file.path, data });
       return data;
     }),
+    read: vi.fn(async (file: TFile) => contents.get(file.path) ?? ''),
   };
   return {
     app: { vault, workspace: { activeEditor: null, iterateAllLeaves: vi.fn() } } as any,
@@ -102,6 +103,27 @@ describe('ObsidianConversionWriter', () => {
     expect(contents.get(notePath)).toContain('Contenido concurrente\n\n$$x^2$$');
     expect(contents.get(notePath)).toContain('<!-- caelestia-ocr:fingerprint-1 -->');
     await expect(writer.write(destination, '$$x^2$$', [])).rejects.toThrow('ya fue insertado');
+  });
+
+  it('rejects a duplicate snapshot before creating any new assets', async () => {
+    const notePath = 'Clases/Álgebra.md';
+    const marker = '<!-- caelestia-ocr:fingerprint-assets -->';
+    const { app, vault } = fakeApp([notePath], { [notePath]: `# Clase\n\n${marker}\n` });
+    const writer = new ObsidianConversionWriter(app);
+    const destination = {
+      ...writer.planInsertion(notePath, 'Blackboard/Ecuación.blackboard'),
+      idempotencyKey: 'fingerprint-assets',
+    };
+
+    await expect(writer.write(destination, '$$x^2$$', [{
+      key: 'r',
+      fileName: 'region.svg',
+      mimeType: 'image/svg+xml',
+      data: '<svg />',
+    }])).rejects.toThrow('ya fue insertado');
+
+    expect(vault.createFolder).not.toHaveBeenCalled();
+    expect(vault.create).not.toHaveBeenCalled();
   });
 
   it('uses the active target editor so insertion is undoable', async () => {
