@@ -138,7 +138,7 @@ export default class BlackboardPlugin extends Plugin {
     // A note can replace the drawing inside the same leaf without changing the active leaf,
     // and a tab switch inside a tab group only repaints the layout. Both must re-route the
     // toolbar, otherwise it stays bound to the drawing that just left the screen.
-    this.registerEvent(this.app.workspace.on('file-open', () => this.routeToolbarAfterViewChange()));
+    this.registerEvent(this.app.workspace.on('file-open', (file) => this.routeToolbarAfterFileOpen(file)));
     // Keep the toolbar clamped inside the active view when the layout changes
     // (sidebar toggled, pane resized, device rotated) and re-route what it drives.
     this.registerEvent(this.app.workspace.on('resize', () => this.repositionToolbars()));
@@ -516,6 +516,33 @@ export default class BlackboardPlugin extends Plugin {
     this.routeToolbar(leaf);
     const win = leaf ? this.leafWindow(leaf) : (activeWindow ?? this.mainWindow());
     if (!win) return;
+    this.scheduleToolbarRoute(win);
+  }
+
+  /**
+   * `file-open` can run before a same-leaf replacement exposes its new view type. When the
+   * incoming file is Markdown, hide that window's controls from the event intent instead of
+   * briefly re-routing to the outgoing Blackboard view. The deferred verification remains the
+   * authority after Obsidian commits the replacement (and restores binding on the return trip).
+   */
+  private routeToolbarAfterFileOpen(file: TFile | null): void {
+    const activeLeaf = this.app.workspace.activeLeaf ?? null;
+    const win = (activeLeaf ? this.leafWindow(activeLeaf) : undefined)
+      ?? activeWindow
+      ?? this.mainWindow();
+    if (file?.extension === 'md') {
+      const toolbar = this.toolbars.get(win);
+      toolbar?.setSurfaceBindingEnabled(false);
+      toolbar?.setHost(null);
+      toolbar?.refreshBinding();
+    } else {
+      this.routeToolbar(activeLeaf);
+    }
+    this.scheduleToolbarRoute(win);
+  }
+
+  /** Keep only the newest post-commit verification for each Obsidian window. */
+  private scheduleToolbarRoute(win: Window): void {
     const pending = this.toolbarRouteTimers.get(win);
     if (pending !== undefined) win.clearTimeout(pending);
     const timer = win.setTimeout(() => {

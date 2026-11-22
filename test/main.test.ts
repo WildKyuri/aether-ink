@@ -191,6 +191,65 @@ describe('BlackboardPlugin', () => {
       }
     });
 
+    it('hides immediately from file-open intent while Blackboard is still the reported view', async () => {
+      vi.useFakeTimers();
+      try {
+        const plugin = createPlugin();
+        const leafContainer = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+        const boardContent = leafContainer.createDiv({ cls: 'view-content' });
+        const currentView = {
+          containerEl: leafContainer,
+          contentEl: boardContent,
+          getViewType: () => 'blackboard-view',
+        };
+        const leaf = { view: currentView };
+        plugin.app.workspace.containerEl = document.body;
+        plugin.app.workspace.activeLeaf = leaf;
+        plugin.app.workspace.iterateAllLeaves = (callback: (entry: any) => void) => callback(leaf);
+
+        const toolbar = {
+          setSurfaceBindingEnabled: vi.fn(),
+          setHost: vi.fn(),
+          refreshBinding: vi.fn(),
+        };
+        (plugin as any).toolbars.set(window, toolbar);
+        const markdown = Object.assign(new TFile(), {
+          path: 'Clases/Destino.md',
+          extension: 'md',
+        });
+
+        // Obsidian announces the incoming file before replacing the outgoing board view.
+        (plugin as any).routeToolbarAfterFileOpen(markdown);
+
+        expect(toolbar.setSurfaceBindingEnabled).toHaveBeenLastCalledWith(false);
+        expect(toolbar.setHost).toHaveBeenLastCalledWith(null);
+        expect(toolbar.refreshBinding).toHaveBeenCalledOnce();
+        leafContainer.remove();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps only the newest deferred toolbar verification during rapid file changes', async () => {
+      vi.useFakeTimers();
+      try {
+        const plugin = createPlugin();
+        plugin.app.workspace.containerEl = document.body;
+        plugin.app.workspace.iterateAllLeaves = () => {};
+        const route = vi.spyOn(plugin as any, 'routeToolbar');
+
+        (plugin as any).routeToolbarAfterFileOpen(null);
+        (plugin as any).routeToolbarAfterFileOpen(null);
+        expect(vi.getTimerCount()).toBe(1);
+
+        route.mockClear();
+        await vi.runAllTimersAsync();
+        expect(route).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('heals stale bbMounted markers from a previous plugin instance at startup', async () => {
       // A prior instance (old version / hot-swap) left a mounted embed behind: marker
       // set and engine DOM present. onload must clear both so re-mount can happen.
