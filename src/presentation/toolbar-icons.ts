@@ -10,6 +10,7 @@
  * (and the .active accent) controls appearance.
  */
 export type IconName =
+  | 'selection'
   | 'pen'
   | 'highlighter'
   | 'eraser'
@@ -31,6 +32,10 @@ const svg = (body: string): string =>
   `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const ICONS: Record<IconName, string> = {
+  selection: svg(
+    '<path d="M4 4h5M4 4v5M20 4h-5M20 4v5M4 20h5M4 20v-5M20 20h-5M20 20v-5"/>' +
+      '<path d="M8 8l9 4-4 2-2 4z" fill="currentColor"/>',
+  ),
   pen: svg('<path d="M4 20l4-1L19 8l-3-3L6 16l-2 4z"/><path d="M14 7l3 3"/>'),
   highlighter: svg(
     '<path d="M9 11l6-6a2 2 0 0 1 3 3l-6 6z"/><path d="M9 11l-4 4v4h4l4-4"/><path d="M4 21h16"/>',

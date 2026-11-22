@@ -2,7 +2,7 @@ import { getStroke } from 'perfect-freehand';
 import type { Point, Stroke } from '../domain/entities';
 import { StrokeManager } from '../domain/stroke-manager';
 import { ToolManager } from '../domain/tool-manager';
-import { fitContentToBox, screenToContent, centerContentInBox, type ViewTransform } from '../domain/geometry';
+import { fitContentToBox, screenToContent, centerContentInBox, type Bounds, type ViewTransform } from '../domain/geometry';
 
 /** Zoom limits applied by setView and zoomAt. */
 const MIN_SCALE = 0.1;
@@ -31,6 +31,10 @@ export class DrawingEngine {
   private displayHeight = 0;
   private contentBounds: { x: number; y: number; width: number; height: number } | null = null;
   private view: ViewTransform = { scale: 1, offsetX: 0, offsetY: 0 };
+  private selectionOverlay: { bounds: Bounds | null; marquee: Bounds | null } = {
+    bounds: null,
+    marquee: null,
+  };
 
   constructor(container: HTMLElement, width?: number, height?: number, toolManager?: ToolManager) {
     this.container = container;
@@ -376,6 +380,17 @@ export class DrawingEngine {
     return { ...this.view };
   }
 
+  /** Selection UI is transient screen state. It is rendered on the active overlay canvas and
+   * is never included in stroke persistence, SVG export or OCR snapshots. */
+  setSelectionOverlay(bounds: Bounds | null, marquee: Bounds | null = null): void {
+    this.selectionOverlay = {
+      bounds: bounds ? { ...bounds } : null,
+      marquee: marquee ? { ...marquee } : null,
+    };
+    this.activeDirty = true;
+    this.requestRender();
+  }
+
   /**
    * Map a pointer event to drawing-space coordinates. `el` must be the same element
    * whose layout size drives `setDisplaySize`. Divides by rect.width/height before
@@ -436,23 +451,69 @@ export class DrawingEngine {
     ctx.clearRect(0, 0, w, h);
     ctx.restore();
 
-    if (this.activePoints.length < 1) return;
+    if (
+      this.activePoints.length < 1 &&
+      !this.selectionOverlay.bounds &&
+      !this.selectionOverlay.marquee
+    ) return;
 
     const dpr = this.pixelRatio;
     ctx.save();
     ctx.setTransform(dpr * this.view.scale, 0, 0, dpr * this.view.scale, dpr * this.view.offsetX, dpr * this.view.offsetY);
 
-    const outlinePoints = getStroke(this.activePoints, {
-      size: this.toolManager.activeSize,
-      thinning: 0.5,
-      simulatePressure: !this.activePoints.some(p => p[2] !== 0.5),
-    });
+    if (this.activePoints.length > 0) {
+      const outlinePoints = getStroke(this.activePoints, {
+        size: this.toolManager.activeSize,
+        thinning: 0.5,
+        simulatePressure: !this.activePoints.some(p => p[2] !== 0.5),
+      });
 
-    ctx.globalAlpha = this.toolManager.activeOpacity;
-    ctx.fillStyle = this.toolManager.activeColor;
-    this.fillOutline(ctx, outlinePoints);
+      ctx.globalAlpha = this.toolManager.activeOpacity;
+      ctx.fillStyle = this.toolManager.activeColor;
+      this.fillOutline(ctx, outlinePoints);
+    }
+
+    this.renderSelectionOverlay(ctx);
 
     ctx.restore();
+  }
+
+  private renderSelectionOverlay(ctx: CanvasRenderingContext2D): void {
+    const drawBox = (bounds: Bounds, dashed: boolean): void => {
+      ctx.beginPath();
+      ctx.moveTo(bounds.x, bounds.y);
+      ctx.lineTo(bounds.x + bounds.width, bounds.y);
+      ctx.lineTo(bounds.x + bounds.width, bounds.y + bounds.height);
+      ctx.lineTo(bounds.x, bounds.y + bounds.height);
+      ctx.closePath();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#4da3ff';
+      ctx.lineWidth = 1.5 / this.view.scale;
+      ctx.setLineDash(dashed ? [6 / this.view.scale, 4 / this.view.scale] : []);
+      ctx.stroke();
+    };
+    if (this.selectionOverlay.marquee) drawBox(this.selectionOverlay.marquee, true);
+    const bounds = this.selectionOverlay.bounds;
+    if (!bounds) {
+      ctx.setLineDash([]);
+      return;
+    }
+    drawBox(bounds, false);
+    const handleSize = 8 / this.view.scale;
+    const half = handleSize / 2;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#4da3ff';
+    ctx.lineWidth = 1.5 / this.view.scale;
+    for (const [x, y] of [
+      [bounds.x, bounds.y],
+      [bounds.x + bounds.width, bounds.y],
+      [bounds.x + bounds.width, bounds.y + bounds.height],
+      [bounds.x, bounds.y + bounds.height],
+    ]) {
+      ctx.fillRect(x - half, y - half, handleSize, handleSize);
+      ctx.strokeRect(x - half, y - half, handleSize, handleSize);
+    }
+    ctx.setLineDash([]);
   }
 
   private renderStrokes(ctx: CanvasRenderingContext2D, strokes: Stroke[]): void {

@@ -12,6 +12,7 @@ import type { SurfaceManager } from './surface-manager';
 import type { DocumentStore, SharedDocumentHandle } from '../application/document-store';
 import { engineSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
+import { SelectionController } from './selection-controller';
 
 // Tracked document/observer teardown callbacks. Handlers are registered with concrete event
 // types (PointerEvent, TouchEvent) and observer entries are called with null. Method syntax
@@ -255,7 +256,30 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     }
   }
 
-  const surface = engineSurface(engine, () => { void saveDrawing(); });
+  let surface: ReturnType<typeof engineSurface>;
+  const selectionController = new SelectionController(
+    doc,
+    drawingContainer,
+    engine,
+    {
+      isActive: () => engine.toolManager.activeTool === 'selection' &&
+        surfaceManager?.surfaceForDocument(doc)?.surface === surface,
+      activate: () => surfaceManager?.setActive(surface),
+      commit: () => {
+        surfaceManager?.refresh();
+        void saveDrawing();
+      },
+    },
+  );
+  surface = engineSurface(
+    engine,
+    () => { void saveDrawing(); },
+    undefined,
+    (tool) => {
+      if (tool !== 'selection') selectionController.clearSelection();
+    },
+    () => selectionController.refreshAfterHistory(),
+  );
   surfaceManager?.register(surface, drawingContainer, {
     getSourcePath: () => filePath,
     getFile: buildCurrentFile,
@@ -329,6 +353,13 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     }
     if (!inside) return;
     if (scrubbyZoom.pointerDown(e)) return;
+    if (engine.toolManager.activeTool === 'selection') {
+      if (selectionController.pointerDown(e)) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+      return;
+    }
     if (!drawInput) return;
 
     e.stopPropagation();
@@ -354,6 +385,11 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
 
   const onDocPointerMove = (e: PointerEvent) => {
     if (scrubbyZoom.pointerMove(e)) return;
+    if (selectionController.pointerMove(e)) {
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
     if (!strokeActive) return;
     if (!isDrawingInput(e)) return;
     e.stopPropagation();
@@ -363,6 +399,10 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
 
   const onDocPointerUp = (e: PointerEvent) => {
     if (scrubbyZoom.pointerEnd(e)) return;
+    if (selectionController.pointerEnd(e)) {
+      e.stopPropagation();
+      return;
+    }
     if (!strokeActive) return;
     if (!isDrawingInput(e)) return;
     strokeActive = false;
@@ -459,6 +499,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     embedEl.removeEventListener('touchstart', blockScribble);
     embedEl.removeEventListener('touchmove', blockScribble);
     scrubbyZoom.destroy();
+    selectionController.destroy();
     surfaceManager?.unregister(surface);
     engine.destroy();
     handle?.release();

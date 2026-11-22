@@ -327,6 +327,21 @@ describe('GlobalToolbar mouse activation and numeric tool shortcuts', () => {
     expect(surface.setTool).toHaveBeenCalledWith('highlighter');
   });
 
+  it('places selection first and maps V, 1, 2 and 3 to the four tools', () => {
+    const { host, surface } = setup();
+
+    const tools = Array.from(host.querySelectorAll<HTMLElement>('[data-tool]'))
+      .map((button) => button.dataset.tool);
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV', bubbles: true, cancelable: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2', bubbles: true, cancelable: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Numpad3', bubbles: true, cancelable: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit1', bubbles: true, cancelable: true }));
+
+    expect(tools.slice(0, 4)).toEqual(['selection', 'pen', 'highlighter', 'eraser']);
+    expect(surface.setTool.mock.calls.map((call) => call[0]))
+      .toEqual(['selection', 'highlighter', 'eraser', 'pen']);
+  });
+
   it('maps unmodified 1, 2 and 3 to pen, highlighter and eraser', () => {
     const { surface } = setup();
 

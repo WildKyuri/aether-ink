@@ -1,6 +1,6 @@
 import type { DrawingEngine } from '../infrastructure/canvas-renderer';
 
-export type ToolName = 'pen' | 'highlighter' | 'eraser';
+export type ToolName = 'selection' | 'pen' | 'highlighter' | 'eraser';
 
 /**
  * The contract the global floating toolbar drives. Implemented by each drawing
@@ -35,14 +35,16 @@ export function engineSurface(
   engine: DrawingEngine,
   save: () => void,
   viewControls?: Pick<Required<DrawingSurface>, 'zoomIn' | 'zoomOut' | 'resetView'>,
+  onToolChange?: (tool: ToolName) => void,
+  onHistoryApplied?: () => void,
 ): DrawingSurface {
   return {
-    setTool: (t) => engine.toolManager.setTool(t),
+    setTool: (t) => { engine.toolManager.setTool(t); onToolChange?.(t); },
     setColor: (c) => engine.toolManager.setColor(c),
     setSize: (s) => engine.toolManager.setSize(s),
-    undo: () => { engine.strokeManager.undo(); engine.staticDirty = true; engine.requestRender(); save(); },
-    redo: () => { engine.strokeManager.redo(); engine.staticDirty = true; engine.requestRender(); save(); },
-    clearAll: () => { engine.strokeManager.clearAll(); engine.staticDirty = true; engine.requestRender(); save(); },
+    undo: () => { engine.strokeManager.undo(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
+    redo: () => { engine.strokeManager.redo(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
+    clearAll: () => { engine.strokeManager.clearAll(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
     ...(viewControls ?? {}),
     get activeTool() { return engine.toolManager.activeTool; },
     get activeColor() { return engine.toolManager.activeColor; },

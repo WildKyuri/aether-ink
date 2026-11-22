@@ -1,4 +1,5 @@
 import type { Stroke } from './entities';
+import { cloneStrokes } from './selection-geometry';
 
 export interface Command {
   execute(): void;
@@ -65,12 +66,14 @@ export class StrokeManager {
    * later stroke added to the live list cannot leak into history.
    */
   commitReplace(before: Stroke[]): boolean {
-    const after = this.strokes.slice();
-    if (before.length === after.length && before.every((s, i) => s === after[i])) return false;
-    this.strokes = after;
+    const liveAfter = this.strokes;
+    if (before.length === liveAfter.length && before.every((s, i) => s === liveAfter[i])) return false;
+    const beforeSnapshot = cloneStrokes(before);
+    const afterSnapshot = cloneStrokes(liveAfter);
+    this.strokes = cloneStrokes(afterSnapshot);
     this.undoStack.push({
-      execute: () => { this.strokes = after; },
-      undo: () => { this.strokes = before; },
+      execute: () => { this.strokes = cloneStrokes(afterSnapshot); },
+      undo: () => { this.strokes = cloneStrokes(beforeSnapshot); },
     });
     this.redoStack.length = 0;
     return true;

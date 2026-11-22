@@ -21,7 +21,7 @@ export interface Stroke {
 }
 
 export interface ToolState {
-  activeTool: 'pen' | 'highlighter' | 'eraser';
+  activeTool: 'selection' | 'pen' | 'highlighter' | 'eraser';
   penColor: string;
   penSize: number;
   highlighterColor: string;

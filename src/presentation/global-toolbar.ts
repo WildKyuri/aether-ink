@@ -6,10 +6,11 @@ import type { PluginSettings, ToolbarPosition } from '../domain/entities';
 import { DEFAULT_PLUGIN_SETTINGS } from '../domain/entities';
 import type { IroColorPickerLike, IroModuleLike } from '../types/obsidian-internals';
 
-const TOOLS: Array<{ name: ToolName; icon: IconName; label: string }> = [
-  { name: 'pen', icon: 'pen', label: 'Pen' },
-  { name: 'highlighter', icon: 'highlighter', label: 'Highlighter' },
-  { name: 'eraser', icon: 'eraser', label: 'Eraser' },
+const TOOLS: Array<{ name: ToolName; icon: IconName; label: string; shortcut: string }> = [
+  { name: 'selection', icon: 'selection', label: 'Selection', shortcut: 'V' },
+  { name: 'pen', icon: 'pen', label: 'Pen', shortcut: '1' },
+  { name: 'highlighter', icon: 'highlighter', label: 'Highlighter', shortcut: '2' },
+  { name: 'eraser', icon: 'eraser', label: 'Eraser', shortcut: '3' },
 ];
 // Pen and eraser share the finer pen scale; the highlighter gets its own markedly wider
 // scale so a marker reads like a marker rather than a fat pen. Each is five presets.
@@ -27,7 +28,7 @@ export class GlobalToolbar {
   private root: HTMLElement;
   private pill: HTMLElement;
   private toolButtons = new Map<ToolName, HTMLElement>();
-  private colorWell!: HTMLElement;
+  private colorWell!: HTMLButtonElement;
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private clearBtn!: HTMLButtonElement;
@@ -35,7 +36,7 @@ export class GlobalToolbar {
   private colorPopover!: HTMLElement;
   private sizePopover!: HTMLElement;
   private sizeRow!: HTMLElement;
-  private sizeBtn!: HTMLElement;
+  private sizeBtn!: HTMLButtonElement;
   // iro.ColorPicker, typed loosely because iro ships no strict types to import
   private picker: IroColorPickerLike | null = null;
   private surface: DrawingSurface | null = null;
@@ -157,8 +158,7 @@ export class GlobalToolbar {
     });
 
     for (const t of TOOLS) {
-      const shortcut = String(TOOLS.indexOf(t) + 1);
-      const btn = this.iconButton(t.icon, t.label, shortcut);
+      const btn = this.iconButton(t.icon, t.label, t.shortcut);
       btn.dataset.tool = t.name;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -179,7 +179,7 @@ export class GlobalToolbar {
       if (this.surface?.activeTool === 'eraser') return;
       this.togglePopover('color');
     });
-    this.surfaceControls.push(this.colorWell as HTMLButtonElement);
+    this.surfaceControls.push(this.colorWell);
 
     const sizeBtn = this.iconButton('size', 'Brush size');
     sizeBtn.classList.add('blackboard-gt-size-btn');
@@ -606,6 +606,10 @@ export class GlobalToolbar {
     for (const [name, btn] of this.toolButtons) {
       btn.classList.toggle('active', name === this.surface.activeTool);
     }
+    const selecting = this.surface.activeTool === 'selection';
+    this.colorWell.disabled = selecting;
+    this.sizeBtn.disabled = selecting;
+    if (selecting) this.closePopovers();
     this.updateToolTints();
     this.updateSizeIcon();
     this.undoBtn.disabled = !this.surface.canUndo();
@@ -710,7 +714,9 @@ export class GlobalToolbar {
     if (!this.surface || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
-    const tool = e.code === 'Digit1' || e.code === 'Numpad1'
+    const tool = e.code === 'KeyV'
+      ? 'selection'
+      : e.code === 'Digit1' || e.code === 'Numpad1'
       ? 'pen'
       : e.code === 'Digit2' || e.code === 'Numpad2'
         ? 'highlighter'

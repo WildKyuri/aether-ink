@@ -16,6 +16,7 @@ declare const __DEV_BUILD__: boolean;
 import type { SurfaceManager } from './surface-manager';
 import { engineSurface, type DrawingSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
+import { SelectionController } from './selection-controller';
 
 export interface ConversionHistoryControls {
   undo(): void;
@@ -95,6 +96,7 @@ export class BlackboardView extends TextFileView {
   // two paths can never undo twice for one keypress.
   private handledKeyEvent: KeyboardEvent | null = null;
   private scrubbyZoom: ScrubbyZoom | null = null;
+  private selectionController: SelectionController | null = null;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -233,6 +235,22 @@ export class BlackboardView extends TextFileView {
     this.engine.staticDirty = true;
     this.engine.render();
 
+    this.selectionController = new SelectionController(
+      this.drawingContainer.ownerDocument,
+      this.drawingContainer,
+      this.engine,
+      {
+        isActive: () => this.engine?.toolManager.activeTool === 'selection' &&
+          this.surfaceManager?.surfaceForDocument(this.drawingContainer!.ownerDocument)?.surface === this.surface,
+        activate: () => {
+          if (this.surface) this.surfaceManager?.setActive(this.surface);
+        },
+        commit: () => {
+          this.persist();
+          this.surfaceManager?.refresh();
+        },
+      },
+    );
     this.surface = engineSurface(this.engine, () => this.persist(), this.isEmbedded ? undefined : {
       zoomIn: () => {
         this.userInteracted = true;
@@ -246,7 +264,9 @@ export class BlackboardView extends TextFileView {
         this.userInteracted = false;
         this.engine?.refitToContent(0, STANDALONE_FIT_MARGIN, 1);
       },
-    });
+    }, (tool) => {
+      if (tool !== 'selection') this.selectionController?.clearSelection();
+    }, () => this.selectionController?.refreshAfterHistory());
     this.surfaceManager?.register(this.surface, this.drawingContainer, {
       getSourcePath: () => this.file?.path ?? '',
       getFile: () => this.buildFile(),
@@ -447,6 +467,8 @@ export class BlackboardView extends TextFileView {
     }
     this.scrubbyZoom?.destroy();
     this.scrubbyZoom = null;
+    this.selectionController?.destroy();
+    this.selectionController = null;
     if (this.surface) {
       this.surfaceManager?.unregister(this.surface);
       this.surface = null;
@@ -520,6 +542,7 @@ export class BlackboardView extends TextFileView {
     this.engine.strokeManager.clearAll();
     this.engine.staticDirty = true;
     this.engine.requestRender();
+    this.selectionController?.refreshAfterHistory();
     this.persist();
     this.surfaceManager?.refresh();
   }
@@ -536,6 +559,7 @@ export class BlackboardView extends TextFileView {
     }
     this.engine.staticDirty = true;
     this.engine.requestRender();
+    this.selectionController?.refreshAfterHistory();
     this.persist();
     this.surfaceManager?.refresh();
   }
@@ -650,6 +674,14 @@ export class BlackboardView extends TextFileView {
         return;
       }
 
+      if (engine.toolManager.activeTool === 'selection') {
+        if (this.selectionController?.pointerDown(e)) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+        return;
+      }
+
       // Standalone desktop space+drag pan (mouse held with the space bar down).
       if (!this.isEmbedded && this.spaceDown && e.pointerType !== 'touch') {
         e.stopPropagation();
@@ -690,6 +722,11 @@ export class BlackboardView extends TextFileView {
 
     const onDocPointerMove = (e: PointerEvent) => {
       if (this.scrubbyZoom?.pointerMove(e)) return;
+      if (this.selectionController?.pointerMove(e)) {
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
       // Standalone finger navigation (pan, pinch-zoom). It only moves the view and never
       // touches the DocumentStore.
       if (!this.isEmbedded && this.navPointers.has(e.pointerId)) {
@@ -742,6 +779,10 @@ export class BlackboardView extends TextFileView {
 
     const onDocPointerUp = (e: PointerEvent) => {
       if (this.scrubbyZoom?.pointerEnd(e)) return;
+      if (this.selectionController?.pointerEnd(e)) {
+        e.stopPropagation();
+        return;
+      }
       if (!this.isEmbedded && this.navPointers.has(e.pointerId)) {
         this.navPointers.delete(e.pointerId);
         this.pinchPrev = null;
