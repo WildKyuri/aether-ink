@@ -15,6 +15,7 @@ import { segmentSnapshot } from '../src/application/recognition/segmentation';
 import { DeterministicMockEngine } from '../src/application/recognition/mock-engine';
 import { ConvertBlackboardUseCase } from '../src/application/recognition/convert-blackboard';
 import { renderConversion, initialClassification } from '../src/application/recognition/render-conversion';
+import { moveSelected, scaleSelected } from '../src/domain/selection-geometry';
 
 beforeAll(() => {
   if (!window.crypto?.subtle) Object.defineProperty(window, 'crypto', { value: webcrypto, configurable: true });
@@ -117,6 +118,21 @@ describe('recognition snapshot', () => {
     expect(guided.contentBounds).toEqual(plain.contentBounds);
     expect(guided.fingerprint).toBe(plain.fingerprint);
     expect(guided.strokes).toEqual(plain.strokes);
+  });
+
+  it('sends moved and proportionally scaled vector geometry to OCR without raster loss', async () => {
+    const original = [stroke('a', 10, 20, [[10, 20, 0.25], [30, 40, 0.8]])];
+    const moved = moveSelected(original, new Set(['a']), 100, -10);
+    const transformed = scaleSelected(moved, new Set(['a']), { x: 110, y: 10 }, 2);
+    const snapshot = await createRecognitionSnapshot(
+      'Blackboard/transformed.blackboard',
+      file(transformed),
+    );
+
+    expect(snapshot.strokes[0].points).toEqual([[110, 10, 0.25], [150, 50, 0.8]]);
+    expect(snapshot.strokes[0].size).toBe(8);
+    expect(snapshot.strokes[0].hasPressure).toBe(false);
+    expect(snapshot.contentBounds).toEqual({ x: 106, y: 6, width: 48, height: 48 });
   });
 
   it('reads the target path lazily, after Obsidian has assigned the view file', async () => {

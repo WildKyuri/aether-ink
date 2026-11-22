@@ -890,6 +890,17 @@ describe('DrawingEngine page guides', () => {
     expect(engine.getContentBounds()).toEqual({ x: -102, y: 1298, width: 54, height: 54 });
     expect(engine.getViewBounds()).toEqual({ x: -102, y: 0, width: 942, height: 1352 });
   });
+
+  it('does not include a guide-only page in exported stroke previews', async () => {
+    const engine = new DrawingEngine(createMockContainer(), 800, 600);
+    engine.setPageGuide({
+      mode: 'letter-cornell',
+      visible: true,
+      cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
+    });
+
+    await expect(engine.exportThumbnail()).resolves.toBeNull();
+  });
 });
 
 // Transform mutators the presentation layer uses for pan/zoom (setView/panBy/zoomAt). They
