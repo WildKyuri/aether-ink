@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { MarkdownPreviewModal } from '../src/presentation/conversion-modals';
+import { ConversionProgressModal, MarkdownPreviewModal } from '../src/presentation/conversion-modals';
 import type {
   ConversionDestination,
   ConversionDraft,
@@ -97,6 +97,13 @@ function openPreview() {
 }
 
 describe('conversion preview modal layout', () => {
+  it('shows the exact destination before the user can save', () => {
+    const { modal } = openPreview();
+
+    expect(modal.contentEl.querySelector('.blackboard-conversion-destination')?.textContent)
+      .toBe(`Destino: ${destination.notePath}`);
+  });
+
   it('applies the dialog width to the modal box, never to its content', () => {
     const { modal } = openPreview();
 
@@ -183,6 +190,67 @@ describe('conversion preview modal layout', () => {
     const rendered = modal.contentEl.querySelector('.blackboard-conversion-preview-rendered');
 
     expect(rendered?.textContent).toContain('\\frac{2}{3} = x - y = f');
+  });
+
+  it('locks the save action synchronously so repeated clicks cannot insert twice', async () => {
+    let release!: () => void;
+    const sink = writer();
+    sink.write = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+    const app = {
+      vault: { getAbstractFileByPath: vi.fn(() => null) },
+      workspace: { getLeaf: vi.fn() },
+    };
+    const modal = new MarkdownPreviewModal(app as never, draft(), exporter(), sink);
+    modal.open();
+    const save = modal.contentEl.querySelector('button.mod-cta') as HTMLButtonElement;
+
+    save.click();
+    save.click();
+
+    expect(save.disabled).toBe(true);
+    expect(sink.write).toHaveBeenCalledOnce();
+    release();
+    await Promise.resolve();
+  });
+
+  it('keeps the preview and re-enables saving after a write error', async () => {
+    const sink = writer();
+    sink.write = vi.fn(async () => { throw new Error('disk failure'); });
+    const modal = new MarkdownPreviewModal({} as never, draft(), exporter(), sink);
+    modal.open();
+    const save = modal.contentEl.querySelector('button.mod-cta') as HTMLButtonElement;
+    const source = modal.contentEl.querySelector('textarea') as HTMLTextAreaElement;
+    const before = source.value;
+
+    save.click();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(save.disabled).toBe(false);
+    expect(source.value).toBe(before);
+    expect(modal.contentEl.querySelector('textarea')).toBe(source);
+  });
+});
+
+describe('conversion progress cancellation', () => {
+  it('aborts when the progress dialog is closed before completion', () => {
+    const controller = new AbortController();
+    const modal = new ConversionProgressModal({} as never, controller);
+    modal.open();
+
+    modal.close();
+
+    expect(controller.signal.aborted).toBe(true);
+  });
+
+  it('does not abort when conversion finishes normally', () => {
+    const controller = new AbortController();
+    const modal = new ConversionProgressModal({} as never, controller);
+    modal.open();
+
+    modal.finish();
+
+    expect(controller.signal.aborted).toBe(false);
   });
 });
 

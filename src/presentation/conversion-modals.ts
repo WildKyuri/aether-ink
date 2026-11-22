@@ -21,7 +21,7 @@ const KIND_OPTIONS: ReadonlyArray<{ value: RegionKind; label: string }> = [
   { value: 'unknown', label: 'Pendiente' },
 ];
 
-class ConversionProgressModal extends Modal {
+export class ConversionProgressModal extends Modal {
   private statusEl!: HTMLElement;
   private progressEl!: HTMLProgressElement;
   private completed = false;
