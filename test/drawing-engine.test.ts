@@ -15,7 +15,11 @@ function createMockContext() {
     moveTo: vi.fn(),
     lineTo: vi.fn(),
     fill: vi.fn(),
+    stroke: vi.fn(),
     closePath: vi.fn(),
+    strokeRect: vi.fn(),
+    setLineDash: vi.fn(),
+    fillText: vi.fn(),
     scale: vi.fn(),
     translate: vi.fn(),
     fillRect: vi.fn(),
@@ -24,6 +28,9 @@ function createMockContext() {
     globalAlpha: 1,
     globalCompositeOperation: 'source-over',
     fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
   };
 }
 
@@ -843,6 +850,45 @@ describe('DrawingEngine stable reference-size fit (same fit on every mount)', ()
     engine.fitReferenceSize(200, 100, 0);
 
     expect(engine.getViewTransform().scale).toBeCloseTo(2, 5);
+  });
+});
+
+describe('DrawingEngine page guides', () => {
+  it('renders a Cornell guide behind strokes without adding vector strokes', () => {
+    const engine = new DrawingEngine(createMockContainer(), 800, 600);
+    engine.setPageGuide({
+      mode: 'a4-cornell',
+      visible: true,
+      cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
+    });
+
+    engine.render();
+
+    expect(mockCtx.stroke).toHaveBeenCalled();
+    expect(mockCtx.fillText).toHaveBeenCalledWith('Encabezado', expect.any(Number), expect.any(Number));
+    expect(engine.strokeManager.strokes).toEqual([]);
+  });
+
+  it('unions page and out-of-page strokes only for navigation bounds', () => {
+    const engine = new DrawingEngine(createMockContainer(), 800, 600);
+    engine.setPageGuide({
+      mode: 'a4-portrait',
+      visible: true,
+      cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
+    });
+    engine.loadStrokes([{
+      id: 'outside',
+      tool: 'pen',
+      color: '#fff',
+      size: 4,
+      opacity: 1,
+      points: [[-100, 1300, 0.5], [-50, 1350, 0.5]],
+      hasPressure: false,
+      timestamp: 1,
+    }]);
+
+    expect(engine.getContentBounds()).toEqual({ x: -102, y: 1298, width: 54, height: 54 });
+    expect(engine.getViewBounds()).toEqual({ x: -102, y: 0, width: 942, height: 1352 });
   });
 });
 

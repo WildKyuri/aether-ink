@@ -152,6 +152,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   // surface.
   const engine = new DrawingEngine(drawingContainer, box0.w, box0.h, toolManager);
   engine.loadStrokes(handle ? handle.getStrokes() : file.strokes);
+  engine.setPageGuide?.(refFile().pageGuide);
   engine.setDisplaySize(box0.w, box0.h);
   const fitAll = () => engine.fitReferenceSize(refFile().width, refFile().height, 0, maxFitScale, EMBED_FIT_MARGIN);
   fitAll();
@@ -167,6 +168,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   if (handle) {
     handle.subscribe(() => {
       engine.loadStrokes(handle.getStrokes());
+      engine.setPageGuide?.(handle.getFile().pageGuide);
       engine.staticDirty = true;
       engine.requestRender();
       if (engine.contentFitsView()) return;
@@ -235,13 +237,15 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
 
   function buildCurrentFile(): BlackboardFile {
     const b = engine.getContentBounds();
+    const vb = engine.getViewBounds?.() ?? b;
     return {
         version: 3,
-        width: b.width || 800,
-        height: b.height || 600,
+        width: vb.width || 800,
+        height: vb.height || 600,
         strokes: JSON.parse(JSON.stringify(engine.strokeManager.strokes)) as Stroke[],
         background: { color: 'transparent' },
         contentBounds: (b.width > 0 && b.height > 0) ? b : undefined,
+        pageGuide: engine.getPageGuide?.(),
     };
   }
 

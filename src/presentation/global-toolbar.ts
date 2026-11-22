@@ -5,6 +5,8 @@ import { setToolbarIcon, setSizeDotIcon, type IconName } from './toolbar-icons';
 import type { PluginSettings, ToolbarPosition } from '../domain/entities';
 import { DEFAULT_PLUGIN_SETTINGS } from '../domain/entities';
 import type { IroColorPickerLike, IroModuleLike } from '../types/obsidian-internals';
+import type { CornellProportions, PageGuide, PageGuideMode } from '../domain/page-guide';
+import { DEFAULT_CORNELL_PROPORTIONS } from '../domain/page-guide';
 
 const TOOLS: Array<{ name: ToolName; icon: IconName; label: string; shortcut: string }> = [
   { name: 'selection', icon: 'selection', label: 'Selection', shortcut: 'V' },
@@ -37,6 +39,10 @@ export class GlobalToolbar {
   private sizePopover!: HTMLElement;
   private sizeRow!: HTMLElement;
   private sizeBtn!: HTMLButtonElement;
+  private pagePopover!: HTMLElement;
+  private pageModeSelect!: HTMLSelectElement;
+  private pageVisibleInput!: HTMLInputElement;
+  private pageRatioInputs = new Map<keyof CornellProportions, HTMLInputElement>();
   // iro.ColorPicker, typed loosely because iro ships no strict types to import
   private picker: IroColorPickerLike | null = null;
   private surface: DrawingSurface | null = null;
@@ -186,6 +192,13 @@ export class GlobalToolbar {
     sizeBtn.addEventListener('click', (e) => { e.stopPropagation(); this.togglePopover('size'); });
     this.surfaceControls.push(sizeBtn);
     this.sizeBtn = sizeBtn;
+    const pageBtn = this.iconButton('page', 'Page format');
+    pageBtn.dataset.action = 'page-format';
+    pageBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.togglePopover('page');
+    });
+    this.surfaceControls.push(pageBtn);
     this.separator();
 
     this.undoBtn = this.iconButton('undo', 'Undo');
@@ -257,6 +270,7 @@ export class GlobalToolbar {
 
     this.buildColorPopover();
     this.buildSizePopover();
+    this.buildPagePopover();
   }
 
   private buildColorPopover(): void {
@@ -300,6 +314,83 @@ export class GlobalToolbar {
     label.textContent = 'Brush size';
     this.sizeRow = this.sizePopover.createDiv({ cls: 'blackboard-gt-size-row' });
     this.rebuildSizeDots();
+  }
+
+  private buildPagePopover(): void {
+    this.pagePopover = this.host.createDiv({ cls: 'blackboard-gt-popover blackboard-gt-page-popover' });
+    this.pagePopover.setCssStyles({ display: 'none' });
+    this.pagePopover.addEventListener('pointerdown', (event) => event.stopPropagation());
+    this.pagePopover.createDiv({ cls: 'blackboard-gt-popover-label', text: 'Page guide' });
+
+    this.pageModeSelect = this.pagePopover.createEl('select');
+    this.pageModeSelect.className = 'blackboard-gt-page-select';
+    const modes: Array<[PageGuideMode, string]> = [
+      ['free', 'Free canvas'],
+      ['a4-portrait', 'A4 portrait'],
+      ['letter-portrait', 'Letter portrait'],
+      ['a4-cornell', 'A4 Cornell'],
+      ['letter-cornell', 'Letter Cornell'],
+    ];
+    for (const [value, label] of modes) {
+      this.pageModeSelect.createEl('option', { value, text: label });
+    }
+    this.pageModeSelect.addEventListener('change', () => {
+      const guide = this.currentPageGuide();
+      guide.mode = this.pageModeSelect.value as PageGuideMode;
+      if (guide.mode !== 'free') guide.visible = true;
+      this.surface?.setPageGuide?.(guide);
+      this.syncPageControls();
+    });
+
+    const visibleLabel = this.pagePopover.createEl('label', { cls: 'blackboard-gt-page-check' });
+    this.pageVisibleInput = visibleLabel.createEl('input', { type: 'checkbox' });
+    visibleLabel.appendChild(visibleLabel.ownerDocument.createTextNode('Show guide'));
+    this.pageVisibleInput.addEventListener('change', () => {
+      const guide = this.currentPageGuide();
+      guide.visible = this.pageVisibleInput.checked;
+      this.surface?.setPageGuide?.(guide);
+    });
+
+    const ratios: Array<[keyof CornellProportions, string, number, number]> = [
+      ['header', 'Header', 6, 25],
+      ['cue', 'Cue column', 15, 45],
+      ['summary', 'Summary', 10, 30],
+      ['margin', 'Margins', 2, 12],
+    ];
+    for (const [key, label, min, max] of ratios) {
+      const row = this.pagePopover.createEl('label', { cls: 'blackboard-gt-page-ratio' });
+      row.appendChild(row.ownerDocument.createTextNode(label));
+      const input = row.createEl('input', { type: 'range' });
+      input.min = String(min);
+      input.max = String(max);
+      input.step = '1';
+      input.addEventListener('change', () => {
+        const guide = this.currentPageGuide();
+        guide.cornell[key] = Number(input.value) / 100;
+        this.surface?.setPageGuide?.(guide);
+      });
+      this.pageRatioInputs.set(key, input);
+    }
+  }
+
+  private currentPageGuide(): PageGuide {
+    const guide = this.surface?.pageGuide;
+    return guide
+      ? { mode: guide.mode, visible: guide.visible, cornell: { ...guide.cornell } }
+      : { mode: 'free', visible: false, cornell: { ...DEFAULT_CORNELL_PROPORTIONS } };
+  }
+
+  private syncPageControls(): void {
+    const guide = this.currentPageGuide();
+    this.pageModeSelect.value = guide.mode;
+    this.pageVisibleInput.checked = guide.visible;
+    this.pageVisibleInput.disabled = guide.mode === 'free';
+    const cornell = guide.mode === 'a4-cornell' || guide.mode === 'letter-cornell';
+    for (const [key, input] of this.pageRatioInputs) {
+      input.value = String(Math.round(guide.cornell[key] * 100));
+      input.disabled = !cornell;
+      input.closest('label')?.classList.toggle('is-disabled', !cornell);
+    }
   }
 
   /** The preset size scale for the active tool: the highlighter's own wider scale, else the
@@ -612,6 +703,7 @@ export class GlobalToolbar {
     if (selecting) this.closePopovers();
     this.updateToolTints();
     this.updateSizeIcon();
+    this.syncPageControls();
     this.undoBtn.disabled = !this.surface.canUndo();
     this.redoBtn.disabled = !this.surface.canRedo();
     const navigationAvailable = !!(
@@ -667,10 +759,12 @@ export class GlobalToolbar {
     this.closePopovers();
   }
 
-  private togglePopover(which: 'color' | 'size'): void {
-    const target = which === 'color' ? this.colorPopover : this.sizePopover;
-    const other = which === 'color' ? this.sizePopover : this.colorPopover;
-    other.setCssStyles({ display: 'none' });
+  private togglePopover(which: 'color' | 'size' | 'page'): void {
+    const target = which === 'color'
+      ? this.colorPopover
+      : which === 'size'
+        ? this.sizePopover
+        : this.pagePopover;
     const open = target.style.display === 'none';
     this.closePopovers();
     if (open) {
@@ -682,6 +776,7 @@ export class GlobalToolbar {
       // highlighter) and highlight the dot matching the active size. Otherwise sync() only
       // runs on selection.
       if (which === 'size') this.rebuildSizeDots();
+      if (which === 'page') this.syncPageControls();
       this.positionPopover(target);
     }
   }
@@ -689,6 +784,7 @@ export class GlobalToolbar {
   private closePopovers(): void {
     this.colorPopover.setCssStyles({ display: 'none' });
     this.sizePopover.setCssStyles({ display: 'none' });
+    this.pagePopover.setCssStyles({ display: 'none' });
   }
 
   /** Select a tool through the same path for pointer activation and numeric shortcuts. */
@@ -799,5 +895,6 @@ export class GlobalToolbar {
     this.pill.remove();
     this.colorPopover.remove();
     this.sizePopover.remove();
+    this.pagePopover.remove();
   }
 }

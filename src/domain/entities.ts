@@ -1,5 +1,7 @@
-export const FILE_EXTENSION = 'blackboard';
+import type { PageGuide } from './page-guide';
+import { DEFAULT_PAGE_GUIDE, clonePageGuide, pageSize, validatePageGuide } from './page-guide';
 
+export const FILE_EXTENSION = 'blackboard';
 export type Point = [number, number, number];
 
 export interface Background {
@@ -143,15 +145,19 @@ export interface BlackboardFile {
   background: { color: string };
   /** Cached drawing-space content bounding box (recomputable from strokes). */
   contentBounds?: { x: number; y: number; width: number; height: number };
+  /** Optional per-board visual page guide. Absent means a legacy unrestricted board. */
+  pageGuide?: PageGuide;
 }
 
 export function createDefaultFile(_settings: PluginSettings): BlackboardFile {
+  const size = pageSize(DEFAULT_PAGE_GUIDE.mode)!;
   return {
     version: 3,
-    width: 800,
-    height: 600,
+    width: size.width,
+    height: size.height,
     strokes: [],
     background: { color: 'transparent' },
+    pageGuide: clonePageGuide(DEFAULT_PAGE_GUIDE),
   };
 }
 
@@ -187,6 +193,8 @@ export function validateFileData(raw: unknown): BlackboardFile | null {
       result.contentBounds = { x: cb.x, y: cb.y, width: cb.width, height: cb.height };
     }
   }
+  const pageGuide = validatePageGuide(raw.pageGuide);
+  if (pageGuide) result.pageGuide = pageGuide;
   return result;
 }
 

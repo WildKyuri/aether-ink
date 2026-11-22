@@ -224,11 +224,12 @@ describe('deserialize', () => {
 });
 
 describe('createDefaultFile', () => {
-  it('returns version 3 with default dimensions', () => {
+  it('returns version 3 with A4 dimensions in logical page units', () => {
     const file = createDefaultFile(DEFAULT_PLUGIN_SETTINGS);
     expect(file.version).toBe(3);
-    expect(file.width).toBe(800);
-    expect(file.height).toBe(600);
+    expect(file.width).toBe(840);
+    expect(file.height).toBe(1188);
+    expect(file.pageGuide?.mode).toBe('a4-cornell');
   });
 });
 
@@ -244,6 +245,7 @@ describe('file format v3', () => {
     const { file, readonly } = deserialize(v2);
     expect(readonly).toBe(false);
     expect(file.strokes).toEqual([]);
+    expect(file.pageGuide).toBeUndefined();
   });
 
   it('deserialize reads a v3 file without marking it readonly', () => {
@@ -266,5 +268,23 @@ describe('file format v3', () => {
   it('keeps valid numeric contentBounds', () => {
     const good = JSON.stringify({ version: 3, strokes: [], contentBounds: { x: 1, y: 2, width: 30, height: 40 } });
     expect(deserialize(good).file.contentBounds).toEqual({ x: 1, y: 2, width: 30, height: 40 });
+  });
+
+  it('round-trips a per-board Cornell guide and clamps unsafe proportions', () => {
+    const input = makeFile({
+      pageGuide: {
+        mode: 'letter-cornell',
+        visible: false,
+        cornell: { header: 0.9, cue: 0.01, summary: 0.2, margin: 0.08 },
+      },
+    });
+
+    const { file } = deserialize(serialize(input));
+
+    expect(file.pageGuide).toEqual({
+      mode: 'letter-cornell',
+      visible: false,
+      cornell: { header: 0.25, cue: 0.15, summary: 0.2, margin: 0.08 },
+    });
   });
 });

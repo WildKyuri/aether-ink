@@ -1,4 +1,5 @@
 import type { DrawingEngine } from '../infrastructure/canvas-renderer';
+import type { PageGuide } from '../domain/page-guide';
 
 export type ToolName = 'selection' | 'pen' | 'highlighter' | 'eraser';
 
@@ -19,6 +20,8 @@ export interface DrawingSurface {
   zoomIn?(): void;
   zoomOut?(): void;
   resetView?(): void;
+  setPageGuide?(guide: PageGuide): void;
+  readonly pageGuide?: PageGuide;
   readonly activeTool: ToolName;
   readonly activeColor: string;
   readonly activeSize: number;
@@ -45,12 +48,14 @@ export function engineSurface(
     undo: () => { engine.strokeManager.undo(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
     redo: () => { engine.strokeManager.redo(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
     clearAll: () => { engine.strokeManager.clearAll(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
+    setPageGuide: (guide) => { engine.setPageGuide?.(guide); save(); },
     ...(viewControls ?? {}),
     get activeTool() { return engine.toolManager.activeTool; },
     get activeColor() { return engine.toolManager.activeColor; },
     get activeSize() { return engine.toolManager.activeSize; },
     get penColor() { return engine.toolManager.penColor; },
     get highlighterColor() { return engine.toolManager.highlighterColor; },
+    get pageGuide() { return engine.getPageGuide?.(); },
     canUndo: () => engine.strokeManager.canUndo(),
     canRedo: () => engine.strokeManager.canRedo(),
   };

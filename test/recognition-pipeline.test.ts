@@ -104,6 +104,21 @@ describe('recognition snapshot', () => {
     expect(renamed.fingerprint).toBe(first.fingerprint);
   });
 
+  it('excludes page guides from OCR geometry and fingerprints', async () => {
+    const drawing = file([stroke('a', -50, 900)]);
+    const plain = await createRecognitionSnapshot('Blackboard/example.blackboard', drawing);
+    drawing.pageGuide = {
+      mode: 'a4-cornell',
+      visible: true,
+      cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
+    };
+    const guided = await createRecognitionSnapshot('Blackboard/example.blackboard', drawing);
+
+    expect(guided.contentBounds).toEqual(plain.contentBounds);
+    expect(guided.fingerprint).toBe(plain.fingerprint);
+    expect(guided.strokes).toEqual(plain.strokes);
+  });
+
   it('reads the target path lazily, after Obsidian has assigned the view file', async () => {
     let path = '';
     const drawing = file([stroke('a', 0, 0)]);

@@ -1,5 +1,7 @@
 import { getStroke } from 'perfect-freehand';
 import type { Point, Stroke } from '../domain/entities';
+import type { PageGuide } from '../domain/page-guide';
+import { clonePageGuide, pageGuideBounds, pageGuideLines } from '../domain/page-guide';
 import { StrokeManager } from '../domain/stroke-manager';
 import { ToolManager } from '../domain/tool-manager';
 import { fitContentToBox, screenToContent, centerContentInBox, type Bounds, type ViewTransform } from '../domain/geometry';
@@ -35,6 +37,7 @@ export class DrawingEngine {
     bounds: null,
     marquee: null,
   };
+  private pageGuide: PageGuide | undefined;
 
   constructor(container: HTMLElement, width?: number, height?: number, toolManager?: ToolManager) {
     this.container = container;
@@ -71,6 +74,16 @@ export class DrawingEngine {
       this.strokeManager.strokes.push(JSON.parse(JSON.stringify(stroke)) as Stroke);
     }
     this.staticDirty = true;
+  }
+
+  setPageGuide(guide: PageGuide | undefined): void {
+    this.pageGuide = guide ? clonePageGuide(guide) : undefined;
+    this.staticDirty = true;
+    this.requestRender();
+  }
+
+  getPageGuide(): PageGuide | undefined {
+    return this.pageGuide ? clonePageGuide(this.pageGuide) : undefined;
   }
 
   beginStroke(pointerType: string): void {
@@ -196,6 +209,20 @@ export class DrawingEngine {
     };
   }
 
+  /** Bounds used only for on-screen navigation and persisted display size. OCR and exports
+   * continue to use getContentBounds(), which contains strokes only. */
+  getViewBounds(): Bounds {
+    const content = this.getContentBounds();
+    const page = pageGuideBounds(this.pageGuide);
+    if (!page) return content;
+    if (content.width <= 0 || content.height <= 0) return page;
+    const minX = Math.min(content.x, page.x);
+    const minY = Math.min(content.y, page.y);
+    const maxX = Math.max(content.x + content.width, page.x + page.width);
+    const maxY = Math.max(content.y + content.height, page.y + page.height);
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }
+
 
   setCanvasSize(width: number, height: number): void {
     if (width === 0 || height === 0) return;
@@ -234,7 +261,7 @@ export class DrawingEngine {
   centerInBox(boxW: number, boxH: number): void {
     if (boxW <= 0 || boxH <= 0) return;
     this.resizeBackingStore(boxW, boxH);
-    const b = this.getContentBounds();
+    const b = this.getViewBounds();
     this.contentBounds = (b.width > 0 && b.height > 0) ? b : null;
     this.view = centerContentInBox({ width: boxW, height: boxH }, this.contentBounds);
     this.staticDirty = true;
@@ -311,7 +338,7 @@ export class DrawingEngine {
 
   /** Recompute the content bbox from current strokes and re-fit. Call on idle, NOT mid-stroke. */
   refitToContent(padding = 0, screenMargin = 0, maxScale = Infinity): void {
-    const b = this.getContentBounds();
+    const b = this.getViewBounds();
     this.contentBounds = (b.width > 0 && b.height > 0) ? b : null;
     this.recomputeView(padding, screenMargin, maxScale);
     this.staticDirty = true;
@@ -334,7 +361,7 @@ export class DrawingEngine {
    * call this on layout or resize only, never per stroke.
    */
   fitReferenceSize(refWidth: number, refHeight: number, padding = 0, maxScale = Infinity, screenMargin = 0): void {
-    const b = this.getContentBounds();
+    const b = this.getViewBounds();
     const hasContent = b.width > 0 && b.height > 0;
     // An empty drawing opens at 1:1. Its saved size (800x600 for a new file) says nothing about
     // its strokes yet, and fitting it would open a small node zoomed out, so the first strokes
@@ -367,7 +394,7 @@ export class DrawingEngine {
 
   /** True when every stroke lies inside the visible display box under the current view. */
   contentFitsView(): boolean {
-    const b = this.getContentBounds();
+    const b = this.getViewBounds();
     if (b.width <= 0 || b.height <= 0) return true;
     const w = this.displayWidth || this.drawingWidth;
     const h = this.displayHeight || this.drawingHeight;
@@ -438,8 +465,42 @@ export class DrawingEngine {
     for (const stroke of highlighterStrokes) {
       this.renderSingleStroke(ctx, stroke);
     }
+    this.renderPageGuide(ctx);
 
     ctx.restore();
+  }
+
+  private renderPageGuide(ctx: CanvasRenderingContext2D): void {
+    const guide = this.pageGuide;
+    const bounds = pageGuideBounds(guide);
+    if (!guide || !bounds) return;
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.globalAlpha = 0.62;
+    ctx.strokeStyle = '#8ab4d6';
+    ctx.lineWidth = 1 / this.view.scale;
+    ctx.setLineDash([]);
+    for (const line of pageGuideLines(guide)) {
+      ctx.beginPath();
+      ctx.moveTo(line.x1, line.y1);
+      ctx.lineTo(line.x2, line.y2);
+      ctx.stroke();
+    }
+    if (guide.mode === 'a4-cornell' || guide.mode === 'letter-cornell') {
+      const margin = Math.min(bounds.width, bounds.height) * guide.cornell.margin;
+      const innerHeight = bounds.height - margin * 2;
+      const headerY = margin + innerHeight * guide.cornell.header;
+      const summaryY = bounds.height - margin - innerHeight * guide.cornell.summary;
+      const cueX = margin + (bounds.width - margin * 2) * guide.cornell.cue;
+      ctx.globalAlpha = 0.5;
+      ctx.fillStyle = '#8ab4d6';
+      ctx.font = `${12 / this.view.scale}px sans-serif`;
+      ctx.fillText('Encabezado', margin + 8 / this.view.scale, margin + 18 / this.view.scale);
+      ctx.fillText('Claves', margin + 8 / this.view.scale, headerY + 18 / this.view.scale);
+      ctx.fillText('Apuntes', cueX + 8 / this.view.scale, headerY + 18 / this.view.scale);
+      ctx.fillText('Resumen', margin + 8 / this.view.scale, summaryY + 18 / this.view.scale);
+    }
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
   }
 
   private renderActive(): void {

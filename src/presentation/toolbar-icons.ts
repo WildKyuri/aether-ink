@@ -25,6 +25,7 @@ export type IconName =
   | 'fit-view'
   | 'zoom-in'
   | 'convert'
+  | 'page'
   | 'grip';
 
 const svg = (body: string): string =>
@@ -78,6 +79,10 @@ export const ICONS: Record<IconName, string> = {
   convert: svg(
     '<path d="M6 3h9l3 3v15H6z"/><path d="M15 3v4h4"/>' +
       '<path d="M9 12h6M9 16h4"/><path d="M3 8h5M5.5 5.5v5"/>',
+  ),
+  page: svg(
+    '<path d="M6 3h9l3 3v15H6z"/><path d="M15 3v4h4"/>' +
+      '<path d="M8.5 9.5h7M8.5 13h7M11 9.5v7M8.5 16.5h7"/>',
   ),
   // Six dots: drag handle for moving the floating toolbar with the mouse.
   grip: svg(

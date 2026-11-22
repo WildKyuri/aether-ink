@@ -7,6 +7,7 @@ import { ToolManager } from '../src/domain/tool-manager';
 import { DEFAULT_TOOL_STATE, DEFAULT_PLUGIN_SETTINGS } from '../src/domain/entities';
 import type { PluginSettings } from '../src/domain/entities';
 import { ScrubbyZoom } from '../src/presentation/scrubby-zoom';
+import type { PageGuide } from '../src/domain/page-guide';
 
 /** A surface backed by a shared ToolManager. Mirrors `engineSurface`, so the toolbar
  * drives the one global tool state. */
@@ -497,6 +498,45 @@ describe('GlobalToolbar zoom controls', () => {
     expect(engine.zoomAt).toHaveBeenCalledTimes(4);
     scrubby.destroy();
     drawing.remove();
+  });
+});
+
+describe('GlobalToolbar page guide control', () => {
+  let tb: GlobalToolbar | undefined;
+  afterEach(() => { tb?.destroy(); tb = undefined; });
+
+  it('changes and hides a per-board format from one discrete toolbar popover', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const mgr = new SurfaceManager();
+    let guide: PageGuide = {
+      mode: 'a4-cornell',
+      visible: true,
+      cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
+    };
+    const surface = mockSurface() as DrawingSurface & { setPageGuide: ReturnType<typeof vi.fn> };
+    surface.setPageGuide = vi.fn((next) => { guide = next; });
+    Object.defineProperty(surface, 'pageGuide', { get: () => guide });
+    tb = new GlobalToolbar(host, mgr);
+    mgr.register(surface, document.createElement('div'));
+    mgr.setActive(surface);
+
+    pointerup(host.querySelector('[data-action="page-format"]'));
+    const select = host.querySelector('.blackboard-gt-page-select') as HTMLSelectElement;
+    select.value = 'letter-cornell';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const visible = host.querySelector('.blackboard-gt-page-check input') as HTMLInputElement;
+    visible.checked = false;
+    visible.dispatchEvent(new Event('change', { bubbles: true }));
+
+    expect(surface.setPageGuide).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ mode: 'letter-cornell', visible: true }),
+    );
+    expect(surface.setPageGuide).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ mode: 'letter-cornell', visible: false }),
+    );
   });
 });
 

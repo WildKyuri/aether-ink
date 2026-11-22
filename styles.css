@@ -252,6 +252,24 @@
 /* On the accent fill, the inner dot switches to the on-accent colour to stay visible. */
 .blackboard-gt-size-dot.active .blackboard-gt-size-dot-inner { background: var(--text-on-accent); }
 
+.blackboard-gt-page-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 210px;
+}
+.blackboard-gt-page-select { width: 100%; }
+.blackboard-gt-page-check,
+.blackboard-gt-page-ratio {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--font-ui-small);
+}
+.blackboard-gt-page-ratio input { width: 100px; }
+.blackboard-gt-page-ratio.is-disabled { opacity: 0.45; }
+
 /* iPad cascade shield: Obsidian's `.is-tablet button:not(.clickable-icon)` rule
    (specificity 0,2,1) adds padding to every <button>, which turns the round controls
    into ovals and clips their icons to nothing. It only hits iPad, since it's gated on

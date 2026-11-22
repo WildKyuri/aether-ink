@@ -305,12 +305,14 @@ export class BlackboardView extends TextFileView {
       if (!this.engine) { handle.release(); return; } // torn down while awaiting
       this.handle = handle;
       this.engine.loadStrokes(handle.getStrokes());
+      this.engine.setPageGuide?.(handle.getFile().pageGuide);
       this.engine.staticDirty = true;
       this.engine.render();
       handle.subscribe(() => {
         if (!this.engine || !this.handle) return;
         // Reload the canonical strokes and repaint. Never re-fit and never save from here.
         this.engine.loadStrokes(this.handle.getStrokes());
+        this.engine.setPageGuide?.(this.handle.getFile().pageGuide);
         this.engine.staticDirty = true;
         this.engine.requestRender();
       });
@@ -323,14 +325,16 @@ export class BlackboardView extends TextFileView {
    * store's serialized content matches what Obsidian would write (the loop guard stays valid). */
   private buildFile(): BlackboardFile {
     const cb = this.engine!.getContentBounds();
+    const vb = this.engine!.getViewBounds?.() ?? cb;
     const hasContent = cb.width > 0 && cb.height > 0;
     return {
       version: 3,
-      width: hasContent ? Math.round(cb.width) : 800,
-      height: hasContent ? Math.round(cb.height) : 600,
+      width: vb.width > 0 ? vb.width : 800,
+      height: vb.height > 0 ? vb.height : 600,
       strokes: JSON.parse(JSON.stringify(this.engine!.strokeManager.strokes)) as Stroke[],
       background: { color: 'transparent' },
       contentBounds: hasContent ? cb : undefined,
+      pageGuide: this.engine!.getPageGuide?.(),
     };
   }
 
@@ -399,6 +403,7 @@ export class BlackboardView extends TextFileView {
       try {
         const result = deserialize(data);
         this.engine.loadStrokes(result.file.strokes);
+        this.engine.setPageGuide?.(result.file.pageGuide);
         // The engine now mirrors the file: getViewData() may rebuild from it again.
         this.contentLoaded = true;
         if (this.isEmbedded) {
