@@ -571,19 +571,23 @@ export class BlackboardView extends TextFileView {
     observer.observe(canvasNode, { childList: true, subtree: true });
     this.docListeners.push({ type: '__observer__', fn: () => observer.disconnect(), capture: false });
 
-    canvasNode.addEventListener('click', (e) => {
+    const swallowClick = (e: Event) => {
       if (this.contentEl.contains(e.target as Node)) {
         e.stopPropagation();
         e.stopImmediatePropagation();
       }
-    }, true);
+    };
 
-    canvasNode.addEventListener('dblclick', (e) => {
-      if (this.contentEl.contains(e.target as Node)) {
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-      }
-    }, true);
+    canvasNode.addEventListener('click', swallowClick, true);
+    canvasNode.addEventListener('dblclick', swallowClick, true);
+    this.docListeners.push({
+      type: '__observer__',
+      fn: () => {
+        canvasNode.removeEventListener('click', swallowClick, true);
+        canvasNode.removeEventListener('dblclick', swallowClick, true);
+      },
+      capture: false,
+    });
   }
 
   private setupDocumentListeners(): void {

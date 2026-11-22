@@ -290,33 +290,44 @@ export default class BlackboardPlugin extends Plugin {
 
     patchCanvas(this.app, this, this.settings, this.repo, this.createDrawingUseCase, this.surfaceManager, this.toolManager, this.documentStore);
 
+    const workspaceDocuments = (): Document[] => {
+      const documents = new Set<Document>([this.mainWindow().document, activeDocument]);
+      this.app.workspace.iterateAllLeaves((leaf) => {
+        const doc = leaf.view?.containerEl?.ownerDocument;
+        if (doc) documents.add(doc);
+      });
+      return [...documents];
+    };
+
     const processEmbeds = () => {
       releaseDetachedEmbeds();
-      const embeds = activeDocument.querySelectorAll('.internal-embed.mod-generic.is-loaded');
-      embeds.forEach((embedEl) => {
-        const src = (embedEl as HTMLElement).getAttribute('src') || '';
-        if (!src.endsWith('.' + FILE_EXTENSION)) return;
-        if ((embedEl as HTMLElement).dataset.bbMounted === 'true') return;
-        const file = this.app.metadataCache.getFirstLinkpathDest(src, '');
-        if (!file) return;
-        const sizeAlias = (embedEl as HTMLElement).getAttribute('width')
-          || (embedEl as HTMLElement).getAttribute('alt')
-          || '';
-        const size = parseEmbedSize(sizeAlias);
-        if (size) {
-          // Explicit |WxH / |N% alias overrides the default.
-          if (size.width !== null) (embedEl as HTMLElement).style.width = size.width;
-          if (size.height !== null) (embedEl as HTMLElement).style.height = size.height;
-          void mountBlackboardEmbed(this.repo, embedEl as HTMLElement, file.path, this.settings, this.surfaceManager, this.toolManager, this.documentStore, () => this.markdownNotePathForElement(embedEl as HTMLElement));
-        } else {
-          // No alias: render at the drawing's saved size, centred, capped to the note
-          // width. Reading the file first keeps the embed image-like rather than
-          // stretching to full width.
-          void this.applySavedEmbedSize(embedEl as HTMLElement, file.path).then(() => {
-            void mountBlackboardEmbed(this.repo, embedEl as HTMLElement, file.path, this.settings, this.surfaceManager, this.toolManager, this.documentStore, () => this.markdownNotePathForElement(embedEl as HTMLElement));
-          });
-        }
-      });
+      for (const doc of workspaceDocuments()) {
+        const embeds = doc.querySelectorAll<HTMLElement>('.internal-embed.mod-generic.is-loaded');
+        embeds.forEach((embedEl) => {
+          const src = embedEl.getAttribute('src') || '';
+          if (!src.endsWith('.' + FILE_EXTENSION)) return;
+          if (embedEl.dataset.bbMounted === 'true') return;
+          const file = this.app.metadataCache.getFirstLinkpathDest(src, '');
+          if (!file) return;
+          const sizeAlias = embedEl.getAttribute('width')
+            || embedEl.getAttribute('alt')
+            || '';
+          const size = parseEmbedSize(sizeAlias);
+          if (size) {
+            // Explicit |WxH / |N% alias overrides the default.
+            if (size.width !== null) embedEl.style.width = size.width;
+            if (size.height !== null) embedEl.style.height = size.height;
+            void mountBlackboardEmbed(this.repo, embedEl, file.path, this.settings, this.surfaceManager, this.toolManager, this.documentStore, () => this.markdownNotePathForElement(embedEl));
+          } else {
+            // No alias: render at the drawing's saved size, centred, capped to the note
+            // width. Reading the file first keeps the embed image-like rather than
+            // stretching to full width.
+            void this.applySavedEmbedSize(embedEl, file.path).then(() => {
+              void mountBlackboardEmbed(this.repo, embedEl, file.path, this.settings, this.surfaceManager, this.toolManager, this.documentStore, () => this.markdownNotePathForElement(embedEl));
+            });
+          }
+        });
+      }
     };
 
     // Startup heal: any bbMounted marker present now is stale (this instance has
@@ -338,19 +349,37 @@ export default class BlackboardPlugin extends Plugin {
     // leaves the DOM re-mountable for the next instance and removes doc listeners.
     this.register(() => unmountAllEmbeds());
 
-    this.registerEvent(this.app.workspace.on('layout-change', processEmbeds));
-
-    const embedObserver = new MutationObserver(processEmbeds);
-    this.registerEvent(this.app.workspace.on('layout-change', () => {
-      const activeEl = activeDocument.querySelector('.workspace-leaf.mod-active .view-content');
-      if (activeEl && !(activeEl as HTMLElement).dataset.bbObserved) {
-        (activeEl as HTMLElement).dataset.bbObserved = 'true';
-        embedObserver.observe(activeEl, { childList: true, subtree: true });
+    const embedObservers = new Map<HTMLElement, MutationObserver>();
+    const refreshEmbedObservers = () => {
+      for (const [root, observer] of embedObservers) {
+        if (root.isConnected) continue;
+        observer.disconnect();
+        embedObservers.delete(root);
       }
+      for (const doc of workspaceDocuments()) {
+        for (const root of doc.querySelectorAll<HTMLElement>('.workspace-leaf.mod-active .view-content')) {
+          if (embedObservers.has(root)) continue;
+          const observer = new MutationObserver(processEmbeds);
+          observer.observe(root, { childList: true, subtree: true });
+          embedObservers.set(root, observer);
+        }
+      }
+    };
+    this.registerEvent(this.app.workspace.on('layout-change', () => {
+      processEmbeds();
+      refreshEmbedObservers();
     }));
-    this.register(() => embedObserver.disconnect());
+    this.register(() => {
+      for (const observer of embedObservers.values()) observer.disconnect();
+      embedObservers.clear();
+    });
 
-    window.setTimeout(processEmbeds, 1000);
+    const embedStartupWindow = activeDocument.defaultView ?? window;
+    const embedStartupTimer = embedStartupWindow.setTimeout(() => {
+      processEmbeds();
+      refreshEmbedObservers();
+    }, 1000);
+    this.register(() => embedStartupWindow.clearTimeout(embedStartupTimer));
 
     const folder = this.settings.drawingFolder;
     if (folder && !this.app.vault.getAbstractFileByPath(folder)) {
@@ -526,17 +555,14 @@ export default class BlackboardPlugin extends Plugin {
    * authority after Obsidian commits the replacement (and restores binding on the return trip).
    */
   private routeToolbarAfterFileOpen(file: TFile | null): void {
-    const activeLeaf = this.app.workspace.activeLeaf ?? null;
-    const win = (activeLeaf ? this.leafWindow(activeLeaf) : undefined)
-      ?? activeWindow
-      ?? this.mainWindow();
+    const win = activeWindow ?? this.mainWindow();
     if (file?.extension === 'md') {
       const toolbar = this.toolbars.get(win);
       toolbar?.setSurfaceBindingEnabled(false);
       toolbar?.setHost(null);
       toolbar?.refreshBinding();
     } else {
-      this.routeToolbar(activeLeaf);
+      this.routeToolbar();
     }
     this.scheduleToolbarRoute(win);
   }

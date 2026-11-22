@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
+import { installInstanceOf, installObsidianDom } from './setup';
 import type { BlackboardFile, PluginSettings } from '../src/domain/entities';
 import type { IDrawingRepository } from '../src/domain/ports';
 import { DEFAULT_PLUGIN_SETTINGS } from '../src/domain/entities';
@@ -170,6 +171,30 @@ describe('mountBlackboardEmbed: auto-show toolbar and Scribble guard', () => {
     // Two event types x two surfaces (embed element + drawing container) = 4.
     expect(touchNonPassive.length).toBeGreaterThanOrEqual(4);
     addSpy.mockRestore();
+  });
+
+  it('binds document listeners to the embed owner document in a detached window', async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const frameWindow = frame.contentWindow!;
+    const frameDocument = frame.contentDocument!;
+    installInstanceOf(frameWindow as any);
+    installObsidianDom(frameWindow as any);
+    const detachedEmbed = frameDocument.createElement('div');
+    frameDocument.body.appendChild(detachedEmbed);
+    const mainAdd = vi.spyOn(document, 'addEventListener');
+    const detachedAdd = vi.spyOn(frameDocument, 'addEventListener');
+
+    cleanup = await mountBlackboardEmbed(repo, detachedEmbed, filePath, settings);
+
+    expect(detachedAdd.mock.calls.some(([type]) => type === 'pointerdown')).toBe(true);
+    expect(detachedAdd.mock.calls.some(([type]) => type === 'touchstart')).toBe(true);
+    expect(mainAdd.mock.calls.some(([type]) => type === 'pointerdown')).toBe(false);
+    cleanup();
+    cleanup = undefined;
+    mainAdd.mockRestore();
+    detachedAdd.mockRestore();
+    frame.remove();
   });
 });
 

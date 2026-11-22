@@ -48,6 +48,7 @@ vi.mock('../src/domain/entities', async (importOriginal) => {
 import BlackboardPlugin, { isPillHostViewType } from '../src/main';
 import { TFile } from 'obsidian';
 import { patchCanvas, insertDrawingAtCursor, insertExistingDrawing } from '../src/presentation/canvas-integration';
+import { mountBlackboardEmbed } from '../src/presentation/embed';
 import { BlackboardView } from '../src/presentation/blackboard-view';
 import { ToolManager } from '../src/domain/tool-manager';
 
@@ -67,6 +68,7 @@ function createPlugin(settingsOverrides: Partial<typeof DEFAULT_PLUGIN_SETTINGS>
       getActiveFile: vi.fn().mockReturnValue(null),
       getLeaf: vi.fn().mockReturnValue({ openFile: vi.fn() }),
       on: vi.fn().mockReturnValue({ type: 'event' }),
+      iterateAllLeaves: vi.fn(),
     },
     metadataCache: {
       getFirstLinkpathDest: vi.fn().mockReturnValue(null),
@@ -263,6 +265,51 @@ describe('BlackboardPlugin', () => {
       expect(stale.dataset.bbMounted).toBe('false');
       expect(stale.querySelector('.blackboard-static')).toBeNull();
       stale.remove();
+    });
+
+    it('processes Markdown embeds in detached workspace windows', async () => {
+      vi.useFakeTimers();
+      try {
+        const plugin = createPlugin();
+        plugin.app.workspace.containerEl = document.body;
+        const frame = document.createElement('iframe');
+        document.body.appendChild(frame);
+        const doc = frame.contentDocument!;
+        const leafContainer = doc.createElement('div');
+        leafContainer.className = 'workspace-leaf mod-active';
+        const contentEl = doc.createElement('div');
+        contentEl.className = 'view-content';
+        const embed = doc.createElement('div');
+        embed.className = 'internal-embed mod-generic is-loaded';
+        embed.setAttribute('src', 'Blackboard/Popout.blackboard');
+        contentEl.appendChild(embed);
+        leafContainer.appendChild(contentEl);
+        doc.body.appendChild(leafContainer);
+        const board = Object.assign(new TFile(), {
+          path: 'Blackboard/Popout.blackboard',
+          extension: 'blackboard',
+        });
+        const leaf = { view: { containerEl: leafContainer, contentEl } };
+        plugin.app.workspace.iterateAllLeaves = (callback: (entry: any) => void) => callback(leaf);
+        plugin.app.metadataCache.getFirstLinkpathDest = vi.fn().mockReturnValue(board);
+
+        await plugin.onload();
+        await vi.runAllTimersAsync();
+
+        expect(vi.mocked(mountBlackboardEmbed)).toHaveBeenCalledWith(
+          expect.anything(),
+          embed,
+          board.path,
+          expect.anything(),
+          plugin.surfaceManager,
+          plugin.toolManager,
+          plugin.documentStore,
+          expect.any(Function),
+        );
+        frame.remove();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('removes a stale card-menu pencil button at startup', async () => {

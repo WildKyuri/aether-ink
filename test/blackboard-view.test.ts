@@ -202,6 +202,26 @@ describe('BlackboardView', () => {
       document.body.removeChild(canvasNode);
     });
 
+    it('removes Canvas node click guards when the embedded view closes', async () => {
+      const view = createView();
+      const canvasNode = document.createElement('div');
+      canvasNode.classList.add('canvas-node');
+      const canvasNodeContent = document.createElement('div');
+      canvasNodeContent.classList.add('canvas-node-content');
+      canvasNode.appendChild(canvasNodeContent);
+      canvasNodeContent.appendChild(view.contentEl);
+      document.body.appendChild(canvasNode);
+      const remove = vi.spyOn(canvasNode, 'removeEventListener');
+
+      await view.onOpen();
+      await view.onClose();
+
+      expect(remove).toHaveBeenCalledWith('click', expect.any(Function), true);
+      expect(remove).toHaveBeenCalledWith('dblclick', expect.any(Function), true);
+      remove.mockRestore();
+      canvasNode.remove();
+    });
+
     it('does nothing when no canvas-node ancestor exists', async () => {
       const view = createView();
 

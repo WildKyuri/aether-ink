@@ -40,8 +40,8 @@ function isDrawingInput(e: PointerEvent): boolean {
  * toolbar down, so Scribble never engages. Only an editable or CodeMirror element is blurred;
  * focus is never taken from anything else.
  */
-function suppressEditorFocus(): void {
-  const active = activeDocument.activeElement as HTMLElement | null;
+function suppressEditorFocus(doc: Document): void {
+  const active = doc.activeElement as HTMLElement | null;
   if (!active || typeof active.blur !== 'function') return;
   const isEditor = active.isContentEditable || active.closest('.cm-editor') !== null;
   if (isEditor) active.blur();
@@ -103,6 +103,8 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   // Board background (issue #13): paint the surface so a whiteboard/blackboard shows here too.
   drawingContainer.style.backgroundColor = settings.boardBackground;
   embedEl.appendChild(drawingContainer);
+  const doc = drawingContainer.ownerDocument;
+  const win = doc.defaultView ?? window;
 
   // Display size is measured from the drawing surface element (the same one the pointer
   // mapping uses), in layout px. Measuring the outer embed element or the zoom-scaled
@@ -167,8 +169,8 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
       engine.staticDirty = true;
       engine.requestRender();
       if (engine.contentFitsView()) return;
-      window.clearTimeout(refitTimer);
-      refitTimer = window.setTimeout(() => {
+      win.clearTimeout(refitTimer);
+      refitTimer = win.setTimeout(() => {
         if (strokeActive || engine.contentFitsView()) return;
         fitAll();
       }, 250);
@@ -333,7 +335,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     e.preventDefault();
     // Drop editor focus before anything else so Obsidian's mobile bottom toolbar (the
     // Scribble trigger) never raises for a drawing stroke.
-    suppressEditorFocus();
+    suppressEditorFocus(doc);
     drawingContainer.setCssStyles({ touchAction: 'none' });
     strokeActive = true;
 
@@ -381,12 +383,12 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     void saveDrawing();
   };
 
-  activeDocument.addEventListener('pointerdown', onDocPointerDown, true);
-  activeDocument.addEventListener('pointermove', onDocPointerMove, true);
-  activeDocument.addEventListener('pointerup', onDocPointerUp, true);
+  doc.addEventListener('pointerdown', onDocPointerDown, true);
+  doc.addEventListener('pointermove', onDocPointerMove, true);
+  doc.addEventListener('pointerup', onDocPointerUp, true);
   // A stroke the system cancels (pointercancel instead of pointerup) ends like a lift, keeping
   // what was drawn, so the surface never stays stuck mid-stroke.
-  activeDocument.addEventListener('pointercancel', onDocPointerUp, true);
+  doc.addEventListener('pointercancel', onDocPointerUp, true);
   docListeners.push({ type: 'pointerdown', fn: onDocPointerDown, capture: true });
   docListeners.push({ type: 'pointermove', fn: onDocPointerMove, capture: true });
   docListeners.push({ type: 'pointerup', fn: onDocPointerUp, capture: true });
@@ -441,17 +443,17 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
       t.clientY >= rect.top - m && t.clientY <= rect.bottom + m;
     if (within) e.preventDefault();
   };
-  activeDocument.addEventListener('touchstart', blockScribbleDoc, { passive: false, capture: true });
-  activeDocument.addEventListener('touchmove', blockScribbleDoc, { passive: false, capture: true });
+  doc.addEventListener('touchstart', blockScribbleDoc, { passive: false, capture: true });
+  doc.addEventListener('touchmove', blockScribbleDoc, { passive: false, capture: true });
   docListeners.push({ type: 'touchstart', fn: blockScribbleDoc, capture: true });
   docListeners.push({ type: 'touchmove', fn: blockScribbleDoc, capture: true });
 
   const cleanup = () => {
     liveMounts.delete(cleanup);
     for (const l of docListeners) {
-      if (l.type === '__observer__') { l.fn(null); } else { activeDocument.removeEventListener(l.type, l.fn, l.capture); }
+      if (l.type === '__observer__') { l.fn(null); } else { doc.removeEventListener(l.type, l.fn, l.capture); }
     }
-    window.clearTimeout(refitTimer);
+    win.clearTimeout(refitTimer);
     embedEl.removeEventListener('click', swallowClick, true);
     embedEl.removeEventListener('dblclick', swallowClick, true);
     embedEl.removeEventListener('touchstart', blockScribble);
