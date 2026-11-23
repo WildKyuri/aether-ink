@@ -151,6 +151,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   // Share the plugin's single ToolManager so the tool, colour and size are the same on every
   // surface.
   const engine = new DrawingEngine(drawingContainer, box0.w, box0.h, toolManager);
+  let selectionController: SelectionController | null = null;
   engine.loadStrokes(handle ? handle.getStrokes() : file.strokes);
   engine.setPageGuide?.(refFile().pageGuide);
   engine.setDisplaySize(box0.w, box0.h);
@@ -169,6 +170,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     handle.subscribe(() => {
       engine.loadStrokes(handle.getStrokes());
       engine.setPageGuide?.(handle.getFile().pageGuide);
+      selectionController?.refreshAfterHistory();
       engine.staticDirty = true;
       engine.requestRender();
       if (engine.contentFitsView()) return;
@@ -261,7 +263,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   }
 
   let surface: ReturnType<typeof engineSurface>;
-  const selectionController = new SelectionController(
+  selectionController = new SelectionController(
     doc,
     drawingContainer,
     engine,

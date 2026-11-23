@@ -306,6 +306,7 @@ export class BlackboardView extends TextFileView {
       this.handle = handle;
       this.engine.loadStrokes(handle.getStrokes());
       this.engine.setPageGuide?.(handle.getFile().pageGuide);
+      this.selectionController?.refreshAfterHistory();
       this.engine.staticDirty = true;
       this.engine.render();
       handle.subscribe(() => {
@@ -313,6 +314,7 @@ export class BlackboardView extends TextFileView {
         // Reload the canonical strokes and repaint. Never re-fit and never save from here.
         this.engine.loadStrokes(this.handle.getStrokes());
         this.engine.setPageGuide?.(this.handle.getFile().pageGuide);
+        this.selectionController?.refreshAfterHistory();
         this.engine.staticDirty = true;
         this.engine.requestRender();
       });

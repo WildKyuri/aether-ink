@@ -13,6 +13,8 @@ export interface Background {
 
 export interface Stroke {
   id: string;
+  /** Optional persistent selection group. Geometry and rendering remain stroke-local. */
+  groupId?: string;
   tool: 'pen' | 'highlighter';
   color: string;
   size: number;
@@ -169,12 +171,24 @@ export function validateFileData(raw: unknown): BlackboardFile | null {
   if (typeof raw.version !== 'number') return null;
   if (!Array.isArray(raw.strokes)) return null;
 
-  const strokes = raw.strokes.filter((s: unknown): s is Stroke =>
-    isRecord(s) && typeof s.id === 'string' &&
-    Array.isArray(s.points) &&
-    typeof s.color === 'string' &&
-    typeof s.tool === 'string'
-  );
+  const strokes = raw.strokes
+    .filter((s: unknown): s is Stroke =>
+      isRecord(s) && typeof s.id === 'string' &&
+      Array.isArray(s.points) &&
+      typeof s.color === 'string' &&
+      typeof s.tool === 'string'
+    )
+    .map((stroke) => {
+      const sanitized = { ...stroke };
+      if (
+        typeof sanitized.groupId !== 'string' ||
+        sanitized.groupId.length === 0 ||
+        sanitized.groupId.length > 128
+      ) {
+        delete sanitized.groupId;
+      }
+      return sanitized;
+    });
 
   const result: BlackboardFile = {
     version: raw.version,

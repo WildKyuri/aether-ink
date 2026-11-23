@@ -63,6 +63,23 @@ export function strokeIdsInBounds(strokes: readonly Stroke[], area: Bounds): Set
   return result;
 }
 
+/** Selecting one member selects its complete persistent group. Ungrouped strokes stay local. */
+export function expandGroupedStrokeIds(
+  strokes: readonly Stroke[],
+  ids: ReadonlySet<string>,
+): Set<string> {
+  const groupIds = new Set<string>();
+  for (const stroke of strokes) {
+    if (ids.has(stroke.id) && stroke.groupId) groupIds.add(stroke.groupId);
+  }
+  const expanded = new Set(ids);
+  if (groupIds.size === 0) return expanded;
+  for (const stroke of strokes) {
+    if (stroke.groupId && groupIds.has(stroke.groupId)) expanded.add(stroke.id);
+  }
+  return expanded;
+}
+
 export function boundsForStrokeIds(
   strokes: readonly Stroke[],
   ids: ReadonlySet<string>,
