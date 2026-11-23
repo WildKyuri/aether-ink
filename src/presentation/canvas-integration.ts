@@ -7,6 +7,7 @@ import { mountBlackboardEmbed, releaseDetachedEmbeds } from './embed';
 import type { SurfaceManager } from './surface-manager';
 import type { ToolManager } from '../domain/tool-manager';
 import type { DocumentStore } from '../application/document-store';
+import { performanceDiagnostics } from '../application/performance-diagnostics';
 // Aliased locally: esbuild's minified-identifier frequency analysis reads type-name
 // characters, and the capital V in CanvasViewLike perturbs the release bundle's mangling.
 import type { CanvasViewLike as CanvasHostLike } from '../types/obsidian-internals';
@@ -129,6 +130,7 @@ let drainScheduled = false;
 
 function drainMountQueue(): void {
   drainScheduled = false;
+  performanceDiagnostics.count('canvas.mountQueue.drains');
   let n = 0;
   for (const [contentEl, mount] of Array.from(mountQueue)) {
     mountQueue.delete(contentEl);
@@ -137,6 +139,7 @@ function drainMountQueue(): void {
     mount();
     if (++n >= MOUNTS_PER_FRAME) break;
   }
+  performanceDiagnostics.gauge('canvas.mountQueue.size', mountQueue.size);
   if (mountQueue.size > 0) scheduleDrain();
 }
 
@@ -147,13 +150,17 @@ function scheduleDrain(): void {
 }
 
 function patchCanvasFileNodes(repo: IDrawingRepository, app: App, settings: PluginSettings, surfaceManager?: SurfaceManager, toolManager?: ToolManager, store?: DocumentStore): void {
+  const started = performanceDiagnostics.begin();
+  performanceDiagnostics.count('canvas.patch.calls');
   const leaf = app.workspace.getMostRecentLeaf();
   if (!leaf) return;
   const view = leaf?.view as CanvasHostLike | undefined;
   if (!view?.canvas) return;
   releaseDetachedEmbeds();
 
+  let queued = 0;
   for (const node of view.canvas.nodes.values()) {
+    performanceDiagnostics.count('canvas.nodes.scanned');
     if (!node.file || node.file.extension !== FILE_EXTENSION) continue;
     const contentEl = node.contentEl;
     if (!contentEl || contentEl.dataset.bbMounted === 'true') continue;
@@ -176,15 +183,20 @@ function patchCanvasFileNodes(repo: IDrawingRepository, app: App, settings: Plug
     mountQueue.set(contentEl, () => {
       void mountBlackboardEmbed(repo, contentEl, path, settings, surfaceManager, toolManager, store);
     });
+    queued++;
     // No automatic content-driven node sizing: a drawing must only ever resize when
     // the user resizes the node. Growing the node to match strokes made the node creep
     // larger as you drew near an edge.
   }
+  if (queued > 0) performanceDiagnostics.count('canvas.nodes.queued', queued);
+  performanceDiagnostics.gauge('canvas.mountQueue.size', mountQueue.size);
+  performanceDiagnostics.end('canvas.patch.duration', started);
   if (mountQueue.size > 0) scheduleDrain();
 }
 
 export function patchCanvas(app: App, plugin: Plugin, settings: PluginSettings, repo: IDrawingRepository, createDrawing: CreateDrawingUseCase, surfaceManager?: SurfaceManager, toolManager?: ToolManager, store?: DocumentStore): void {
   plugin.registerEvent(app.workspace.on('layout-change', () => {
+    performanceDiagnostics.count('workspace.layout-change.canvas');
     const leaf = app.workspace.getMostRecentLeaf();
     if (!leaf) return;
     const view = leaf.view as CanvasHostLike;
@@ -197,11 +209,29 @@ export function patchCanvas(app: App, plugin: Plugin, settings: PluginSettings, 
     patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store);
   }));
 
+  // Tab switches fire this event once per pane change. Without coalescing, switching five tabs
+  // left five pending 200 ms passes, each releasing embeds and walking every Canvas node: a
+  // burst of redundant work right when the UI must stay responsive. Keep only the newest.
+  let leafChangeTimer: number | null = null;
   plugin.registerEvent(app.workspace.on('active-leaf-change', () => {
-    window.setTimeout(() => patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store), 200);
+    performanceDiagnostics.count('workspace.active-leaf-change.canvas');
+    if (leafChangeTimer !== null) window.clearTimeout(leafChangeTimer);
+    leafChangeTimer = window.setTimeout(() => {
+      leafChangeTimer = null;
+      performanceDiagnostics.gauge('canvas.leafChangeTimers.pending', 0);
+      patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store);
+    }, 200);
+    performanceDiagnostics.gauge('canvas.leafChangeTimers.pending', 1);
   }));
+  plugin.register(() => {
+    if (leafChangeTimer !== null) window.clearTimeout(leafChangeTimer);
+    leafChangeTimer = null;
+  });
 
-  const observer = new MutationObserver(() => patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store));
+  const observer = new MutationObserver(() => {
+    performanceDiagnostics.count('canvas.mutations');
+    patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store);
+  });
   plugin.registerEvent(app.workspace.on('layout-change', () => {
     const leaf = app.workspace.getMostRecentLeaf();
     if (!leaf) return;

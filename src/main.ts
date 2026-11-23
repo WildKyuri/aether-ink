@@ -14,6 +14,7 @@ import { mountBlackboardEmbed, releaseDetachedEmbeds, unmountAllEmbeds } from '.
 import { SurfaceManager } from './presentation/surface-manager';
 import { DocumentStore } from './application/document-store';
 import { GlobalToolbar } from './presentation/global-toolbar';
+import { performanceDiagnostics } from './application/performance-diagnostics';
 import { parseEmbedSize, fitSavedEmbedSize } from './presentation/embed-size';
 import { ConvertBlackboardUseCase } from './application/recognition/convert-blackboard';
 import { SvgRegionExporter } from './infrastructure/recognition/region-svg-exporter';
@@ -106,6 +107,7 @@ export default class BlackboardPlugin extends Plugin {
     // so sharing the main window's toolbar left the popout without controls and hid it when
     // the main window opened a note.
     this.app.workspace.onLayoutReady?.(() => {
+      performanceDiagnostics.expose(this.mainWindow());
       this.ensureToolbar(this.mainWindow());
       this.app.workspace.iterateAllLeaves((leaf) => {
         const win = leaf.view?.containerEl?.ownerDocument?.defaultView;
@@ -118,6 +120,7 @@ export default class BlackboardPlugin extends Plugin {
       this.routeToolbar();
     });
     this.registerEvent(this.app.workspace.on('window-open', (_win, win) => {
+      performanceDiagnostics.expose(win);
       this.ensureToolbar(win);
       this.routeToolbar();
     }));
@@ -134,15 +137,22 @@ export default class BlackboardPlugin extends Plugin {
     });
     this.registerDomEvent(activeWindow, 'pagehide', () => this.documentStore.flushAll());
 
-    this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => this.routeToolbarAfterViewChange(leaf)));
+    this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
+      performanceDiagnostics.count('workspace.active-leaf-change');
+      this.routeToolbarAfterViewChange(leaf);
+    }));
     // A note can replace the drawing inside the same leaf without changing the active leaf,
     // and a tab switch inside a tab group only repaints the layout. Both must re-route the
     // toolbar, otherwise it stays bound to the drawing that just left the screen.
-    this.registerEvent(this.app.workspace.on('file-open', (file) => this.routeToolbarAfterFileOpen(file)));
+    this.registerEvent(this.app.workspace.on('file-open', (file) => {
+      performanceDiagnostics.count('workspace.file-open');
+      this.routeToolbarAfterFileOpen(file);
+    }));
     // Keep the toolbar clamped inside the active view when the layout changes
     // (sidebar toggled, pane resized, device rotated) and re-route what it drives.
     this.registerEvent(this.app.workspace.on('resize', () => this.repositionToolbars()));
     this.registerEvent(this.app.workspace.on('layout-change', () => {
+      performanceDiagnostics.count('workspace.layout-change.toolbar');
       this.routeToolbar();
       this.repositionToolbars();
     }));
@@ -324,9 +334,13 @@ export default class BlackboardPlugin extends Plugin {
     };
 
     const processEmbeds = () => {
+      const started = performanceDiagnostics.begin();
+      performanceDiagnostics.count('embeds.process.calls');
       releaseDetachedEmbeds();
+      let scanned = 0;
       for (const doc of workspaceDocuments()) {
         const embeds = doc.querySelectorAll<HTMLElement>('.internal-embed.mod-generic.is-loaded');
+        scanned += embeds.length;
         embeds.forEach((embedEl) => {
           const src = embedEl.getAttribute('src') || '';
           if (!src.endsWith('.' + FILE_EXTENSION)) return;
@@ -352,6 +366,8 @@ export default class BlackboardPlugin extends Plugin {
           }
         });
       }
+      performanceDiagnostics.count('embeds.scanned', scanned);
+      performanceDiagnostics.end('embeds.process.duration', started);
     };
 
     // Startup heal: any bbMounted marker present now is stale (this instance has
@@ -390,6 +406,7 @@ export default class BlackboardPlugin extends Plugin {
       }
     };
     this.registerEvent(this.app.workspace.on('layout-change', () => {
+      performanceDiagnostics.count('workspace.layout-change.embeds');
       processEmbeds();
       refreshEmbedObservers();
     }));
@@ -600,10 +617,12 @@ export default class BlackboardPlugin extends Plugin {
     if (pending !== undefined) win.clearTimeout(pending);
     const timer = win.setTimeout(() => {
       this.toolbarRouteTimers.delete(win);
+      performanceDiagnostics.gauge('toolbar.routeTimers.pending', this.toolbarRouteTimers.size);
       // Resolve the workspace's current active leaf rather than retaining an outgoing leaf.
       this.routeToolbar();
     }, 0);
     this.toolbarRouteTimers.set(win, timer);
+    performanceDiagnostics.gauge('toolbar.routeTimers.pending', this.toolbarRouteTimers.size);
   }
 
   /**
@@ -613,6 +632,8 @@ export default class BlackboardPlugin extends Plugin {
    * own document (SurfaceManager.surfaceForDocument).
    */
   private routeToolbar(leaf?: WorkspaceLeaf | null): void {
+    const started = performanceDiagnostics.begin();
+    performanceDiagnostics.count('toolbar.route.calls');
     const focusWin = leaf?.view?.containerEl?.ownerDocument?.defaultView
       ?? activeWindow
       ?? this.mainWindow();
@@ -631,6 +652,7 @@ export default class BlackboardPlugin extends Plugin {
     // open behind a note, a same-leaf view replacement). Re-resolve every toolbar so none
     // stays bound to a drawing that is no longer on screen.
     for (const toolbar of this.toolbars.values()) toolbar.refreshBinding();
+    performanceDiagnostics.end('toolbar.route.duration', started);
   }
 
   /**

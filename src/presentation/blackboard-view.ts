@@ -17,6 +17,7 @@ import type { SurfaceManager } from './surface-manager';
 import { engineSurface, type DrawingSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
 import { SelectionController } from './selection-controller';
+import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 export interface ConversionHistoryControls {
   undo(): void;
@@ -36,6 +37,30 @@ export const VIEW_TYPE = 'blackboard-view';
 /** Screen-px margin kept around the drawing when the standalone view fits it to the pane. */
 const STANDALONE_FIT_MARGIN = 16;
 export { FILE_EXTENSION };
+let liveBlackboardDocumentListeners = 0;
+
+function sameStrokeData(a: readonly Stroke[], b: readonly Stroke[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i], right = b[i];
+    if (
+      left.id !== right.id ||
+      left.tool !== right.tool ||
+      left.color !== right.color ||
+      left.size !== right.size ||
+      left.opacity !== right.opacity ||
+      left.hasPressure !== right.hasPressure ||
+      left.timestamp !== right.timestamp ||
+      left.groupId !== right.groupId ||
+      left.points.length !== right.points.length
+    ) return false;
+    for (let p = 0; p < left.points.length; p++) {
+      const lp = left.points[p], rp = right.points[p];
+      if (lp[0] !== rp[0] || lp[1] !== rp[1] || lp[2] !== rp[2]) return false;
+    }
+  }
+  return true;
+}
 
 // Tracked document/observer teardown callbacks. Handlers are registered with concrete event
 // types (PointerEvent, KeyboardEvent) and observer entries are called with null. Method syntax
@@ -76,6 +101,7 @@ export class BlackboardView extends TextFileView {
   // they put it and a resize only resizes the backing store.
   private userInteracted: boolean = false;
   private resizeObserver: ResizeObserver | null = null;
+  private lastStandaloneSize: { width: number; height: number } | null = null;
   // Active finger (touch) pointers for standalone pan/pinch navigation, keyed by pointerId.
   // A single finger pans; two fingers pinch-zoom about the midpoint. Pen/mouse never enter
   // this map (they draw). Fingers are also kept out while a pen stroke is active (palm
@@ -97,6 +123,7 @@ export class BlackboardView extends TextFileView {
   private handledKeyEvent: KeyboardEvent | null = null;
   private scrubbyZoom: ScrubbyZoom | null = null;
   private selectionController: SelectionController | null = null;
+  private diagnosticListenerCount = 0;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -196,12 +223,14 @@ export class BlackboardView extends TextFileView {
     let fileWidth = 800;
     let fileHeight = 600;
     let fileStrokes: Stroke[] = [];
+    let fileGuide: BlackboardFile['pageGuide'];
     if (this.fileData) {
       try {
         const result = deserialize(this.fileData);
         fileWidth = result.file.width;
         fileHeight = result.file.height;
         fileStrokes = result.file.strokes;
+        fileGuide = result.file.pageGuide;
       } catch {
         // Unparseable data falls back to the 800x600 empty-drawing defaults above.
       }
@@ -215,6 +244,7 @@ export class BlackboardView extends TextFileView {
     if (fileStrokes.length > 0) {
       this.engine.loadStrokes(fileStrokes);
     }
+    this.engine.setPageGuide?.(fileGuide);
     // The engine now mirrors this.fileData (empty or not), so getViewData() may rebuild from it.
     this.contentLoaded = true;
 
@@ -293,6 +323,13 @@ export class BlackboardView extends TextFileView {
       },
     );
     this.setupDocumentListeners();
+    this.diagnosticListenerCount = this.docListeners
+      .filter((listener) => listener.type !== '__observer__').length;
+    liveBlackboardDocumentListeners += this.diagnosticListenerCount;
+    performanceDiagnostics.gauge(
+      'listeners.blackboardDocument',
+      liveBlackboardDocumentListeners,
+    );
 
     // Join the shared document so edits in embeds and Canvas nodes reach this view and this
     // view's edits reach them. Not awaited: the engine already renders from the file data and
@@ -313,11 +350,20 @@ export class BlackboardView extends TextFileView {
       const handle = await this.store.acquire(this.file.path, this.repo);
       if (!this.engine) { handle.release(); return; } // torn down while awaiting
       this.handle = handle;
-      this.engine.loadStrokes(handle.getStrokes());
-      this.engine.setPageGuide?.(handle.getFile().pageGuide);
-      this.selectionController?.refreshAfterHistory();
-      this.engine.staticDirty = true;
-      this.engine.render();
+      const canonicalStrokes = handle.getStrokes();
+      const canonicalGuide = handle.getFile().pageGuide;
+      const strokesChanged = !sameStrokeData(this.engine.strokeManager.strokes, canonicalStrokes);
+      const guideChanged = JSON.stringify(this.engine.getPageGuide?.()) !== JSON.stringify(canonicalGuide);
+      if (strokesChanged) this.engine.loadStrokes(canonicalStrokes);
+      if (guideChanged) this.engine.setPageGuide?.(canonicalGuide);
+      if (strokesChanged || guideChanged) {
+        performanceDiagnostics.count('documents.attach.reloads');
+        this.selectionController?.refreshAfterHistory();
+        this.engine.staticDirty = true;
+        this.engine.requestRender();
+      } else {
+        performanceDiagnostics.count('documents.attach.redundantReloadsSkipped');
+      }
       handle.subscribe(() => {
         if (!this.engine || !this.handle) return;
         // Reload the canonical strokes and repaint. Never re-fit and never save from here.
@@ -371,11 +417,31 @@ export class BlackboardView extends TextFileView {
    * kept, centred, shrunk if needed but never zoomed in). Once `userInteracted` is set, a
    * resize only resizes the backing store and the current pan and zoom stay put (no jump).
    */
-  private layoutStandalone(): void {
+  private layoutStandalone(force = false): void {
     if (!this.engine || !this.drawingContainer || this.isEmbedded) return;
+    performanceDiagnostics.count('standalone.layout.calls');
     const pane = this.contentEl;
-    const paneW = pane.clientWidth || 800;
-    const paneH = pane.clientHeight || 600;
+    const measuredWidth = pane.clientWidth;
+    const measuredHeight = pane.clientHeight;
+    // A hidden tab reports 0×0. Keep the last real backing store instead of resizing it to the
+    // 800×600 startup fallback and then redrawing the whole document again when the tab returns.
+    if (this.lastStandaloneSize && (measuredWidth <= 0 || measuredHeight <= 0)) {
+      performanceDiagnostics.count('standalone.layout.hiddenSkipped');
+      return;
+    }
+    const paneW = measuredWidth || 800;
+    const paneH = measuredHeight || 600;
+    if (
+      !force &&
+      this.lastStandaloneSize?.width === paneW &&
+      this.lastStandaloneSize.height === paneH
+    ) {
+      performanceDiagnostics.count('standalone.layout.sameSizeSkipped');
+      return;
+    }
+    const started = performanceDiagnostics.begin();
+    performanceDiagnostics.count('standalone.layout.applied');
+    this.lastStandaloneSize = { width: paneW, height: paneH };
     this.drawingContainer.style.width = paneW + 'px';
     this.drawingContainer.style.height = paneH + 'px';
     if (this.userInteracted) {
@@ -387,6 +453,7 @@ export class BlackboardView extends TextFileView {
       this.engine.setDisplaySize(paneW, paneH);
       this.engine.refitToContent(0, STANDALONE_FIT_MARGIN, 1);
     }
+    performanceDiagnostics.end('standalone.layout.duration', started);
   }
 
   getViewData(): string {
@@ -424,7 +491,7 @@ export class BlackboardView extends TextFileView {
             this.drawingContainer.style.height = result.file.height + 'px';
           }
         } else {
-          this.layoutStandalone();
+          this.layoutStandalone(true);
         }
       } catch {
         // Unparseable data, or a layout racing a detached container during teardown. The
@@ -468,6 +535,12 @@ export class BlackboardView extends TextFileView {
       this.handle.release();
       this.handle = null;
     }
+    liveBlackboardDocumentListeners -= this.diagnosticListenerCount;
+    this.diagnosticListenerCount = 0;
+    performanceDiagnostics.gauge(
+      'listeners.blackboardDocument',
+      liveBlackboardDocumentListeners,
+    );
     for (const listener of this.docListeners) {
       if (listener.type === '__observer__') {
         listener.fn(null);
@@ -494,6 +567,7 @@ export class BlackboardView extends TextFileView {
       this.engine = null;
     }
     this.drawingContainer = null;
+    this.lastStandaloneSize = null;
     this.navPointers.clear();
     this.pinchPrev = null;
     this.spaceDown = false;

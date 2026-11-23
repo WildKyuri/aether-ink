@@ -114,6 +114,43 @@ describe('DocumentStore', () => {
     expect(repo.save).not.toHaveBeenCalled();
   });
 
+  it('coalesces 100 rapid commits into one pending save with the latest document', async () => {
+    vi.useFakeTimers();
+    try {
+      const slow = new DocumentStore({ saveDelayMs: 1_000 });
+      const repo = mockRepo(file([stroke('a')]));
+      const handle = await slow.acquire('Rapid.blackboard', repo);
+
+      for (let i = 0; i < 100; i++) {
+        handle.commit(file([stroke('a'), stroke(`change-${i}`)]));
+      }
+
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(repo.save).toHaveBeenCalledOnce();
+      expect((repo.save.mock.calls[0][1] as BlackboardFile).strokes[1].id).toBe('change-99');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closing the last surface flushes one pending save and leaves no timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const slow = new DocumentStore({ saveDelayMs: 10_000 });
+      const repo = mockRepo(file([stroke('a')]));
+      const handle = await slow.acquire('Closing.blackboard', repo);
+      handle.commit(file([stroke('a'), stroke('b')]));
+
+      handle.release();
+
+      expect(repo.save).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('discard cancels pending writes and makes stale handles inert after file deletion', async () => {
     const slow = new DocumentStore({ saveDelayMs: 10_000 });
     const repo = mockRepo(file([stroke('a')]));

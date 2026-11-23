@@ -15,8 +15,10 @@ import {
 } from '../domain/selection-geometry';
 import type { DrawingEngine } from '../infrastructure/canvas-renderer';
 import { sharedVectorClipboard, type VectorClipboard } from '../application/vector-clipboard';
+import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 type Point2 = { x: number; y: number };
+let liveSelectionControllers = 0;
 
 type Gesture =
   | {
@@ -63,6 +65,7 @@ export class SelectionController {
   private selected = new Set<string>();
   private gesture: Gesture | null = null;
   private contextMenu: HTMLElement | null = null;
+  private destroyed = false;
   private readonly onKeyDown = (event: KeyboardEvent) => this.keyDown(event);
   private readonly onContextMenu = (event: MouseEvent) => this.showContextMenu(event);
   private readonly onDocumentPointerDown = (event: PointerEvent) => {
@@ -81,6 +84,8 @@ export class SelectionController {
     doc.addEventListener('keydown', this.onKeyDown, true);
     container.addEventListener('contextmenu', this.onContextMenu);
     doc.addEventListener('pointerdown', this.onDocumentPointerDown, true);
+    liveSelectionControllers++;
+    performanceDiagnostics.gauge('listeners.selectionControllers', liveSelectionControllers);
   }
 
   getSelectedIds(): ReadonlySet<string> {
@@ -276,6 +281,8 @@ export class SelectionController {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
     this.doc.removeEventListener('keydown', this.onKeyDown, true);
     this.container.removeEventListener('contextmenu', this.onContextMenu);
     this.doc.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
@@ -283,6 +290,8 @@ export class SelectionController {
     this.engine.setSelectionOverlay?.(null);
     this.gesture = null;
     this.selected.clear();
+    liveSelectionControllers--;
+    performanceDiagnostics.gauge('listeners.selectionControllers', liveSelectionControllers);
   }
 
   private keyDown(event: KeyboardEvent): void {

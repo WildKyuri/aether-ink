@@ -252,6 +252,27 @@ describe('BlackboardPlugin', () => {
       }
     });
 
+    it('keeps one deferred verification after 100 rapid tab transitions', async () => {
+      vi.useFakeTimers();
+      try {
+        const plugin = createPlugin();
+        plugin.app.workspace.containerEl = document.body;
+        plugin.app.workspace.iterateAllLeaves = () => {};
+        const route = vi.spyOn(plugin as any, 'routeToolbar');
+
+        for (let i = 0; i < 100; i++) {
+          (plugin as any).routeToolbarAfterViewChange(null);
+        }
+
+        expect(vi.getTimerCount()).toBe(1);
+        route.mockClear();
+        await vi.runAllTimersAsync();
+        expect(route).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('heals stale bbMounted markers from a previous plugin instance at startup', async () => {
       // A prior instance (old version / hot-swap) left a mounted embed behind: marker
       // set and engine DOM present. onload must clear both so re-mount can happen.

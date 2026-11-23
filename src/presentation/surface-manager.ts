@@ -1,5 +1,6 @@
 import type { DrawingSurface } from './drawing-surface';
 import type { ConversionTarget } from '../domain/recognition';
+import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 /**
  * Tracks the active drawing surface and notifies listeners (one toolbar per Obsidian
@@ -19,12 +20,16 @@ export class SurfaceManager {
   register(surface: DrawingSurface, el: HTMLElement, conversionTarget?: ConversionTarget): void {
     this.registry.set(surface, el);
     if (conversionTarget) this.conversionTargets.set(surface, conversionTarget);
+    performanceDiagnostics.count('surfaces.register');
+    performanceDiagnostics.gauge('surfaces.registered', this.registry.size);
   }
 
   unregister(surface: DrawingSurface): void {
     this.registry.delete(surface);
     this.conversionTargets.delete(surface);
     this.clearIfActive(surface);
+    performanceDiagnostics.count('surfaces.unregister');
+    performanceDiagnostics.gauge('surfaces.registered', this.registry.size);
   }
 
   /**
@@ -46,6 +51,7 @@ export class SurfaceManager {
 
   setActive(surface: DrawingSurface | null): void {
     if (this.active === surface) return;
+    performanceDiagnostics.count('surfaces.activeChanges');
     this.active = surface;
     this.notify();
   }

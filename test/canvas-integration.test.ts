@@ -413,6 +413,34 @@ describe('patchCanvas', () => {
     expect(mockPlugin.register).toHaveBeenCalled();
   });
 
+  it('coalesces 100 rapid tab switches into a single deferred Canvas pass', () => {
+    vi.useFakeTimers();
+    try {
+      const plugin = { registerEvent: vi.fn(), register: vi.fn() };
+      const canvas = { cardMenuEl: document.createElement('div'), nodes: new Map() };
+      const app = {
+        workspace: {
+          on: vi.fn().mockReturnValue({ type: 'event' }),
+          getMostRecentLeaf: vi.fn().mockReturnValue({ view: { canvas } }),
+        },
+      };
+      patchCanvas(app as any, plugin as any, { ...DEFAULT_PLUGIN_SETTINGS }, createMockRepo(), createMockCreateDrawing(''));
+      const onActiveLeafChange = app.workspace.on.mock.calls
+        .find((call: any) => call[0] === 'active-leaf-change')![1];
+      vi.mocked(releaseDetachedEmbeds).mockClear();
+
+      for (let i = 0; i < 100; i++) onActiveLeafChange();
+
+      // One deferred pass plus the startup timer; not one timer per transition.
+      expect(vi.getTimerCount()).toBe(2);
+      vi.advanceTimersByTime(200);
+      expect(releaseDetachedEmbeds).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   it('layout-change handler does NOT add the card-menu pencil button (toolbar is the only entry point)', () => {
     const menuEl = document.createElement('div');
     const mockPlugin = {

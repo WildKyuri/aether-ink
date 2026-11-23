@@ -252,6 +252,16 @@ describe('DrawingEngine', () => {
     rafSpy.mockRestore();
   });
 
+  it('a synchronous render cancels the obsolete frame requested during sizing', () => {
+    const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame');
+    const engine = new DrawingEngine(createMockContainer());
+
+    engine.render();
+
+    expect(cancel).toHaveBeenCalled();
+    cancel.mockRestore();
+  });
+
   it('render clears staticDirty flag after repaint', () => {
     const container = createMockContainer();
     const engine = new DrawingEngine(container);
@@ -270,6 +280,23 @@ describe('DrawingEngine', () => {
     engine.setCanvasSize(0, 600);
 
     expect((engine as any).staticCanvas.width).toBe(prevWidth);
+  });
+
+  it('does not invalidate or reallocate a same-size backing store repeatedly', () => {
+    const engine = new DrawingEngine(createMockContainer(), 800, 600);
+    engine.setDisplaySize(800, 600);
+    engine.render();
+    const request = vi.spyOn(engine, 'requestRender');
+    const staticCanvas = (engine as any).staticCanvas as HTMLCanvasElement;
+    const activeCanvas = (engine as any).activeCanvas as HTMLCanvasElement;
+    const staticWidth = staticCanvas.width;
+    const activeWidth = activeCanvas.width;
+
+    for (let i = 0; i < 100; i++) engine.resizeBox(800, 600);
+
+    expect(request).not.toHaveBeenCalled();
+    expect(staticCanvas.width).toBe(staticWidth);
+    expect(activeCanvas.width).toBe(activeWidth);
   });
 
   it('setCanvasSize sets canvas buffer dimensions with DPR scaling', () => {

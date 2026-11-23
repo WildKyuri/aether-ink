@@ -13,6 +13,7 @@ import type { DocumentStore, SharedDocumentHandle } from '../application/documen
 import { engineSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
 import { SelectionController } from './selection-controller';
+import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 // Tracked document/observer teardown callbacks. Handlers are registered with concrete event
 // types (PointerEvent, TouchEvent) and observer entries are called with null. Method syntax
@@ -28,6 +29,7 @@ function dbgTarget(t: EventTarget | null): string {
 
 /** Screen-px margin kept around the drawing when an embed fits it. */
 const EMBED_FIT_MARGIN = 8;
+let liveEmbedDocumentListeners = 0;
 
 function isDrawingInput(e: PointerEvent): boolean {
   return e.pointerType === 'pen' || e.pointerType === 'mouse';
@@ -70,6 +72,7 @@ export function releaseDetachedEmbeds(): void {
   for (const [cleanup, el] of Array.from(liveMounts)) {
     if (!el.isConnected) cleanup();
   }
+  performanceDiagnostics.gauge('embeds.liveMounts', liveMounts.size);
 }
 
 export function unmountAllEmbeds(): void {
@@ -509,7 +512,14 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   docListeners.push({ type: 'touchstart', fn: blockScribbleDoc, capture: true });
   docListeners.push({ type: 'touchmove', fn: blockScribbleDoc, capture: true });
 
+  const diagnosticListenerCount = docListeners
+    .filter((listener) => listener.type !== '__observer__').length;
+  liveEmbedDocumentListeners += diagnosticListenerCount;
+  performanceDiagnostics.gauge('listeners.embedDocument', liveEmbedDocumentListeners);
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     liveMounts.delete(cleanup);
     for (const l of docListeners) {
       if (l.type === '__observer__') { l.fn(null); } else { doc.removeEventListener(l.type, l.fn, l.capture); }
@@ -525,7 +535,12 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     engine.destroy();
     handle?.release();
     embedEl.dataset.bbMounted = 'false';
+    liveEmbedDocumentListeners -= diagnosticListenerCount;
+    performanceDiagnostics.gauge('listeners.embedDocument', liveEmbedDocumentListeners);
+    performanceDiagnostics.gauge('embeds.liveMounts', liveMounts.size);
   };
   liveMounts.set(cleanup, embedEl);
+  performanceDiagnostics.count('embeds.mounts');
+  performanceDiagnostics.gauge('embeds.liveMounts', liveMounts.size);
   return cleanup;
 }

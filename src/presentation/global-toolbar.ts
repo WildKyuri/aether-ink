@@ -7,6 +7,7 @@ import { DEFAULT_PLUGIN_SETTINGS } from '../domain/entities';
 import type { IroColorPickerLike, IroModuleLike } from '../types/obsidian-internals';
 import type { CornellProportions, PageGuide, PageGuideMode } from '../domain/page-guide';
 import { DEFAULT_CORNELL_PROPORTIONS } from '../domain/page-guide';
+import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 const TOOLS: Array<{ name: ToolName; icon: IconName; label: string; shortcut: string }> = [
   { name: 'selection', icon: 'selection', label: 'Selection', shortcut: 'V' },
@@ -478,9 +479,16 @@ export class GlobalToolbar {
    * only notifies when the surface itself changes.
    */
   refreshBinding(): void {
+    const started = performanceDiagnostics.begin();
+    performanceDiagnostics.count('toolbar.refreshBinding.calls');
     const next = this.localSurface(this.manager.getActive(), this.manager.getActiveElement());
-    if ((next?.surface ?? null) === this.surface) return;
+    if ((next?.surface ?? null) === this.surface) {
+      performanceDiagnostics.end('toolbar.refreshBinding.duration', started);
+      return;
+    }
+    performanceDiagnostics.count('toolbar.refreshBinding.changes');
     this.onSurfaceChange(this.manager.getActive(), this.manager.getActiveElement());
+    performanceDiagnostics.end('toolbar.refreshBinding.duration', started);
   }
 
   /** Allow drawing controls only in view types that intentionally host the global toolbar. */

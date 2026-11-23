@@ -1037,11 +1037,75 @@ describe('BlackboardView', () => {
 
       // Simulate the user having panned/zoomed/drawn, then a pane resize.
       (view as any).userInteracted = true;
+      Object.defineProperty(view.contentEl, 'clientWidth', { configurable: true, value: 640 });
+      Object.defineProperty(view.contentEl, 'clientHeight', { configurable: true, value: 480 });
       (view as any).layoutStandalone();
 
-      expect(engine.resizeBox).toHaveBeenCalled();
+      expect(engine.resizeBox).toHaveBeenCalledWith(640, 480);
       expect(engine.refitToContent).not.toHaveBeenCalled();
       expect(engine.setDisplaySize).not.toHaveBeenCalled();
+    });
+
+    it('coalesces 100 repeated same-size tab layouts without invalidating the surface', async () => {
+      const view = createView();
+      await view.onOpen();
+      const engine = (view as any).engine;
+      (view as any).userInteracted = true;
+      engine.resizeBox.mockClear();
+      const started = performance.now();
+
+      for (let i = 0; i < 100; i++) (view as any).layoutStandalone();
+
+      const elapsed = performance.now() - started;
+      expect(elapsed).toBeLessThan(10);
+      expect(engine.resizeBox).not.toHaveBeenCalled();
+      await view.onClose();
+    });
+
+    it('keeps the last real backing size while a tab is hidden at 0×0', async () => {
+      const view = createView();
+      Object.defineProperty(view.contentEl, 'clientWidth', { configurable: true, value: 900 });
+      Object.defineProperty(view.contentEl, 'clientHeight', { configurable: true, value: 700 });
+      await view.onOpen();
+      const engine = (view as any).engine;
+      engine.setDisplaySize.mockClear();
+      engine.refitToContent.mockClear();
+      engine.resizeBox.mockClear();
+      Object.defineProperty(view.contentEl, 'clientWidth', { configurable: true, value: 0 });
+      Object.defineProperty(view.contentEl, 'clientHeight', { configurable: true, value: 0 });
+
+      for (let i = 0; i < 100; i++) (view as any).layoutStandalone();
+
+      expect(engine.setDisplaySize).not.toHaveBeenCalled();
+      expect(engine.refitToContent).not.toHaveBeenCalled();
+      expect(engine.resizeBox).not.toHaveBeenCalled();
+      expect((view as any).lastStandaloneSize).toEqual({ width: 900, height: 700 });
+      await view.onClose();
+    });
+
+    it('stress-switches four same-size boards 400 times without redundant layouts', async () => {
+      const views = Array.from({ length: 4 }, () => createView());
+      for (const view of views) {
+        Object.defineProperty(view.contentEl, 'clientWidth', { configurable: true, value: 800 });
+        Object.defineProperty(view.contentEl, 'clientHeight', { configurable: true, value: 600 });
+        await view.onOpen();
+        const engine = (view as any).engine;
+        engine.setDisplaySize.mockClear();
+        engine.refitToContent.mockClear();
+        engine.resizeBox.mockClear();
+      }
+
+      for (let transition = 0; transition < 100; transition++) {
+        for (const view of views) (view as any).layoutStandalone();
+      }
+
+      for (const view of views) {
+        const engine = (view as any).engine;
+        expect(engine.setDisplaySize).not.toHaveBeenCalled();
+        expect(engine.refitToContent).not.toHaveBeenCalled();
+        expect(engine.resizeBox).not.toHaveBeenCalled();
+        await view.onClose();
+      }
     });
 
     it('does not give contentEl an overflow:auto scroll model', async () => {
@@ -1649,6 +1713,28 @@ describe('BlackboardView shared-document sync (one source of truth)', () => {
 
     expect(repo.load).toHaveBeenCalledWith('D.blackboard');
     expect((view as any).handle).not.toBeNull();
+  });
+
+  it('skips the second clone and render when the store returns the strokes already loaded', async () => {
+    let finishLoad!: (value: { file: BlackboardFile; warnings: string[]; readonly: boolean }) => void;
+    const canonical = fileWith([strokeOf('a')]);
+    const repo = mkRepo(canonical);
+    repo.load = vi.fn().mockReturnValue(new Promise((resolve) => { finishLoad = resolve; }));
+    const store = new DocumentStore({ saveDelayMs: 0 });
+    const view = mountView(store, repo, 'Loaded.blackboard');
+
+    await view.onOpen();
+    const engine = (view as any).engine;
+    engine.loadStrokes(canonical.strokes);
+    engine.loadStrokes.mockClear();
+    engine.requestRender.mockClear();
+    finishLoad({ file: canonical, warnings: [], readonly: false });
+    await tick();
+
+    expect(engine.loadStrokes).not.toHaveBeenCalled();
+    expect(engine.requestRender).not.toHaveBeenCalled();
+    expect((view as any).handle).not.toBeNull();
+    await view.onClose();
   });
 
   it('reloads canonical strokes when a sibling commits, WITHOUT re-centring', async () => {

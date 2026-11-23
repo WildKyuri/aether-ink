@@ -5,6 +5,7 @@ import { clonePageGuide, pageGuideBounds, pageGuideLines } from '../domain/page-
 import { StrokeManager } from '../domain/stroke-manager';
 import { ToolManager } from '../domain/tool-manager';
 import { fitContentToBox, screenToContent, centerContentInBox, type Bounds, type ViewTransform } from '../domain/geometry';
+import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 /** Zoom limits applied by setView and zoomAt. */
 const MIN_SCALE = 0.1;
@@ -129,6 +130,14 @@ export class DrawingEngine {
   }
 
   render(): void {
+    const started = performanceDiagnostics.begin();
+    performanceDiagnostics.count('render.calls');
+    // A synchronous initial render supersedes any RAF requested while sizing the canvases.
+    // Cancel it so one mount cannot paint the same document again on the next frame.
+    if (this.rafId !== 0) {
+      this.renderWindow.cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
     if (this.staticDirty) {
       this.renderStatic();
       this.staticDirty = false;
@@ -138,6 +147,7 @@ export class DrawingEngine {
       this.activeDirty = false;
     }
     this.rafId = 0;
+    performanceDiagnostics.end('render.duration', started);
   }
 
   /** Window that owns this engine's canvases (a popout has its own window). */
@@ -152,6 +162,7 @@ export class DrawingEngine {
 
   requestRender(): void {
     if (this.rafId !== 0) return;
+    performanceDiagnostics.count('render.framesScheduled');
     this.rafId = this.renderWindow.requestAnimationFrame(() => this.render());
   }
 
@@ -226,13 +237,23 @@ export class DrawingEngine {
 
   setCanvasSize(width: number, height: number): void {
     if (width === 0 || height === 0) return;
+    const dpr = this.pixelRatio;
+    const physicalWidth = width * dpr;
+    const physicalHeight = height * dpr;
+    if (
+      this.drawingWidth === width &&
+      this.drawingHeight === height &&
+      this.staticCanvas.width === physicalWidth &&
+      this.staticCanvas.height === physicalHeight &&
+      this.activeCanvas.width === physicalWidth &&
+      this.activeCanvas.height === physicalHeight
+    ) return;
     this.drawingWidth = width;
     this.drawingHeight = height;
-    const dpr = this.pixelRatio;
-    this.staticCanvas.width = width * dpr;
-    this.staticCanvas.height = height * dpr;
-    this.activeCanvas.width = width * dpr;
-    this.activeCanvas.height = height * dpr;
+    this.staticCanvas.width = physicalWidth;
+    this.staticCanvas.height = physicalHeight;
+    this.activeCanvas.width = physicalWidth;
+    this.activeCanvas.height = physicalHeight;
     this.staticDirty = true;
     this.activeDirty = true;
     this.requestRender();
@@ -241,13 +262,23 @@ export class DrawingEngine {
   /** Size the backing store to the display box (CSS px) and recompute the view. */
   setDisplaySize(width: number, height: number): void {
     if (width === 0 || height === 0) return;
+    const dpr = this.pixelRatio;
+    const physicalWidth = width * dpr;
+    const physicalHeight = height * dpr;
+    if (
+      this.displayWidth === width &&
+      this.displayHeight === height &&
+      this.staticCanvas.width === physicalWidth &&
+      this.staticCanvas.height === physicalHeight &&
+      this.activeCanvas.width === physicalWidth &&
+      this.activeCanvas.height === physicalHeight
+    ) return;
     this.displayWidth = width;
     this.displayHeight = height;
-    const dpr = this.pixelRatio;
-    this.staticCanvas.width = width * dpr;
-    this.staticCanvas.height = height * dpr;
-    this.activeCanvas.width = width * dpr;
-    this.activeCanvas.height = height * dpr;
+    this.staticCanvas.width = physicalWidth;
+    this.staticCanvas.height = physicalHeight;
+    this.activeCanvas.width = physicalWidth;
+    this.activeCanvas.height = physicalHeight;
     this.recomputeView();
     this.staticDirty = true;
     this.activeDirty = true;
@@ -320,20 +351,31 @@ export class DrawingEngine {
   /** Resize the backing store to a CSS box without changing the view transform. */
   resizeBox(boxW: number, boxH: number): void {
     if (boxW <= 0 || boxH <= 0) return;
-    this.resizeBackingStore(boxW, boxH);
+    if (!this.resizeBackingStore(boxW, boxH)) return;
     this.staticDirty = true;
     this.activeDirty = true;
     this.requestRender();
   }
 
-  private resizeBackingStore(boxW: number, boxH: number): void {
+  private resizeBackingStore(boxW: number, boxH: number): boolean {
+    const dpr = this.pixelRatio;
+    const physicalWidth = boxW * dpr;
+    const physicalHeight = boxH * dpr;
+    if (
+      this.displayWidth === boxW &&
+      this.displayHeight === boxH &&
+      this.staticCanvas.width === physicalWidth &&
+      this.staticCanvas.height === physicalHeight &&
+      this.activeCanvas.width === physicalWidth &&
+      this.activeCanvas.height === physicalHeight
+    ) return false;
     this.displayWidth = boxW;
     this.displayHeight = boxH;
-    const dpr = this.pixelRatio;
-    this.staticCanvas.width = boxW * dpr;
-    this.staticCanvas.height = boxH * dpr;
-    this.activeCanvas.width = boxW * dpr;
-    this.activeCanvas.height = boxH * dpr;
+    this.staticCanvas.width = physicalWidth;
+    this.staticCanvas.height = physicalHeight;
+    this.activeCanvas.width = physicalWidth;
+    this.activeCanvas.height = physicalHeight;
+    return true;
   }
 
   /** Recompute the content bbox from current strokes and re-fit. Call on idle, NOT mid-stroke. */

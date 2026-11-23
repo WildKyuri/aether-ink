@@ -1,6 +1,7 @@
 import type { BlackboardFile, Stroke } from '../domain/entities';
 import type { IDrawingRepository } from '../domain/ports';
 import { serialize, deserialize } from './file-format';
+import { performanceDiagnostics } from './performance-diagnostics';
 
 /**
  * A handle to the shared document for one file path, held by a single mounted surface.
@@ -62,7 +63,10 @@ export class DocumentStore {
     let entry = this.entries.get(path);
     if (!entry) {
       const version = this.invalidationVersion.get(path) ?? 0;
+      const started = performanceDiagnostics.begin();
       const { file } = await repo.load(path);
+      performanceDiagnostics.end('documents.load.duration', started);
+      performanceDiagnostics.count('documents.loads');
       if ((this.invalidationVersion.get(path) ?? 0) !== version) {
         throw new Error(`Document removed while loading: ${path}`);
       }
@@ -75,6 +79,7 @@ export class DocumentStore {
         repo,
       };
       this.entries.set(path, entry);
+      performanceDiagnostics.gauge('documents.open', this.entries.size);
     }
     entry.refCount++;
     const id = Symbol('surface');
@@ -113,6 +118,8 @@ export class DocumentStore {
     entry.saveTimer = null;
     entry.subscribers.clear();
     this.entries.delete(path);
+    performanceDiagnostics.gauge('documents.open', this.entries.size);
+    performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
   }
 
   private commit(path: string, originId: symbol, file: BlackboardFile): void {
@@ -148,21 +155,27 @@ export class DocumentStore {
         entry.saveTimer = null;
         this.remember(entry, serialize(entry.file));
         void entry.repo.save(path, entry.file);
+        performanceDiagnostics.count('documents.saves.flushed');
       }
     }
+    performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
   }
 
   private scheduleSave(path: string): void {
     const entry = this.entries.get(path);
     if (!entry) return;
     if (entry.saveTimer !== null) window.clearTimeout(entry.saveTimer);
+    performanceDiagnostics.count('documents.saves.scheduled');
     entry.saveTimer = window.setTimeout(() => {
       entry.saveTimer = null;
       // Remember exactly what is about to be written BEFORE its `modify` echo can arrive, so a
       // later reconcile recognizes it even after newer commits move the document on.
       this.remember(entry, serialize(entry.file));
       void entry.repo.save(path, entry.file);
+      performanceDiagnostics.count('documents.saves.executed');
+      performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
     }, this.saveDelayMs);
+    performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
   }
 
   private release(path: string, id: symbol): void {
@@ -177,8 +190,18 @@ export class DocumentStore {
         entry.saveTimer = null;
         this.remember(entry, serialize(entry.file));
         void entry.repo.save(path, entry.file);
+        performanceDiagnostics.count('documents.saves.releaseFlush');
       }
       this.entries.delete(path);
+      performanceDiagnostics.gauge('documents.open', this.entries.size);
     }
+  }
+
+  private pendingSaveCount(): number {
+    let count = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.saveTimer !== null) count++;
+    }
+    return count;
   }
 }
