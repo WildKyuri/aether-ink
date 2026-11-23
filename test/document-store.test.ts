@@ -75,6 +75,24 @@ describe('DocumentStore', () => {
     expect((repo.save.mock.calls[0][1] as BlackboardFile).strokes.map((s) => s.id)).toEqual(['a', 'b']);
   });
 
+  it('shares and persists stroke groups across multiple tabs', async () => {
+    const repo = mockRepo(file([stroke('a'), stroke('b')]));
+    const firstTab = await store.acquire('Draw.blackboard', repo);
+    const secondTab = await store.acquire('Draw.blackboard', repo);
+    const grouped = [
+      { ...stroke('a'), groupId: 'group-1' },
+      { ...stroke('b'), groupId: 'group-1' },
+    ];
+
+    firstTab.commit(file(grouped));
+    await new Promise((resolve) => setTimeout(resolve, 1));
+
+    expect(secondTab.getStrokes().map((item) => item.groupId))
+      .toEqual(['group-1', 'group-1']);
+    expect((repo.save.mock.calls[0][1] as BlackboardFile).strokes.map((item) => item.groupId))
+      .toEqual(['group-1', 'group-1']);
+  });
+
   it('flushAll writes a pending debounced save immediately (iPad lock-screen safety)', async () => {
     const slow = new DocumentStore({ saveDelayMs: 10_000 }); // long debounce, would not fire in test
     const repo = mockRepo(file([stroke('a')]));

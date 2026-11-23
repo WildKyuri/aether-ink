@@ -161,6 +161,42 @@ describe('deserialize', () => {
     expect(result.file).toEqual(original);
   });
 
+  it('persists optional stroke groups while legacy strokes remain ungrouped', () => {
+    const grouped = makeFile({
+      strokes: [
+        {
+          id: 'a', groupId: 'group-1', tool: 'pen', color: '#fff', size: 2, opacity: 1,
+          points: [[1, 2, 0.5]], hasPressure: false, timestamp: 1,
+        },
+        {
+          id: 'legacy', tool: 'pen', color: '#fff', size: 2, opacity: 1,
+          points: [[3, 4, 0.5]], hasPressure: false, timestamp: 2,
+        },
+      ],
+    });
+
+    const { file } = deserialize(serialize(grouped));
+
+    expect(file.strokes[0].groupId).toBe('group-1');
+    expect(file.strokes[1].groupId).toBeUndefined();
+  });
+
+  it('drops malformed group metadata without rejecting an otherwise valid old file', () => {
+    const json = JSON.stringify({
+      version: 3,
+      strokes: [{
+        id: 'a', groupId: { bad: true }, tool: 'pen', color: '#fff', size: 2, opacity: 1,
+        points: [[1, 2, 0.5]], hasPressure: false, timestamp: 1,
+      }],
+    });
+
+    const { file, readonly } = deserialize(json);
+
+    expect(readonly).toBe(false);
+    expect(file.strokes).toHaveLength(1);
+    expect(file.strokes[0].groupId).toBeUndefined();
+  });
+
   it('embedWidth is not preserved (removed in v3)', () => {
     const json = JSON.stringify({ version: 1, strokes: [], embedWidth: 500, embedHeight: 400 });
 

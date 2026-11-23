@@ -135,6 +135,39 @@ describe('recognition snapshot', () => {
     expect(snapshot.contentBounds).toEqual({ x: 106, y: 6, width: 48, height: 48 });
   });
 
+  it('renders transformed groups as their original strokes and keeps grouping out of OCR payloads', async () => {
+    const grouped = [
+      { ...stroke('a', 0, 0), groupId: 'math-block' },
+      { ...stroke('b', 40, 20), groupId: 'math-block' },
+    ];
+    const ids = new Set(['a', 'b']);
+    const transformed = scaleSelected(
+      moveSelected(grouped, ids, 30, 50),
+      ids,
+      { x: 30, y: 50 },
+      1.5,
+    );
+    const groupedSnapshot = await createRecognitionSnapshot(
+      'Blackboard/grouped.blackboard',
+      file(transformed),
+    );
+    const ungroupedSnapshot = await createRecognitionSnapshot(
+      'Blackboard/grouped.blackboard',
+      file(transformed.map((item) => {
+        const copy = { ...item };
+        delete copy.groupId;
+        return copy;
+      })),
+    );
+
+    expect(groupedSnapshot.strokes.map((item) => item.points)).toEqual([
+      [[30, 50, 0.5], [60, 65, 0.5]],
+      [[90, 80, 0.5], [120, 95, 0.5]],
+    ]);
+    expect(groupedSnapshot.fingerprint).toBe(ungroupedSnapshot.fingerprint);
+    expect(groupedSnapshot.strokes.every((item) => !('groupId' in item))).toBe(true);
+  });
+
   it('reads the target path lazily, after Obsidian has assigned the view file', async () => {
     let path = '';
     const drawing = file([stroke('a', 0, 0)]);

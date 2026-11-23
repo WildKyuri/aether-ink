@@ -3,6 +3,7 @@ import type { Stroke } from '../src/domain/entities';
 import { DrawingEngine } from '../src/infrastructure/canvas-renderer';
 import { SelectionController } from '../src/presentation/selection-controller';
 import { ToolManager } from '../src/domain/tool-manager';
+import { VectorClipboard } from '../src/application/vector-clipboard';
 
 function context(): CanvasRenderingContext2D {
   return {
@@ -46,11 +47,25 @@ function pointer(
   });
 }
 
+function shortcut(code: string, options: { shift?: boolean; target?: HTMLElement } = {}): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', {
+    code,
+    key: code.replace('Key', '').toLowerCase(),
+    ctrlKey: true,
+    shiftKey: options.shift ?? false,
+    bubbles: true,
+    cancelable: true,
+  });
+  (options.target ?? document).dispatchEvent(event);
+  return event;
+}
+
 describe('SelectionController', () => {
   let container: HTMLElement;
   let engine: DrawingEngine;
   let controller: SelectionController;
   let commit: ReturnType<typeof vi.fn>;
+  let clipboard: VectorClipboard;
 
   beforeEach(() => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context());
@@ -66,11 +81,12 @@ describe('SelectionController', () => {
     engine = new DrawingEngine(container, 800, 600, tools);
     engine.loadStrokes([makeStroke('a', 10, 10), makeStroke('b', 100, 100)]);
     commit = vi.fn();
+    clipboard = new VectorClipboard();
     controller = new SelectionController(document, container, engine, {
       isActive: () => engine.toolManager.activeTool === 'selection',
       activate: vi.fn(),
       commit,
-    });
+    }, clipboard);
   });
 
   afterEach(() => {
@@ -175,5 +191,201 @@ describe('SelectionController', () => {
     engine.strokeManager.undo();
     expect(engine.strokeManager.strokes[0].points).toEqual([[10, 10, 0.5], [30, 30, 0.5]]);
     expect(engine.strokeManager.strokes[0].size).toBe(4);
+  });
+
+  it('copies and pastes vectors with an offset, selects them and keeps paste undoable', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    shortcut('KeyC');
+    shortcut('KeyV');
+
+    expect(engine.strokeManager.strokes).toHaveLength(3);
+    const pasted = engine.strokeManager.strokes[2];
+    expect(pasted.id).not.toBe('a');
+    expect(pasted.points).toEqual([[34, 34, 0.5], [54, 54, 0.5]]);
+    expect(pasted).toMatchObject({ color: '#ffffff', size: 4, opacity: 1, tool: 'pen' });
+    expect([...controller.getSelectedIds()]).toEqual([pasted.id]);
+    expect(commit).toHaveBeenCalledOnce();
+    engine.strokeManager.undo();
+    expect(engine.strokeManager.strokes).toHaveLength(2);
+    engine.strokeManager.redo();
+    expect(engine.strokeManager.strokes).toHaveLength(3);
+  });
+
+  it('cuts a selection as one operation and undo restores it', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    shortcut('KeyX');
+
+    expect(engine.strokeManager.strokes.map((stroke) => stroke.id)).toEqual(['b']);
+    expect(commit).toHaveBeenCalledOnce();
+    engine.strokeManager.undo();
+    expect(engine.strokeManager.strokes.map((stroke) => stroke.id)).toEqual(['a', 'b']);
+    expect(clipboard.hasContent()).toBe(true);
+  });
+
+  it('duplicates without changing the clipboard and keeps the duplicate selected', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    shortcut('KeyD');
+
+    const duplicate = engine.strokeManager.strokes[2];
+    expect(duplicate.points).toEqual([[34, 34, 0.5], [54, 54, 0.5]]);
+    expect([...controller.getSelectedIds()]).toEqual([duplicate.id]);
+    expect(clipboard.hasContent()).toBe(false);
+  });
+
+  it('pastes copied vectors into another Blackboard surface', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    expect(controller.copySelected()).toBe(true);
+
+    const otherContainer = document.createElement('div');
+    document.body.appendChild(otherContainer);
+    Object.defineProperty(otherContainer, 'clientWidth', { configurable: true, value: 800 });
+    Object.defineProperty(otherContainer, 'clientHeight', { configurable: true, value: 600 });
+    vi.spyOn(otherContainer, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600,
+      toJSON: () => ({}),
+    });
+    const otherEngine = new DrawingEngine(otherContainer, 800, 600, engine.toolManager);
+    otherEngine.loadStrokes([makeStroke('other', 200, 200)]);
+    const otherCommit = vi.fn();
+    const otherController = new SelectionController(document, otherContainer, otherEngine, {
+      isActive: () => true,
+      activate: vi.fn(),
+      commit: otherCommit,
+    }, clipboard);
+
+    expect(otherController.paste()).toBe(true);
+    expect(otherEngine.strokeManager.strokes).toHaveLength(2);
+    expect(otherEngine.strokeManager.strokes[1].points).toEqual([[34, 34, 0.5], [54, 54, 0.5]]);
+    expect(otherCommit).toHaveBeenCalledOnce();
+
+    otherController.destroy();
+    otherEngine.destroy();
+    otherContainer.remove();
+  });
+
+  it('groups selected strokes and selecting one member expands to the complete group', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 140, 140));
+    controller.pointerEnd(pointer('pointerup', 140, 140));
+
+    shortcut('KeyG');
+
+    const [a, b] = engine.strokeManager.strokes;
+    expect(a.groupId).toBeTruthy();
+    expect(a.groupId).toBe(b.groupId);
+    controller.clearSelection();
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    expect([...controller.getSelectedIds()]).toEqual(['a', 'b']);
+  });
+
+  it('moves a group as one unit and one undo restores both members', () => {
+    engine.strokeManager.strokes[0].groupId = 'group';
+    engine.strokeManager.strokes[1].groupId = 'group';
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    controller.pointerDown(pointer('pointerdown', 60, 60));
+    controller.pointerMove(pointer('pointermove', 70, 75));
+    controller.pointerEnd(pointer('pointerup', 70, 75));
+
+    expect(engine.strokeManager.strokes[0].points[0].slice(0, 2)).toEqual([20, 25]);
+    expect(engine.strokeManager.strokes[1].points[0].slice(0, 2)).toEqual([110, 115]);
+    engine.strokeManager.undo();
+    expect(engine.strokeManager.strokes[0].points[0].slice(0, 2)).toEqual([10, 10]);
+    expect(engine.strokeManager.strokes[1].points[0].slice(0, 2)).toEqual([100, 100]);
+  });
+
+  it('scales every group member proportionally from one group bounding box', () => {
+    engine.strokeManager.strokes[0].groupId = 'group';
+    engine.strokeManager.strokes[1].groupId = 'group';
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    controller.pointerDown(pointer('pointerdown', 122, 122));
+    controller.pointerMove(pointer('pointermove', 236, 236));
+    controller.pointerEnd(pointer('pointerup', 236, 236));
+
+    expect(engine.strokeManager.strokes[0].size).toBe(8);
+    expect(engine.strokeManager.strokes[1].size).toBe(8);
+    expect(engine.strokeManager.strokes[1].points[1].slice(0, 2)).toEqual([232, 232]);
+  });
+
+  it('ungroups without changing geometry and undo restores the group', () => {
+    engine.strokeManager.strokes[0].groupId = 'group';
+    engine.strokeManager.strokes[1].groupId = 'group';
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    const beforePoints = engine.strokeManager.strokes.map((stroke) => stroke.points);
+
+    shortcut('KeyG', { shift: true });
+
+    expect(engine.strokeManager.strokes.every((stroke) => !stroke.groupId)).toBe(true);
+    expect(engine.strokeManager.strokes.map((stroke) => stroke.points)).toEqual(beforePoints);
+    engine.strokeManager.undo();
+    expect(engine.strokeManager.strokes.every((stroke) => stroke.groupId === 'group')).toBe(true);
+  });
+
+  it('deleting one selected group member removes the complete group without dangling metadata', () => {
+    engine.strokeManager.strokes[0].groupId = 'group';
+    engine.strokeManager.strokes[1].groupId = 'group';
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+
+    expect(engine.strokeManager.strokes).toEqual([]);
+    engine.strokeManager.undo();
+    expect(engine.strokeManager.strokes.map((stroke) => stroke.groupId)).toEqual(['group', 'group']);
+  });
+
+  it('does not intercept native clipboard and grouping shortcuts in text fields', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    const input = document.createElement('textarea');
+    document.body.appendChild(input);
+
+    const cut = shortcut('KeyX', { target: input });
+    const group = shortcut('KeyG', { target: input });
+
+    expect(cut.defaultPrevented).toBe(false);
+    expect(group.defaultPrevented).toBe(false);
+    expect(engine.strokeManager.strokes).toHaveLength(2);
+    input.remove();
+  });
+
+  it('shows one discrete context menu only while a selection is active', () => {
+    container.dispatchEvent(new MouseEvent('contextmenu', {
+      clientX: 20, clientY: 20, bubbles: true, cancelable: true,
+    }));
+    expect(document.querySelector('.blackboard-selection-menu')).toBeNull();
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    container.dispatchEvent(new MouseEvent('contextmenu', {
+      clientX: 20, clientY: 20, bubbles: true, cancelable: true,
+    }));
+
+    const menu = document.querySelector('.blackboard-selection-menu');
+    expect(menu?.querySelectorAll('button')).toHaveLength(6);
+    expect(menu?.textContent).toContain('Duplicate');
   });
 });

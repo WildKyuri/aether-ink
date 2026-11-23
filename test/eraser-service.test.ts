@@ -191,6 +191,18 @@ describe('eraseStrokesAlongSegment (rubber eraser)', () => {
     expect(result.strokes[0]).toBe(stroke);
   });
 
+  it('keeps valid group membership on surviving fragments without external group records', () => {
+    const grouped = {
+      ...makeStroke('s1', [[0, 0, 0.5], [25, 0, 0.5], [50, 0, 0.5], [75, 0, 0.5], [100, 0, 0.5]]),
+      groupId: 'group-1',
+    };
+
+    const result = eraseStrokesAlongSegment([grouped], 50, 0, 50, 0, 15);
+
+    expect(result.strokes).toHaveLength(2);
+    expect(result.strokes.map((stroke) => stroke.groupId)).toEqual(['group-1', 'group-1']);
+  });
+
   it('cuts an edge that crosses the eraser even when both endpoints are outside', () => {
     // One long jump from (0,0) to (100,0); neither endpoint is near (50,0).
     const strokes = [makeStroke('s1', [[0, 0, 0.5], [100, 0, 0.5]])];
