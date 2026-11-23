@@ -269,12 +269,21 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     engine,
     {
       isActive: () => engine.toolManager.activeTool === 'selection' &&
-        surfaceManager?.surfaceForDocument(doc)?.surface === surface,
+        (
+          surfaceManager?.visibleSurfaceForDocument?.(doc) ??
+          surfaceManager?.surfaceForDocument(doc)
+        )?.surface === surface,
+      isSurfaceActive: () => (
+        surfaceManager?.visibleSurfaceForDocument?.(doc) ??
+        surfaceManager?.surfaceForDocument(doc)
+      )?.surface === surface,
       activate: () => surfaceManager?.setActive(surface),
       commit: () => {
         surfaceManager?.refresh();
         void saveDrawing();
       },
+      undo: () => surface.undo(),
+      redo: () => surface.redo(),
     },
   );
   surface = engineSurface(
@@ -285,6 +294,12 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
       if (tool !== 'selection') selectionController.clearSelection();
     },
     () => selectionController.refreshAfterHistory(),
+    {
+      canGroupSelection: () => selectionController.canGroupSelected(),
+      canUngroupSelection: () => selectionController.canUngroupSelected(),
+      groupSelection: () => selectionController.groupSelected(),
+      ungroupSelection: () => selectionController.ungroupSelected(),
+    },
   );
   surfaceManager?.register(surface, drawingContainer, {
     getSourcePath: () => filePath,

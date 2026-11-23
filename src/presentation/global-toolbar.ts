@@ -821,7 +821,7 @@ export class GlobalToolbar {
           : null;
     if (!tool) return;
     e.preventDefault();
-    e.stopPropagation();
+    e.stopImmediatePropagation();
     this.selectTool(tool);
   }
 

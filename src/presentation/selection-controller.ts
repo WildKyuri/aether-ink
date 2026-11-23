@@ -47,8 +47,11 @@ type Gesture =
 
 export interface SelectionControllerOptions {
   isActive(): boolean;
+  isSurfaceActive?(): boolean;
   activate(): void;
   commit(): void;
+  undo?(): void;
+  redo?(): void;
 }
 
 /**
@@ -248,6 +251,10 @@ export class SelectionController {
     return this.commitReplacement(before, new Set(this.selected));
   }
 
+  canGroupSelected(): boolean {
+    return expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected).size > 1;
+  }
+
   ungroupSelected(): boolean {
     this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
     if (!this.engine.strokeManager.strokes.some((stroke) =>
@@ -262,6 +269,12 @@ export class SelectionController {
     return this.commitReplacement(before, new Set(this.selected));
   }
 
+  canUngroupSelected(): boolean {
+    const selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
+    return this.engine.strokeManager.strokes.some((stroke) =>
+      selected.has(stroke.id) && !!stroke.groupId);
+  }
+
   destroy(): void {
     this.doc.removeEventListener('keydown', this.onKeyDown, true);
     this.container.removeEventListener('contextmenu', this.onContextMenu);
@@ -273,7 +286,26 @@ export class SelectionController {
   }
 
   private keyDown(event: KeyboardEvent): void {
-    if (!this.options.isActive() || this.isTextInput(event.target)) return;
+    if (this.isTextInput(event.target)) return;
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      this.options.isSurfaceActive?.()
+    ) {
+      const history = event.code === 'KeyZ' && this.options.undo
+        ? () => this.options.undo?.()
+        : event.code === 'KeyY' && this.options.redo
+          ? () => this.options.redo?.()
+          : null;
+      if (history) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        history();
+        return;
+      }
+    }
+    if (!this.options.isActive()) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
       const operation = event.code === 'KeyC' && !event.shiftKey
         ? () => this.copySelected()
@@ -283,25 +315,22 @@ export class SelectionController {
             ? () => this.paste()
             : event.code === 'KeyD' && !event.shiftKey
               ? () => this.duplicateSelected()
-              : event.code === 'KeyG' && event.shiftKey
-                ? () => this.ungroupSelected()
-                : event.code === 'KeyG' && !event.shiftKey
-                  ? () => this.groupSelected()
-                  : null;
-      if (operation?.()) {
+              : null;
+      if (operation) {
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
+        operation();
+        return;
       }
-      if (operation) return;
     }
     if (event.key === 'Escape') {
       if (this.contextMenu) {
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         this.closeContextMenu();
       } else if (this.gesture || this.selected.size > 0) {
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         this.cancel();
       }
       return;
@@ -309,7 +338,7 @@ export class SelectionController {
     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
     if (this.selected.size === 0 || this.gesture) return;
     event.preventDefault();
-    event.stopPropagation();
+    event.stopImmediatePropagation();
     this.deleteSelected();
   }
 
@@ -354,7 +383,7 @@ export class SelectionController {
     menu.style.top = `${event.clientY}px`;
     const commands: Array<{
       label: string;
-      shortcut: string;
+      shortcut?: string;
       enabled: boolean;
       run: () => boolean;
     }> = [
@@ -364,14 +393,12 @@ export class SelectionController {
       { label: 'Duplicate', shortcut: 'Ctrl+D', enabled: true, run: () => this.duplicateSelected() },
       {
         label: 'Group',
-        shortcut: 'Ctrl+G',
-        enabled: this.selected.size > 1,
+        enabled: this.canGroupSelected(),
         run: () => this.groupSelected(),
       },
       {
         label: 'Ungroup',
-        shortcut: 'Ctrl+Shift+G',
-        enabled: this.selectedStrokes().some((stroke) => !!stroke.groupId),
+        enabled: this.canUngroupSelected(),
         run: () => this.ungroupSelected(),
       },
     ];
@@ -382,9 +409,12 @@ export class SelectionController {
       button.setAttribute('role', 'menuitem');
       const label = button.createSpan();
       label.textContent = command.label;
-      const shortcut = button.createEl('kbd');
-      shortcut.textContent = command.shortcut;
-      button.append(label, shortcut);
+      button.append(label);
+      if (command.shortcut) {
+        const shortcut = button.createEl('kbd');
+        shortcut.textContent = command.shortcut;
+        button.append(shortcut);
+      }
       button.addEventListener('click', () => {
         command.run();
         this.closeContextMenu();

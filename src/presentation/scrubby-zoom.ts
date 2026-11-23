@@ -37,6 +37,7 @@ export class ScrubbyZoom {
       if (event.repeat || isInteractiveTarget(event.target) || !this.isKeyboardContextActive()) return;
       this.keyDown = true;
       event.preventDefault();
+      event.stopImmediatePropagation();
     };
     this.onKeyUp = (event) => {
       if (event.code === 'KeyZ') this.reset();

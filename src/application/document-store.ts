@@ -51,6 +51,7 @@ const SEEN_LIMIT = 32;
  */
 export class DocumentStore {
   private entries = new Map<string, Entry>();
+  private invalidationVersion = new Map<string, number>();
   private readonly saveDelayMs: number;
 
   constructor(opts?: { saveDelayMs?: number }) {
@@ -60,7 +61,11 @@ export class DocumentStore {
   async acquire(path: string, repo: IDrawingRepository): Promise<SharedDocumentHandle> {
     let entry = this.entries.get(path);
     if (!entry) {
+      const version = this.invalidationVersion.get(path) ?? 0;
       const { file } = await repo.load(path);
+      if ((this.invalidationVersion.get(path) ?? 0) !== version) {
+        throw new Error(`Document removed while loading: ${path}`);
+      }
       entry = {
         file,
         subscribers: new Map(),
@@ -93,6 +98,21 @@ export class DocumentStore {
     entry.file = file;
     this.remember(entry, diskContent); // remember accepted bytes so duplicate echoes are ignored too
     for (const cb of entry.subscribers.values()) cb(); // genuine external edit: refresh everyone
+  }
+
+  /**
+   * Forget a file removed from the vault. Pending debounced writes must be cancelled or a
+   * closing surface can recreate the deleted path through the repository's save fallback.
+   * Existing handles become inert because commit/release resolve through `entries`.
+   */
+  discard(path: string): void {
+    this.invalidationVersion.set(path, (this.invalidationVersion.get(path) ?? 0) + 1);
+    const entry = this.entries.get(path);
+    if (!entry) return;
+    if (entry.saveTimer !== null) window.clearTimeout(entry.saveTimer);
+    entry.saveTimer = null;
+    entry.subscribers.clear();
+    this.entries.delete(path);
   }
 
   private commit(path: string, originId: symbol, file: BlackboardFile): void {

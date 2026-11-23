@@ -119,6 +119,32 @@ export class SurfaceManager {
     return null;
   }
 
+  /**
+   * Strict variant for destructive or keyboard-driven actions. Unlike surfaceForDocument(),
+   * it never falls back to a hidden registered surface while Obsidian is changing tabs.
+   */
+  visibleSurfaceForDocument(doc: Document): { surface: DrawingSurface; el: HTMLElement } | null {
+    const activeView = this.resolveActiveView(doc);
+    if (!activeView) return null;
+    const activeEl = this.active ? this.registry.get(this.active) ?? null : null;
+    if (activeEl && activeEl.ownerDocument === doc && activeView.contains(activeEl)) {
+      return { surface: this.active as DrawingSurface, el: activeEl };
+    }
+    for (const [surface, el] of this.registry) {
+      if (el.ownerDocument === doc && activeView.contains(el)) return { surface, el };
+    }
+    return null;
+  }
+
+  /** Active, visible surface eligible for a command-palette operation. */
+  getActiveVisibleSurface(): DrawingSurface | null {
+    if (!this.active) return null;
+    const el = this.registry.get(this.active);
+    if (!el) return null;
+    const visible = this.visibleSurfaceForDocument(el.ownerDocument);
+    return visible?.surface === this.active ? this.active : null;
+  }
+
   /** Conversion target of a specific surface, or null when it is no longer registered. */
   conversionTargetForSurface(surface: DrawingSurface): ConversionTarget | null {
     if (!this.registry.has(surface)) return null;

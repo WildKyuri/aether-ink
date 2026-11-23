@@ -241,7 +241,9 @@ export class BlackboardView extends TextFileView {
       this.engine,
       {
         isActive: () => this.engine?.toolManager.activeTool === 'selection' &&
-          this.surfaceManager?.surfaceForDocument(this.drawingContainer!.ownerDocument)?.surface === this.surface,
+          this.activeSurfaceForDocument() === this.surface,
+        isSurfaceActive: () => this.isEmbedded && !!this.surfaceManager &&
+          this.activeSurfaceForDocument() === this.surface,
         activate: () => {
           if (this.surface) this.surfaceManager?.setActive(this.surface);
         },
@@ -249,6 +251,8 @@ export class BlackboardView extends TextFileView {
           this.persist();
           this.surfaceManager?.refresh();
         },
+        undo: () => this.surface?.undo(),
+        redo: () => this.surface?.redo(),
       },
     );
     this.surface = engineSurface(this.engine, () => this.persist(), this.isEmbedded ? undefined : {
@@ -266,7 +270,12 @@ export class BlackboardView extends TextFileView {
       },
     }, (tool) => {
       if (tool !== 'selection') this.selectionController?.clearSelection();
-    }, () => this.selectionController?.refreshAfterHistory());
+    }, () => this.selectionController?.refreshAfterHistory(), {
+      canGroupSelection: () => this.selectionController?.canGroupSelected() ?? false,
+      canUngroupSelection: () => this.selectionController?.canUngroupSelected() ?? false,
+      groupSelection: () => this.selectionController?.groupSelected() ?? false,
+      ungroupSelection: () => this.selectionController?.ungroupSelected() ?? false,
+    });
     this.surfaceManager?.register(this.surface, this.drawingContainer, {
       getSourcePath: () => this.file?.path ?? '',
       getFile: () => this.buildFile(),
@@ -870,7 +879,7 @@ export class BlackboardView extends TextFileView {
                 : e.shiftKey ? 'redo-conversion' : 'redo-stroke';
               this.onHistoryKey(e, action);
               e.preventDefault();
-              e.stopPropagation();
+              e.stopImmediatePropagation();
               return;
             }
           }
@@ -896,6 +905,15 @@ export class BlackboardView extends TextFileView {
       this.docListeners.push({ type: 'keydown', fn: onKeyDown, capture: true });
       this.docListeners.push({ type: 'keyup', fn: onKeyUp, capture: true });
     }
+  }
+
+  private activeSurfaceForDocument(): DrawingSurface | null {
+    if (!this.surfaceManager || !this.drawingContainer) return this.surface;
+    const doc = this.drawingContainer.ownerDocument;
+    const manager = this.surfaceManager as SurfaceManager & {
+      visibleSurfaceForDocument?: SurfaceManager['visibleSurfaceForDocument'];
+    };
+    return (manager.visibleSurfaceForDocument?.(doc) ?? manager.surfaceForDocument(doc))?.surface ?? null;
   }
 
   /**

@@ -22,6 +22,10 @@ export interface DrawingSurface {
   resetView?(): void;
   setPageGuide?(guide: PageGuide): void;
   readonly pageGuide?: PageGuide;
+  canGroupSelection?(): boolean;
+  canUngroupSelection?(): boolean;
+  groupSelection?(): boolean;
+  ungroupSelection?(): boolean;
   readonly activeTool: ToolName;
   readonly activeColor: string;
   readonly activeSize: number;
@@ -40,6 +44,10 @@ export function engineSurface(
   viewControls?: Pick<Required<DrawingSurface>, 'zoomIn' | 'zoomOut' | 'resetView'>,
   onToolChange?: (tool: ToolName) => void,
   onHistoryApplied?: () => void,
+  selectionActions?: Pick<
+    Required<DrawingSurface>,
+    'canGroupSelection' | 'canUngroupSelection' | 'groupSelection' | 'ungroupSelection'
+  >,
 ): DrawingSurface {
   return {
     setTool: (t) => { engine.toolManager.setTool(t); onToolChange?.(t); },
@@ -49,6 +57,7 @@ export function engineSurface(
     redo: () => { engine.strokeManager.redo(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
     clearAll: () => { engine.strokeManager.clearAll(); engine.staticDirty = true; engine.requestRender(); onHistoryApplied?.(); save(); },
     setPageGuide: (guide) => { engine.setPageGuide?.(guide); save(); },
+    ...(selectionActions ?? {}),
     ...(viewControls ?? {}),
     get activeTool() { return engine.toolManager.activeTool; },
     get activeColor() { return engine.toolManager.activeColor; },

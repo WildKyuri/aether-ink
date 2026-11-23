@@ -205,9 +205,9 @@ export default class BlackboardPlugin extends Plugin {
       id: 'undo-stroke',
       name: 'Undo stroke',
       checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(BlackboardView);
-        if (!view) return false;
-        if (!checking) view.undo();
+        const surface = this.surfaceManager.getActiveVisibleSurface();
+        if (!surface?.canUndo()) return false;
+        if (!checking) surface.undo();
         return true;
       },
     });
@@ -216,9 +216,9 @@ export default class BlackboardPlugin extends Plugin {
       id: 'redo-stroke',
       name: 'Redo stroke',
       checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(BlackboardView);
-        if (!view) return false;
-        if (!checking) view.redo();
+        const surface = this.surfaceManager.getActiveVisibleSurface();
+        if (!surface?.canRedo()) return false;
+        if (!checking) surface.redo();
         return true;
       },
     });
@@ -243,13 +243,37 @@ export default class BlackboardPlugin extends Plugin {
       },
     });
 
+    // No default hotkeys: Ctrl/Cmd+G belongs to Obsidian's graph command in common setups.
+    // Users can bind these commands explicitly under Settings → Hotkeys.
+    this.addCommand({
+      id: 'group-selection',
+      name: 'Group selection',
+      checkCallback: (checking) => {
+        const surface = this.surfaceManager.getActiveVisibleSurface();
+        if (!surface?.canGroupSelection?.()) return false;
+        if (!checking) surface.groupSelection?.();
+        return true;
+      },
+    });
+
+    this.addCommand({
+      id: 'ungroup-selection',
+      name: 'Ungroup selection',
+      checkCallback: (checking) => {
+        const surface = this.surfaceManager.getActiveVisibleSurface();
+        if (!surface?.canUngroupSelection?.()) return false;
+        if (!checking) surface.ungroupSelection?.();
+        return true;
+      },
+    });
+
     this.addCommand({
       id: 'clear-board',
       name: 'Clear board',
       checkCallback: (checking) => {
-        const view = this.app.workspace.getActiveViewOfType(BlackboardView);
-        if (!view) return false;
-        if (!checking) view.clearAll();
+        const surface = this.surfaceManager.getActiveVisibleSurface();
+        if (!surface) return false;
+        if (!checking) surface.clearAll();
         return true;
       },
     });
@@ -424,6 +448,9 @@ export default class BlackboardPlugin extends Plugin {
     }));
 
     this.registerEvent(this.app.vault.on('delete', async (file) => {
+      if (file instanceof TFile && file.extension === FILE_EXTENSION) {
+        this.documentStore.discard(file.path);
+      }
       if (file instanceof TFile && file.extension === FILE_EXTENSION && this.settings.autoExportSvg) {
         const svgPath = file.path.replace(/\.[^.]+$/, '.svg');
         await this.repo.delete(svgPath);
