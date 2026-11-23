@@ -114,6 +114,34 @@ describe('DocumentStore', () => {
     expect(repo.save).not.toHaveBeenCalled();
   });
 
+  it('discard cancels pending writes and makes stale handles inert after file deletion', async () => {
+    const slow = new DocumentStore({ saveDelayMs: 10_000 });
+    const repo = mockRepo(file([stroke('a')]));
+    const handle = await slow.acquire('Deleted.blackboard', repo);
+
+    handle.commit(file([stroke('a'), stroke('b')]));
+    slow.discard('Deleted.blackboard');
+    handle.commit(file([stroke('a'), stroke('c')]));
+    handle.release();
+    slow.flushAll();
+
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it('discard invalidates a load already in flight so it cannot recreate a deleted file', async () => {
+    let finishLoad!: (value: { file: BlackboardFile; warnings: string[]; readonly: boolean }) => void;
+    const repo = mockRepo(file([stroke('a')]));
+    repo.load = vi.fn().mockReturnValue(new Promise((resolve) => { finishLoad = resolve; }));
+    const acquiring = store.acquire('Deleted.blackboard', repo);
+
+    store.discard('Deleted.blackboard');
+    finishLoad({ file: file([stroke('a')]), warnings: [], readonly: false });
+
+    await expect(acquiring).rejects.toThrow('Document removed while loading');
+    store.flushAll();
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
   it('reconcile with foreign disk content replaces strokes and notifies ALL subscribers', async () => {
     const repo = mockRepo(file([stroke('a')]));
     const h1 = await store.acquire('Draw.blackboard', repo);

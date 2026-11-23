@@ -61,6 +61,22 @@ describe('ScrubbyZoom', () => {
     zoom.destroy();
   });
 
+  it('claims plain Z once while active so another Obsidian command cannot also run', () => {
+    const { element, zoom } = setup();
+    const laterCommand = vi.fn();
+    document.addEventListener('keydown', laterCommand, { capture: true, once: true });
+    const event = new KeyboardEvent('keydown', {
+      code: 'KeyZ', key: 'z', bubbles: true, cancelable: true,
+    });
+
+    element.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(laterCommand).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', laterCommand, true);
+    zoom.destroy();
+  });
+
   it('keeps the initial pointer location as the focal anchor under CSS scaling', () => {
     const { element, engine, zoom } = setup();
     pressZ(element);

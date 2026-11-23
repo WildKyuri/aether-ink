@@ -162,6 +162,22 @@ describe('SelectionController', () => {
     expect(engine.strokeManager.strokes.map((stroke) => stroke.id)).toEqual(['a', 'b']);
   });
 
+  it('prevents a later Canvas delete command from running with stroke deletion', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    const canvasDelete = vi.fn();
+    document.addEventListener('keydown', canvasDelete, { capture: true, once: true });
+
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Delete', bubbles: true, cancelable: true,
+    }));
+
+    expect(engine.strokeManager.strokes.map((stroke) => stroke.id)).toEqual(['b']);
+    expect(canvasDelete).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', canvasDelete, true);
+  });
+
   it('undoes and redoes one whole move without changing the conversion history', () => {
     controller.pointerDown(pointer('pointerdown', 0, 0));
     controller.pointerMove(pointer('pointermove', 50, 50));
@@ -191,6 +207,8 @@ describe('SelectionController', () => {
     engine.strokeManager.undo();
     expect(engine.strokeManager.strokes[0].points).toEqual([[10, 10, 0.5], [30, 30, 0.5]]);
     expect(engine.strokeManager.strokes[0].size).toBe(4);
+    engine.strokeManager.redo();
+    expect(engine.strokeManager.strokes[0].size).toBeGreaterThan(4);
   });
 
   it('copies and pastes vectors with an offset, selects them and keeps paste undoable', () => {
@@ -226,6 +244,8 @@ describe('SelectionController', () => {
     engine.strokeManager.undo();
     expect(engine.strokeManager.strokes.map((stroke) => stroke.id)).toEqual(['a', 'b']);
     expect(clipboard.hasContent()).toBe(true);
+    engine.strokeManager.redo();
+    expect(engine.strokeManager.strokes.map((stroke) => stroke.id)).toEqual(['b']);
   });
 
   it('duplicates without changing the clipboard and keeps the duplicate selected', () => {
@@ -239,6 +259,10 @@ describe('SelectionController', () => {
     expect(duplicate.points).toEqual([[34, 34, 0.5], [54, 54, 0.5]]);
     expect([...controller.getSelectedIds()]).toEqual([duplicate.id]);
     expect(clipboard.hasContent()).toBe(false);
+    engine.strokeManager.undo();
+    expect(engine.strokeManager.strokes).toHaveLength(2);
+    engine.strokeManager.redo();
+    expect(engine.strokeManager.strokes).toHaveLength(3);
   });
 
   it('pastes copied vectors into another Blackboard surface', () => {
@@ -279,11 +303,15 @@ describe('SelectionController', () => {
     controller.pointerMove(pointer('pointermove', 140, 140));
     controller.pointerEnd(pointer('pointerup', 140, 140));
 
-    shortcut('KeyG');
+    expect(controller.groupSelected()).toBe(true);
 
     const [a, b] = engine.strokeManager.strokes;
     expect(a.groupId).toBeTruthy();
     expect(a.groupId).toBe(b.groupId);
+    engine.strokeManager.undo();
+    expect(engine.strokeManager.strokes.every((stroke) => !stroke.groupId)).toBe(true);
+    engine.strokeManager.redo();
+    expect(engine.strokeManager.strokes[0].groupId).toBe(engine.strokeManager.strokes[1].groupId);
     controller.clearSelection();
     controller.pointerDown(pointer('pointerdown', 0, 0));
     controller.pointerMove(pointer('pointermove', 50, 50));
@@ -333,12 +361,14 @@ describe('SelectionController', () => {
     controller.pointerEnd(pointer('pointerup', 50, 50));
     const beforePoints = engine.strokeManager.strokes.map((stroke) => stroke.points);
 
-    shortcut('KeyG', { shift: true });
+    expect(controller.ungroupSelected()).toBe(true);
 
     expect(engine.strokeManager.strokes.every((stroke) => !stroke.groupId)).toBe(true);
     expect(engine.strokeManager.strokes.map((stroke) => stroke.points)).toEqual(beforePoints);
     engine.strokeManager.undo();
     expect(engine.strokeManager.strokes.every((stroke) => stroke.groupId === 'group')).toBe(true);
+    engine.strokeManager.redo();
+    expect(engine.strokeManager.strokes.every((stroke) => !stroke.groupId)).toBe(true);
   });
 
   it('deleting one selected group member removes the complete group without dangling metadata', () => {
@@ -371,6 +401,124 @@ describe('SelectionController', () => {
     input.remove();
   });
 
+  it('does not claim Ctrl+G and consumes clipboard shortcuts before later Obsidian listeners', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    const nativeCommand = vi.fn();
+    document.addEventListener('keydown', nativeCommand, { capture: true, once: true });
+
+    const copy = shortcut('KeyC');
+
+    expect(copy.defaultPrevented).toBe(true);
+    expect(nativeCommand).not.toHaveBeenCalled();
+
+    const graphCommand = vi.fn();
+    document.addEventListener('keydown', graphCommand, { capture: true, once: true });
+    const group = shortcut('KeyG');
+
+    expect(group.defaultPrevented).toBe(false);
+    expect(graphCommand).toHaveBeenCalledOnce();
+    expect(engine.strokeManager.strokes.every((stroke) => !stroke.groupId)).toBe(true);
+  });
+
+  it('leaves Ctrl+Z and Ctrl+Y available to the surface history router after clipboard use', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    shortcut('KeyC');
+    shortcut('KeyV');
+    const historyRouter = vi.fn();
+    document.addEventListener('keydown', historyRouter, { capture: true, once: true });
+
+    const undo = shortcut('KeyZ');
+
+    expect(undo.defaultPrevented).toBe(false);
+    expect(historyRouter).toHaveBeenCalledOnce();
+  });
+
+  it('routes embed history after changing away from the selection tool without double execution', () => {
+    const undo = vi.fn();
+    const redo = vi.fn();
+    controller.destroy();
+    controller = new SelectionController(document, container, engine, {
+      isActive: () => false,
+      isSurfaceActive: () => true,
+      activate: vi.fn(),
+      commit,
+      undo,
+      redo,
+    }, clipboard);
+    const laterListener = vi.fn();
+    document.addEventListener('keydown', laterListener, { capture: true, once: true });
+
+    const undoEvent = shortcut('KeyZ');
+    const redoEvent = shortcut('KeyY');
+
+    expect(undoEvent.defaultPrevented).toBe(true);
+    expect(redoEvent.defaultPrevented).toBe(true);
+    expect(undo).toHaveBeenCalledOnce();
+    expect(redo).toHaveBeenCalledOnce();
+    expect(laterListener).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', laterListener, true);
+  });
+
+  it('routes keyboard copy and paste only to the active destination surface', () => {
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+    let active = 'source';
+    controller.destroy();
+    controller = new SelectionController(document, container, engine, {
+      isActive: () => active === 'source',
+      activate: vi.fn(),
+      commit,
+    }, clipboard);
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    const otherContainer = document.createElement('div');
+    document.body.appendChild(otherContainer);
+    Object.defineProperty(otherContainer, 'clientWidth', { configurable: true, value: 800 });
+    Object.defineProperty(otherContainer, 'clientHeight', { configurable: true, value: 600 });
+    vi.spyOn(otherContainer, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600,
+      toJSON: () => ({}),
+    });
+    const otherEngine = new DrawingEngine(otherContainer, 800, 600, engine.toolManager);
+    otherEngine.loadStrokes([makeStroke('destination', 200, 200)]);
+    const otherCommit = vi.fn();
+    const otherController = new SelectionController(document, otherContainer, otherEngine, {
+      isActive: () => active === 'destination',
+      activate: vi.fn(),
+      commit: otherCommit,
+    }, clipboard);
+
+    shortcut('KeyC');
+    active = 'destination';
+    shortcut('KeyV');
+
+    expect(engine.strokeManager.strokes).toHaveLength(2);
+    expect(otherEngine.strokeManager.strokes).toHaveLength(2);
+    expect(otherCommit).toHaveBeenCalledOnce();
+
+    otherController.destroy();
+    otherEngine.destroy();
+    otherContainer.remove();
+  });
+
+  it('releases keyboard listeners when the surface is destroyed', () => {
+    controller.destroy();
+    const nativeCopy = vi.fn();
+    document.addEventListener('keydown', nativeCopy, { capture: true, once: true });
+
+    const event = shortcut('KeyC');
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(nativeCopy).toHaveBeenCalledOnce();
+  });
+
   it('shows one discrete context menu only while a selection is active', () => {
     container.dispatchEvent(new MouseEvent('contextmenu', {
       clientX: 20, clientY: 20, bubbles: true, cancelable: true,
@@ -387,5 +535,6 @@ describe('SelectionController', () => {
     const menu = document.querySelector('.blackboard-selection-menu');
     expect(menu?.querySelectorAll('button')).toHaveLength(6);
     expect(menu?.textContent).toContain('Duplicate');
+    expect(menu?.textContent).not.toContain('Ctrl+G');
   });
 });

@@ -641,6 +641,24 @@ describe('BlackboardView', () => {
       await view.onClose();
     });
 
+    it('stops a later Obsidian listener after routing drawing undo exactly once', async () => {
+      const view = createView();
+      await view.onOpen();
+      const engine = (view as any).engine;
+      (view as any).app = { workspace: { getActiveViewOfType: () => view } };
+      const globalCommand = vi.fn();
+      document.addEventListener('keydown', globalCommand, { capture: true, once: true });
+
+      document.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true,
+      }));
+
+      expect(engine.strokeManager.undo).toHaveBeenCalledOnce();
+      expect(globalCommand).not.toHaveBeenCalled();
+      document.removeEventListener('keydown', globalCommand, true);
+      await view.onClose();
+    });
+
     it('scope and document handlers cannot execute one shortcut twice', async () => {
       const conversionHistory = { undo: vi.fn(), redo: vi.fn() };
       const view = createViewWith(undefined, undefined, DEFAULT_PLUGIN_SETTINGS, conversionHistory);

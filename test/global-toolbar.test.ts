@@ -353,6 +353,21 @@ describe('GlobalToolbar mouse activation and numeric tool shortcuts', () => {
     expect(surface.setTool.mock.calls.map((call) => call[0])).toEqual(['highlighter', 'eraser', 'pen']);
   });
 
+  it('executes a tool shortcut once and blocks a later global listener', () => {
+    const { surface } = setup();
+    const laterCommand = vi.fn();
+    document.addEventListener('keydown', laterCommand, { capture: true, once: true });
+
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      code: 'KeyV', bubbles: true, cancelable: true,
+    }));
+
+    expect(surface.setTool).toHaveBeenCalledOnce();
+    expect(surface.setTool).toHaveBeenCalledWith('selection');
+    expect(laterCommand).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', laterCommand, true);
+  });
+
   it('does not capture numbers typed in a text field or with modifiers', () => {
     const { surface } = setup();
     const input = document.createElement('input');

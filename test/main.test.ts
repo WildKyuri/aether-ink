@@ -330,7 +330,7 @@ describe('BlackboardPlugin', () => {
       expect(plugin.registerView).toHaveBeenCalledWith('blackboard-view', expect.any(Function));
       expect(plugin.registerExtensions).toHaveBeenCalledWith(['blackboard'], 'blackboard-view');
       // Drawing commands, stroke history, conversion history, clear and convert.
-      expect(plugin.addCommand).toHaveBeenCalledTimes(9);
+      expect(plugin.addCommand).toHaveBeenCalledTimes(11);
       expect(plugin.addSettingTab).toHaveBeenCalledTimes(1);
     });
 
@@ -387,6 +387,31 @@ describe('BlackboardPlugin', () => {
       expect(command.hotkeys).toBeUndefined();
     });
 
+    it('registers configurable group commands without claiming Ctrl+G', async () => {
+      const plugin = createPlugin();
+      const group = vi.fn().mockReturnValue(true);
+      const ungroup = vi.fn().mockReturnValue(true);
+      vi.spyOn(plugin.surfaceManager, 'getActiveVisibleSurface').mockReturnValue({
+        canGroupSelection: () => true,
+        canUngroupSelection: () => true,
+        groupSelection: group,
+        ungroupSelection: ungroup,
+      } as never);
+      await plugin.onload();
+      const commands = (plugin.addCommand as any).mock.calls.map((call: any) => call[0]);
+      const groupCommand = commands.find((command: any) => command.id === 'group-selection');
+      const ungroupCommand = commands.find((command: any) => command.id === 'ungroup-selection');
+
+      expect(groupCommand.hotkeys).toBeUndefined();
+      expect(ungroupCommand.hotkeys).toBeUndefined();
+      expect(groupCommand.checkCallback(true)).toBe(true);
+      expect(ungroupCommand.checkCallback(true)).toBe(true);
+      groupCommand.checkCallback(false);
+      ungroupCommand.checkCallback(false);
+      expect(group).toHaveBeenCalledOnce();
+      expect(ungroup).toHaveBeenCalledOnce();
+    });
+
     it('registers vault event handlers', async () => {
       const plugin = createPlugin();
 
@@ -395,6 +420,23 @@ describe('BlackboardPlugin', () => {
       // registerEvent is called for: active-leaf-change, resize, layout-change (x3), editor-menu,
       // modify, rename, delete
       expect(plugin.registerEvent).toHaveBeenCalled();
+    });
+
+    it('discards pending document writes immediately when a Blackboard file is deleted', async () => {
+      const plugin = createPlugin();
+      const discard = vi.spyOn(plugin.documentStore, 'discard');
+      await plugin.onload();
+      const deleteRegistration = (plugin.app.vault.on as any).mock.calls.find(
+        (call: any[]) => call[0] === 'delete',
+      );
+      const deleted = Object.assign(new TFile(), {
+        path: 'Blackboard/Deleted.blackboard',
+        extension: 'blackboard',
+      });
+
+      await deleteRegistration[1](deleted);
+
+      expect(discard).toHaveBeenCalledWith('Blackboard/Deleted.blackboard');
     });
 
     it('calls patchCanvas', async () => {

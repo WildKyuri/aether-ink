@@ -356,6 +356,37 @@ describe('SurfaceManager', () => {
       drawingView.parentElement?.remove();
       noteEl.parentElement?.remove();
     });
+
+    it('strict keyboard routing never falls back when no active workspace view exists', () => {
+      const mgr = new SurfaceManager();
+      const hidden = fakeSurface('hidden');
+      const hiddenEl = document.createElement('div');
+      document.body.appendChild(hiddenEl);
+      mgr.register(hidden, hiddenEl);
+      mgr.setActive(hidden);
+
+      expect(mgr.surfaceForDocument(document)?.surface).toBe(hidden);
+      expect(mgr.visibleSurfaceForDocument(document)).toBeNull();
+      expect(mgr.getActiveVisibleSurface()).toBeNull();
+
+      hiddenEl.remove();
+    });
+
+    it('returns the active surface only while it remains in the visible view', () => {
+      const mgr = new SurfaceManager();
+      const surface = fakeSurface('visible');
+      const view = activeViewIn(document);
+      const element = view.createDiv();
+      mgr.register(surface, element);
+      mgr.setActive(surface);
+
+      expect(mgr.visibleSurfaceForDocument(document)?.surface).toBe(surface);
+      expect(mgr.getActiveVisibleSurface()).toBe(surface);
+
+      view.parentElement?.classList.remove('mod-active');
+      expect(mgr.getActiveVisibleSurface()).toBeNull();
+      view.parentElement?.remove();
+    });
   });
 
   describe('conversion targets follow the visible surface', () => {
