@@ -131,6 +131,38 @@ describe('BlackboardView', () => {
       expect(result).toBe(VIEW_TYPE);
     });
 
+    it('exposes only detached selected vectors to OCR without measuring the full board', async () => {
+      const manager = new SurfaceManager();
+      const view = createViewWith(manager, undefined);
+      const file = new TFile();
+      file.path = 'Blackboard/Selection.blackboard';
+      view.file = file;
+      await view.onOpen();
+      const engine = (view as any).engine;
+      engine.strokeManager.strokes = [
+        {
+          id: 'selected', tool: 'pen', color: '#ffffff', size: 4, opacity: 1,
+          points: [[10, 10, 0.5], [20, 20, 0.5]], hasPressure: false, timestamp: 1,
+        },
+        {
+          id: 'outside', tool: 'pen', color: '#ffffff', size: 4, opacity: 1,
+          points: [[100, 100, 0.5], [120, 120, 0.5]], hasPressure: false, timestamp: 2,
+        },
+      ];
+      (view as any).selectionController.selected = new Set(['selected']);
+      engine.getContentBounds.mockClear();
+      const surface = (view as any).surface;
+      const target = manager.conversionTargetForSurface(surface);
+
+      const selection = target?.getSelectionFile?.();
+      engine.strokeManager.strokes[0].points[0][0] = 999;
+
+      expect(selection?.strokes.map((stroke) => stroke.id)).toEqual(['selected']);
+      expect(selection?.strokes[0].points[0][0]).toBe(10);
+      expect(engine.getContentBounds).not.toHaveBeenCalled();
+      await view.onClose();
+    });
+
     it('returns basename when file is set', () => {
       const view = createView();
       const file = new TFile();

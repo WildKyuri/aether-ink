@@ -1,5 +1,5 @@
 import type { BlackboardFile } from '../../domain/entities';
-import type { RecognitionSnapshot, Rect, SnapshotStroke } from '../../domain/recognition';
+import type { ConversionScope, RecognitionSnapshot, Rect, SnapshotStroke } from '../../domain/recognition';
 
 function finite(value: number, fallback = 0): number {
   return Number.isFinite(value) ? value : fallback;
@@ -68,6 +68,7 @@ function freezeSnapshot(snapshot: RecognitionSnapshot): RecognitionSnapshot {
 export async function createRecognitionSnapshot(
   sourcePath: string,
   file: BlackboardFile,
+  scope: ConversionScope = 'full',
 ): Promise<RecognitionSnapshot> {
   const strokes: SnapshotStroke[] = file.strokes.map((stroke) => ({
     id: stroke.id,
@@ -81,6 +82,7 @@ export async function createRecognitionSnapshot(
   }));
   const fingerprint = await sha256(canonicalPayload(file, strokes));
   return freezeSnapshot({
+    scope,
     sourcePath,
     sourceVersion: file.version,
     fingerprint,

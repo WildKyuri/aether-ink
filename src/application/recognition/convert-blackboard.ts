@@ -34,7 +34,11 @@ export class ConvertBlackboardUseCase {
     const startedAt = Date.now();
     report({ stage: 'snapshot', completed: 0, total: 4, message: 'Capturando trazos…' });
     throwIfAborted(signal);
-    const snapshot = await createRecognitionSnapshot(target.getSourcePath(), target.getFile());
+    const snapshot = await createRecognitionSnapshot(
+      target.getSourcePath(),
+      target.getFile(),
+      target.getScope?.() ?? 'full',
+    );
 
     if (snapshot.strokes.length === 0) {
       throw new Error('La superficie no contiene trazos para reconocer.');

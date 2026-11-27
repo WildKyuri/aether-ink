@@ -283,6 +283,10 @@ export class BlackboardView extends TextFileView {
         },
         undo: () => this.surface?.undo(),
         redo: () => this.surface?.redo(),
+        convertSelection: () => {
+          if (this.surface) this.surfaceManager?.requestSelectionConversion(this.surface);
+        },
+        selectionChanged: () => this.surfaceManager?.refresh(),
       },
     );
     this.surface = engineSurface(this.engine, () => this.persist(), this.isEmbedded ? undefined : {
@@ -303,12 +307,14 @@ export class BlackboardView extends TextFileView {
     }, () => this.selectionController?.refreshAfterHistory(), {
       canGroupSelection: () => this.selectionController?.canGroupSelected() ?? false,
       canUngroupSelection: () => this.selectionController?.canUngroupSelected() ?? false,
+      hasSelection: () => this.selectionController?.hasSelection() ?? false,
       groupSelection: () => this.selectionController?.groupSelected() ?? false,
       ungroupSelection: () => this.selectionController?.ungroupSelected() ?? false,
     });
     this.surfaceManager?.register(this.surface, this.drawingContainer, {
       getSourcePath: () => this.file?.path ?? '',
       getFile: () => this.buildFile(),
+      getSelectionFile: () => this.buildSelectionFile(),
     });
     this.surfaceManager?.setActive(this.surface);
 
@@ -392,6 +398,21 @@ export class BlackboardView extends TextFileView {
       background: { color: 'transparent' },
       contentBounds: hasContent ? cb : undefined,
       pageGuide: this.engine!.getPageGuide?.(),
+    };
+  }
+
+  private buildSelectionFile(): BlackboardFile | null {
+    const strokes = this.selectionController?.snapshotSelectedStrokes() ?? [];
+    if (strokes.length === 0) return null;
+    return {
+      version: 3,
+      // captureConversionTarget replaces these with the selected vector bounds. Avoid
+      // buildFile(): it clones and measures every unselected stroke on a large board.
+      width: 1,
+      height: 1,
+      strokes,
+      background: { color: 'transparent' },
+      pageGuide: this.engine?.getPageGuide?.(),
     };
   }
 

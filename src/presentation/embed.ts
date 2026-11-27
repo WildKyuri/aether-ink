@@ -287,6 +287,8 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
       },
       undo: () => surface.undo(),
       redo: () => surface.redo(),
+      convertSelection: () => surfaceManager?.requestSelectionConversion(surface),
+      selectionChanged: () => surfaceManager?.refresh(),
     },
   );
   surface = engineSurface(
@@ -300,6 +302,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     {
       canGroupSelection: () => selectionController.canGroupSelected(),
       canUngroupSelection: () => selectionController.canUngroupSelected(),
+      hasSelection: () => selectionController.hasSelection(),
       groupSelection: () => selectionController.groupSelected(),
       ungroupSelection: () => selectionController.ungroupSelected(),
     },
@@ -307,6 +310,19 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   surfaceManager?.register(surface, drawingContainer, {
     getSourcePath: () => filePath,
     getFile: buildCurrentFile,
+    getSelectionFile: () => {
+      const strokes = selectionController.snapshotSelectedStrokes();
+      return strokes.length > 0
+        ? {
+            version: 3,
+            width: 1,
+            height: 1,
+            strokes,
+            background: { color: 'transparent' },
+            pageGuide: engine.getPageGuide?.(),
+          }
+        : null;
+    },
     getDestinationNotePath,
   });
   // Show the shared toolbar as soon as a note or node with a drawing mounts, instead of

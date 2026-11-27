@@ -21,6 +21,7 @@ export interface SnapshotStroke {
 }
 
 export interface RecognitionSnapshot {
+  readonly scope?: ConversionScope;
   readonly sourcePath: string;
   readonly sourceVersion: number;
   readonly fingerprint: string;
@@ -36,9 +37,14 @@ export interface RecognitionSnapshot {
 export interface ConversionTarget {
   getSourcePath(): string;
   getFile(): BlackboardFile;
+  /** Detached file containing only the current vector selection, or null when none exists. */
+  getSelectionFile?(): BlackboardFile | null;
+  getScope?(): ConversionScope;
   /** Markdown note that owns an embedded surface. Undefined/null means the caller must ask. */
   getDestinationNotePath?(): string | null;
 }
+
+export type ConversionScope = 'full' | 'selection';
 
 export type RegionKind = 'text' | 'math' | 'table' | 'graphic' | 'unknown';
 

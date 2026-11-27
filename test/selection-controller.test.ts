@@ -533,8 +533,37 @@ describe('SelectionController', () => {
     }));
 
     const menu = document.querySelector('.blackboard-selection-menu');
-    expect(menu?.querySelectorAll('button')).toHaveLength(6);
+    expect(menu?.querySelectorAll('button')).toHaveLength(7);
     expect(menu?.textContent).toContain('Duplicate');
+    expect(menu?.textContent).toContain('Convertir selección a Markdown');
     expect(menu?.textContent).not.toContain('Ctrl+G');
+  });
+
+  it('captures grouped selection vectors and invokes selection conversion from its menu', () => {
+    controller.destroy();
+    engine.strokeManager.setStrokes([
+      { ...makeStroke('a', 10, 10), groupId: 'formula' },
+      { ...makeStroke('b', 100, 100), groupId: 'formula' },
+    ]);
+    const convertSelection = vi.fn();
+    controller = new SelectionController(document, container, engine, {
+      isActive: () => true,
+      activate: vi.fn(),
+      commit,
+      convertSelection,
+    }, clipboard);
+    controller.pointerDown(pointer('pointerdown', 0, 0));
+    controller.pointerMove(pointer('pointermove', 50, 50));
+    controller.pointerEnd(pointer('pointerup', 50, 50));
+
+    expect(controller.snapshotSelectedStrokes().map((stroke) => stroke.id)).toEqual(['a', 'b']);
+    container.dispatchEvent(new MouseEvent('contextmenu', {
+      clientX: 20, clientY: 20, bubbles: true, cancelable: true,
+    }));
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>('.blackboard-selection-menu button'))
+      .find((entry) => entry.textContent?.includes('Convertir selección'));
+    button?.click();
+
+    expect(convertSelection).toHaveBeenCalledOnce();
   });
 });

@@ -15,6 +15,7 @@ export class SurfaceManager {
   private strokeEndListeners = new Set<() => void>();
   private registry = new Map<DrawingSurface, HTMLElement>();
   private conversionTargets = new Map<DrawingSurface, ConversionTarget>();
+  private selectionConversionHandler: ((surface: DrawingSurface) => void) | null = null;
 
   /** Register a surface with the DOM element it draws on (for view-based routing). */
   register(surface: DrawingSurface, el: HTMLElement, conversionTarget?: ConversionTarget): void {
@@ -74,6 +75,15 @@ export class SurfaceManager {
 
   getActiveConversionTarget(): ConversionTarget | null {
     return this.active ? this.conversionTargets.get(this.active) ?? null : null;
+  }
+
+  setSelectionConversionHandler(handler: ((surface: DrawingSurface) => void) | null): void {
+    this.selectionConversionHandler = handler;
+  }
+
+  requestSelectionConversion(surface: DrawingSurface): void {
+    if (!this.registry.has(surface)) return;
+    this.selectionConversionHandler?.(surface);
   }
 
   /**

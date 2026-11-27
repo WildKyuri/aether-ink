@@ -35,6 +35,7 @@ export class GlobalToolbar {
   private undoBtn!: HTMLButtonElement;
   private redoBtn!: HTMLButtonElement;
   private clearBtn!: HTMLButtonElement;
+  private convertSelectionBtn!: HTMLButtonElement;
   private zoomButtons: HTMLButtonElement[] = [];
   private colorPopover!: HTMLElement;
   private sizePopover!: HTMLElement;
@@ -90,7 +91,7 @@ export class GlobalToolbar {
     return this.doc.defaultView ?? window;
   }
 
-  constructor(private host: HTMLElement, private manager: SurfaceManager, private onNewDrawing?: () => void, private onInsertExisting?: () => void, settings?: PluginSettings, private onPositionChange?: (position: ToolbarPosition | null) => void, private onConvert?: (surface: DrawingSurface) => void) {
+  constructor(private host: HTMLElement, private manager: SurfaceManager, private onNewDrawing?: () => void, private onInsertExisting?: () => void, settings?: PluginSettings, private onPositionChange?: (position: ToolbarPosition | null) => void, private onConvert?: (surface: DrawingSurface) => void, private onConvertSelection?: (surface: DrawingSurface) => void) {
     this.paletteColors = settings?.paletteColors ?? DEFAULT_PLUGIN_SETTINGS.paletteColors;
     this.pillEnabled = settings?.showToolbarPill ?? DEFAULT_PLUGIN_SETTINGS.showToolbarPill;
     this.position = settings?.toolbarPosition ?? null;
@@ -255,6 +256,14 @@ export class GlobalToolbar {
       if (this.surface) this.onConvert?.(this.surface);
     });
     this.surfaceControls.push(convertBtn);
+    this.convertSelectionBtn = this.iconButton('convert', 'Convertir selección a Markdown');
+    this.convertSelectionBtn.dataset.action = 'convert-selection';
+    this.convertSelectionBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closePopovers();
+      if (this.surface?.hasSelection?.()) this.onConvertSelection?.(this.surface);
+    });
+    this.surfaceControls.push(this.convertSelectionBtn);
     this.separator();
 
     const newBtn = this.iconButton('plus', 'New drawing');
@@ -714,6 +723,9 @@ export class GlobalToolbar {
     this.syncPageControls();
     this.undoBtn.disabled = !this.surface.canUndo();
     this.redoBtn.disabled = !this.surface.canRedo();
+    const hasSelection = this.surface.hasSelection?.() ?? false;
+    this.convertSelectionBtn.hidden = !hasSelection;
+    this.convertSelectionBtn.disabled = !hasSelection;
     const navigationAvailable = !!(
       this.surface.zoomIn && this.surface.zoomOut && this.surface.resetView
     );

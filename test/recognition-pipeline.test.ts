@@ -16,6 +16,7 @@ import { DeterministicMockEngine } from '../src/application/recognition/mock-eng
 import { ConvertBlackboardUseCase } from '../src/application/recognition/convert-blackboard';
 import { renderConversion, initialClassification } from '../src/application/recognition/render-conversion';
 import { moveSelected, scaleSelected } from '../src/domain/selection-geometry';
+import { captureConversionTarget } from '../src/application/recognition/capture-conversion-target';
 
 beforeAll(() => {
   if (!window.crypto?.subtle) Object.defineProperty(window, 'crypto', { value: webcrypto, configurable: true });
@@ -79,6 +80,60 @@ function target(drawing: BlackboardFile): ConversionTarget {
 }
 
 describe('recognition snapshot', () => {
+  it('captures a deeply immutable selection independently of the live board', () => {
+    const drawing = file([stroke('selected', 10, 20), stroke('outside', 400, 400)]);
+    drawing.pageGuide = {
+      mode: 'a4-cornell',
+      visible: true,
+      cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
+    };
+    const liveTarget: ConversionTarget = {
+      getSourcePath: () => 'Blackboard/example.blackboard',
+      getFile: () => drawing,
+      getSelectionFile: () => ({ ...drawing, strokes: [drawing.strokes[0]] }),
+    };
+    const captured = captureConversionTarget(liveTarget, 'selection');
+    drawing.strokes[0].points[0][0] = 999;
+    drawing.pageGuide.cornell.header = 0.5;
+
+    expect(captured?.getFile().strokes.map((item) => item.id)).toEqual(['selected']);
+    expect(captured?.getFile().strokes[0].points[0][0]).toBe(10);
+    expect(captured?.getFile().pageGuide?.cornell.header).toBe(0.12);
+    expect(Object.isFrozen(captured?.getFile())).toBe(true);
+    expect(Object.isFrozen(captured?.getFile().strokes[0].points[0])).toBe(true);
+  });
+
+  it('rejects an empty vector selection without falling back to the full board', () => {
+    const drawing = file([stroke('outside', 400, 400)]);
+    const captured = captureConversionTarget({
+      getSourcePath: () => 'Blackboard/example.blackboard',
+      getFile: () => drawing,
+      getSelectionFile: () => ({ ...drawing, strokes: [] }),
+    }, 'selection');
+
+    expect(captured).toBeNull();
+  });
+
+  it('keeps repeated-selection fingerprints stable when the live viewport size changes', async () => {
+    const selected = stroke('selected', 10, 20);
+    const firstFile = file([selected]);
+    const secondFile = { ...file([selected]), width: 2400, height: 1800 };
+    const firstTarget = captureConversionTarget({
+      getSourcePath: () => 'Blackboard/example.blackboard',
+      getFile: () => firstFile,
+      getSelectionFile: () => firstFile,
+    }, 'selection')!;
+    const secondTarget = captureConversionTarget({
+      getSourcePath: () => 'Blackboard/example.blackboard',
+      getFile: () => secondFile,
+      getSelectionFile: () => secondFile,
+    }, 'selection')!;
+
+    const first = await createRecognitionSnapshot(firstTarget.getSourcePath(), firstTarget.getFile());
+    const second = await createRecognitionSnapshot(secondTarget.getSourcePath(), secondTarget.getFile());
+    expect(second.fingerprint).toBe(first.fingerprint);
+  });
+
   it('is deeply immutable and preserves every stroke property', async () => {
     const drawing = file([stroke('a', 10, 20)]);
     const snapshot = await createRecognitionSnapshot('Blackboard/example.blackboard', drawing);
@@ -263,6 +318,63 @@ describe('deterministic conversion pipeline', () => {
 });
 
 describe('page OCR pipeline', () => {
+  it('sends only selected strokes to page OCR even when unselected geometry is inside its bounds', async () => {
+    const pageEngine = new FakePageEngine();
+    const useCase = new ConvertBlackboardUseCase(new FakeRegionExporter(), pageEngine);
+    const drawing = file([
+      stroke('selected-left', 10, 10),
+      stroke('unselected-middle', 50, 20),
+      stroke('selected-right', 100, 30),
+    ]);
+    const captured = captureConversionTarget({
+      getSourcePath: () => 'Blackboard/selection.blackboard',
+      getFile: () => drawing,
+      getSelectionFile: () => ({
+        ...drawing,
+        strokes: [drawing.strokes[0], drawing.strokes[2]],
+      }),
+    }, 'selection')!;
+
+    const draft = await useCase.execute(captured, destination, new AbortController().signal);
+
+    expect(draft.snapshot.strokes.map((item) => item.id)).toEqual(['selected-left', 'selected-right']);
+    expect(pageEngine.seenRegions[0].strokeIds).toEqual(['selected-left', 'selected-right']);
+    expect(draft.snapshot.strokes.some((item) => item.id === 'unselected-middle')).toBe(false);
+  });
+
+  it('cancels selected OCR without touching either selected or unselected vectors', async () => {
+    const drawing = file([stroke('selected', 10, 10), stroke('outside', 200, 200)]);
+    const before = JSON.stringify(drawing);
+    const captured = captureConversionTarget({
+      getSourcePath: () => 'Blackboard/selection.blackboard',
+      getFile: () => drawing,
+      getSelectionFile: () => ({ ...drawing, strokes: [drawing.strokes[0]] }),
+    }, 'selection')!;
+    const controller = new AbortController();
+    const conversion = pipeline().execute(captured, destination, controller.signal, (progress) => {
+      if (progress.stage === 'segment') controller.abort();
+    });
+
+    await expect(conversion).rejects.toMatchObject({ name: 'AbortError' });
+    expect(JSON.stringify(drawing)).toBe(before);
+  });
+
+  it('uses one stable idempotency key for repeated conversion of the same selection', async () => {
+    const drawing = file([stroke('selected', 10, 10), stroke('outside', 200, 200)]);
+    const makeTarget = () => captureConversionTarget({
+      getSourcePath: () => 'Blackboard/selection.blackboard',
+      getFile: () => drawing,
+      getSelectionFile: () => ({ ...drawing, strokes: [drawing.strokes[0]] }),
+    }, 'selection')!;
+    const append = { ...destination, mode: 'append' as const };
+
+    const first = await pipeline().execute(makeTarget(), append, new AbortController().signal);
+    const second = await pipeline().execute(makeTarget(), append, new AbortController().signal);
+
+    expect(second.destination.idempotencyKey).toBe(first.destination.idempotencyKey);
+    expect(second.markdown).toBe(first.markdown);
+  });
+
   it('renders the whole surface as one page and prepares insertion without frontmatter', async () => {
     const pageEngine = new FakePageEngine();
     const useCase = new ConvertBlackboardUseCase(new FakeRegionExporter(), pageEngine);

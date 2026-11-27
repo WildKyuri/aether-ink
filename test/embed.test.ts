@@ -46,6 +46,8 @@ vi.mock('../src/infrastructure/canvas-renderer', () => {
       panBy = vi.fn();
       setView = vi.fn();
       zoomAt = vi.fn();
+      getViewTransform = vi.fn(() => ({ scale: 1, offsetX: 0, offsetY: 0 }));
+      setSelectionOverlay = vi.fn();
       screenToDrawing = vi.fn((_clientX: number, _clientY: number, _rect: any) => [0, 0] as [number, number]);
       loadStrokes = vi.fn((strokes: any[]) => {
         this.strokeManager.reset();
@@ -734,6 +736,52 @@ describe('host-driven sizing (no file-mutating resize handle)', () => {
     expect(target.getSourcePath()).toBe(filePath);
     expect(target.getDestinationNotePath()).toBe('Clases/Propietaria.md');
     expect(destination).toHaveBeenCalledOnce();
+  });
+
+  it('exposes only the vector selection from Markdown and Canvas embed surfaces', async () => {
+    repo = makeRepo(makeFile({
+      strokes: [
+        {
+          id: 'selected', tool: 'pen', color: '#ffffff', size: 4, opacity: 1,
+          points: [[0, 0, 0.5], [1, 1, 0.5]], hasPressure: false, timestamp: 1,
+        },
+        {
+          id: 'outside', tool: 'pen', color: '#ffffff', size: 4, opacity: 1,
+          points: [[100, 100, 0.5], [120, 120, 0.5]], hasPressure: false, timestamp: 2,
+        },
+      ],
+    }));
+    let registeredSurface: any;
+    const surfaceManager = {
+      register: vi.fn((surface: any) => { registeredSurface = surface; }),
+      unregister: vi.fn(),
+      setActive: vi.fn(),
+      refresh: vi.fn(),
+      notifyStrokeStart: vi.fn(),
+      notifyStrokeEnd: vi.fn(),
+      visibleSurfaceForDocument: vi.fn(() => registeredSurface
+        ? { surface: registeredSurface, el: embedEl }
+        : null),
+      surfaceForDocument: vi.fn(() => registeredSurface
+        ? { surface: registeredSurface, el: embedEl }
+        : null),
+    } as any;
+    cleanup = await mountBlackboardEmbed(repo, embedEl, filePath, settings, surfaceManager);
+    registeredSurface.setTool('selection');
+    const drawingContainer = embedEl.querySelector('.blackboard-drawing-container') as HTMLElement;
+    const down = new PointerEvent('pointerdown', {
+      pointerId: 10, pointerType: 'mouse', button: 0, bubbles: true, cancelable: true,
+    });
+    Object.defineProperty(down, 'target', { value: drawingContainer });
+    document.dispatchEvent(down);
+    const up = new PointerEvent('pointerup', {
+      pointerId: 10, pointerType: 'mouse', button: 0, bubbles: true, cancelable: true,
+    });
+    Object.defineProperty(up, 'target', { value: drawingContainer });
+    document.dispatchEvent(up);
+    const target = surfaceManager.register.mock.calls[0][2];
+
+    expect(target.getSelectionFile().strokes.map((stroke: any) => stroke.id)).toEqual(['selected']);
   });
 
   it('saves a v3 file with no viewport after a stroke', async () => {

@@ -2,6 +2,7 @@ import { App, Component, FuzzySuggestModal, MarkdownRenderer, Modal, Notice, TFi
 import type {
   ConversionDraft,
   ConversionProgress,
+  ConversionScope,
   OutputAsset,
   RegionKind,
 } from '../domain/recognition';
@@ -12,6 +13,7 @@ import type { ObsidianConversionWriter } from '../infrastructure/recognition/obs
 import type { RegionAssetExporter } from '../domain/recognition';
 import { initialClassification, renderConversion } from '../application/recognition/render-conversion';
 import { isGraphicKind, sortedRegions } from '../application/recognition/assets';
+import { captureConversionTarget } from '../application/recognition/capture-conversion-target';
 
 const KIND_OPTIONS: ReadonlyArray<{ value: RegionKind; label: string }> = [
   { value: 'text', label: 'Texto' },
@@ -338,7 +340,7 @@ export class ConversionController {
     return this.app.workspace.containerEl.ownerDocument;
   }
 
-  async start(surface?: DrawingSurface): Promise<void> {
+  async start(surface?: DrawingSurface, scope: ConversionScope = 'full'): Promise<void> {
     if (this.active) {
       new Notice('Ya hay una conversión en curso.');
       return;
@@ -357,7 +359,18 @@ export class ConversionController {
         new Notice('Activa una pizarra Blackboard antes de convertir.');
         return;
       }
-      const suggestedDestination = target.getDestinationNotePath?.() ?? null;
+      // Capture before opening any modal: selection edits, tab changes or surface teardown
+      // during OCR must not alter the vector input that the user requested.
+      const capturedTarget = captureConversionTarget(target, scope);
+      if (!capturedTarget) {
+        new Notice(
+          scope === 'selection'
+            ? 'Selecciona al menos un trazo antes de convertir la selección.'
+            : 'La superficie no contiene trazos para reconocer.',
+        );
+        return;
+      }
+      const suggestedDestination = capturedTarget.getDestinationNotePath?.() ?? null;
       const notePath = suggestedDestination ?? await chooseMarkdownDestination(this.app);
       if (!notePath) {
         new Notice('Conversión cancelada: no se seleccionó una nota Markdown destino.');
@@ -372,7 +385,7 @@ export class ConversionController {
       const progressModal = new ConversionProgressModal(this.app, controller);
       progress = progressModal;
       progressModal.open();
-      const draft = await useCase.execute(target, destination, controller.signal, (value) => progressModal.update(value));
+      const draft = await useCase.execute(capturedTarget, destination, controller.signal, (value) => progressModal.update(value));
       progressModal.finish();
       new MarkdownPreviewModal(this.app, draft, this.exporter, this.writer).open();
     } catch (error) {
@@ -381,7 +394,10 @@ export class ConversionController {
         new Notice('Conversión cancelada.');
       } else {
         const message = error instanceof Error ? error.message : String(error);
-        new Notice(`No se pudo convertir la pizarra: ${message}`, 8000);
+        new Notice(
+          `No se pudo convertir ${scope === 'selection' ? 'la selección' : 'la pizarra'}: ${message}`,
+          8000,
+        );
       }
     } finally {
       this.active = null;

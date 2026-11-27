@@ -64,6 +64,32 @@ describe('CanvasReferenceRenderer', () => {
     expect(context.fillStyle).toBe('#000000');
   });
 
+  it('renders a selection at its own bounds while preserving readable stroke colors', async () => {
+    const context = {
+      fillStyle: '', globalAlpha: 1,
+      fillRect: vi.fn(), save: vi.fn(), restore: vi.fn(), scale: vi.fn(), translate: vi.fn(),
+      beginPath: vi.fn(), moveTo: vi.fn(), quadraticCurveTo: vi.fn(), closePath: vi.fn(), fill: vi.fn(),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as any);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
+      callback({ arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer } as Blob);
+    });
+    const selection: RecognitionSnapshot = {
+      ...snapshot,
+      scope: 'selection',
+      contentBounds: { x: 68, y: 68, width: 24, height: 24 },
+      strokes: [snapshot.strokes[1]],
+    };
+
+    const result = await new CanvasReferenceRenderer().render(selection, new AbortController().signal);
+
+    expect(result.width).toBe(128);
+    expect(result.height).toBe(128);
+    expect(context.translate).toHaveBeenCalledWith(-48, -48);
+    expect(context.fill).toHaveBeenCalledOnce();
+    expect(context.fillStyle).toBe('#0000ff');
+  });
+
   it('fails explicitly when canvas export returns no blob', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       fillStyle: '', globalAlpha: 1,

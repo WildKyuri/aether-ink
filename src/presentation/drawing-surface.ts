@@ -24,6 +24,7 @@ export interface DrawingSurface {
   readonly pageGuide?: PageGuide;
   canGroupSelection?(): boolean;
   canUngroupSelection?(): boolean;
+  hasSelection?(): boolean;
   groupSelection?(): boolean;
   ungroupSelection?(): boolean;
   readonly activeTool: ToolName;
@@ -46,7 +47,7 @@ export function engineSurface(
   onHistoryApplied?: () => void,
   selectionActions?: Pick<
     Required<DrawingSurface>,
-    'canGroupSelection' | 'canUngroupSelection' | 'groupSelection' | 'ungroupSelection'
+    'canGroupSelection' | 'canUngroupSelection' | 'hasSelection' | 'groupSelection' | 'ungroupSelection'
   >,
 ): DrawingSurface {
   return {

@@ -14,6 +14,16 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+function readableSelectionColor(color: string): string {
+  const hex = color.trim().match(/^#([0-9a-f]{6})$/i)?.[1];
+  if (!hex) return '#000000';
+  const rgb = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
+  const luminance = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  if (luminance <= 150) return color;
+  const factor = 120 / Math.max(1, luminance);
+  return `rgb(${rgb.map((channel) => Math.round(channel * factor)).join(', ')})`;
+}
+
 export class CanvasReferenceRenderer implements ReferenceRenderer {
   async render(snapshot: RecognitionSnapshot, signal: AbortSignal): Promise<ReferenceImage> {
     throwIfAborted(signal);
@@ -51,8 +61,14 @@ export class CanvasReferenceRenderer implements ReferenceRenderer {
       ctx.closePath();
       // OCR reference: normalize board colours to dark ink on white. The original colour and
       // opacity remain intact in the snapshot and regional SVG assets.
-      ctx.globalAlpha = stroke.tool === 'highlighter' ? 0.35 : 1;
-      ctx.fillStyle = stroke.tool === 'highlighter' ? '#666666' : '#000000';
+      if (snapshot.scope === 'selection') {
+        ctx.globalAlpha = Math.max(0.2, Math.min(1, stroke.opacity)) *
+          (stroke.tool === 'highlighter' ? 0.5 : 1);
+        ctx.fillStyle = readableSelectionColor(stroke.color);
+      } else {
+        ctx.globalAlpha = stroke.tool === 'highlighter' ? 0.35 : 1;
+        ctx.fillStyle = stroke.tool === 'highlighter' ? '#666666' : '#000000';
+      }
       ctx.fill();
     }
     ctx.restore();

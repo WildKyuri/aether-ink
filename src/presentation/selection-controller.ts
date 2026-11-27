@@ -54,6 +54,8 @@ export interface SelectionControllerOptions {
   commit(): void;
   undo?(): void;
   redo?(): void;
+  convertSelection?(): void;
+  selectionChanged?(): void;
 }
 
 /**
@@ -90,6 +92,15 @@ export class SelectionController {
 
   getSelectedIds(): ReadonlySet<string> {
     return new Set(this.selected);
+  }
+
+  hasSelection(): boolean {
+    return this.selected.size > 0;
+  }
+
+  /** Detached vector snapshot. Group expansion happens before cloning. */
+  snapshotSelectedStrokes(): Stroke[] {
+    return this.selectedStrokes();
   }
 
   pointerDown(event: PointerEvent): boolean {
@@ -189,6 +200,7 @@ export class SelectionController {
     }
     this.gesture = null;
     this.refreshOverlay();
+    this.options.selectionChanged?.();
     return true;
   }
 
@@ -202,6 +214,7 @@ export class SelectionController {
     this.selected.clear();
     this.closeContextMenu();
     this.refreshOverlay();
+    this.options.selectionChanged?.();
   }
 
   clearSelection(): void {
@@ -209,6 +222,7 @@ export class SelectionController {
     this.selected.clear();
     this.closeContextMenu();
     this.refreshOverlay();
+    this.options.selectionChanged?.();
   }
 
   refreshAfterHistory(): void {
@@ -218,6 +232,7 @@ export class SelectionController {
     }
     this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
     this.refreshOverlay();
+    this.options.selectionChanged?.();
   }
 
   copySelected(): boolean {
@@ -374,6 +389,7 @@ export class SelectionController {
     this.options.commit();
     this.repaint();
     this.refreshOverlay();
+    this.options.selectionChanged?.();
     return true;
   }
 
@@ -409,6 +425,14 @@ export class SelectionController {
         label: 'Ungroup',
         enabled: this.canUngroupSelected(),
         run: () => this.ungroupSelected(),
+      },
+      {
+        label: 'Convertir selección a Markdown',
+        enabled: !!this.options.convertSelection,
+        run: () => {
+          this.options.convertSelection?.();
+          return true;
+        },
       },
     ];
     for (const command of commands) {

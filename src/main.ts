@@ -89,6 +89,10 @@ export default class BlackboardPlugin extends Plugin {
       regionExporter,
       () => this.loadRecognitionUseCase(),
     );
+    this.surfaceManager.setSelectionConversionHandler((surface) => {
+      void this.conversionController.start(surface, 'selection');
+    });
+    this.register(() => this.surfaceManager.setSelectionConversionHandler(null));
 
     this.registerView(VIEW_TYPE, (leaf) => new BlackboardView(
       leaf,
@@ -296,6 +300,16 @@ export default class BlackboardPlugin extends Plugin {
       checkCallback: (checking) => {
         if (!this.surfaceManager.getActiveConversionTarget()) return false;
         if (!checking) void this.conversionController.start();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: 'convert-selection-to-markdown',
+      name: 'Caelestia-ink: Convertir selección a Markdown',
+      checkCallback: (checking) => {
+        const surface = this.surfaceManager.getActiveVisibleSurface();
+        if (!surface?.hasSelection?.()) return false;
+        if (!checking) void this.conversionController.start(surface, 'selection');
         return true;
       },
     });
@@ -509,6 +523,8 @@ export default class BlackboardPlugin extends Plugin {
       void this.saveSettings();
     }, (surface) => {
       void this.conversionController.start(surface);
+    }, (surface) => {
+      void this.conversionController.start(surface, 'selection');
     });
     this.toolbars.set(win, toolbar);
     return toolbar;

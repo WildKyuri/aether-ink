@@ -351,7 +351,7 @@ describe('BlackboardPlugin', () => {
       expect(plugin.registerView).toHaveBeenCalledWith('blackboard-view', expect.any(Function));
       expect(plugin.registerExtensions).toHaveBeenCalledWith(['blackboard'], 'blackboard-view');
       // Drawing commands, stroke history, conversion history, clear and convert.
-      expect(plugin.addCommand).toHaveBeenCalledTimes(11);
+      expect(plugin.addCommand).toHaveBeenCalledTimes(12);
       expect(plugin.addSettingTab).toHaveBeenCalledTimes(1);
     });
 
@@ -406,6 +406,21 @@ describe('BlackboardPlugin', () => {
       expect(command).toBeDefined();
       expect(command.name).toBe('Caelestia-Ink: Convertir a nota');
       expect(command.hotkeys).toBeUndefined();
+    });
+
+    it('offers selection conversion only when the visible surface has selected vectors', async () => {
+      const plugin = createPlugin();
+      const surface = { hasSelection: () => true };
+      vi.spyOn(plugin.surfaceManager, 'getActiveVisibleSurface').mockReturnValue(surface as never);
+      await plugin.onload();
+      const start = vi.spyOn((plugin as any).conversionController, 'start').mockResolvedValue(undefined);
+      const commands = (plugin.addCommand as any).mock.calls.map((call: any) => call[0]);
+      const command = commands.find((entry: any) => entry.id === 'convert-selection-to-markdown');
+
+      expect(command.hotkeys).toBeUndefined();
+      expect(command.checkCallback(true)).toBe(true);
+      expect(command.checkCallback(false)).toBe(true);
+      expect(start).toHaveBeenCalledWith(surface, 'selection');
     });
 
     it('registers configurable group commands without claiming Ctrl+G', async () => {

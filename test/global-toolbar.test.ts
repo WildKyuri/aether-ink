@@ -574,6 +574,39 @@ describe('GlobalToolbar conversion button', () => {
     expect(onConvert).toHaveBeenCalledTimes(1);
     expect(surface.setTool).not.toHaveBeenCalled();
   });
+
+  it('keeps full conversion and exposes selection conversion only for an active selection', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const manager = new SurfaceManager();
+    const onConvert = vi.fn();
+    const onConvertSelection = vi.fn();
+    let selected = false;
+    tb = new GlobalToolbar(
+      host,
+      manager,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      onConvert,
+      onConvertSelection,
+    );
+    const surface = { ...mockSurface(), hasSelection: () => selected };
+    manager.register(surface, document.createElement('div'));
+    manager.setActive(surface);
+    const selectionButton = host.querySelector('[data-action="convert-selection"]') as HTMLButtonElement;
+
+    expect(selectionButton.hidden).toBe(true);
+    selected = true;
+    manager.refresh();
+    expect(selectionButton.hidden).toBe(false);
+    pointerup(selectionButton);
+    pointerup(host.querySelector('[data-action="convert-to-note"]'));
+
+    expect(onConvertSelection).toHaveBeenCalledWith(surface);
+    expect(onConvert).toHaveBeenCalledWith(surface);
+  });
 });
 
 describe('GlobalToolbar customizable palette and spectrum-only well', () => {

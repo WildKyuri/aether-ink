@@ -10,7 +10,16 @@ function target(notePath = 'Clases/Correcta.md'): ConversionTarget {
       version: 3,
       width: 100,
       height: 100,
-      strokes: [],
+      strokes: [{
+        id: 'a',
+        tool: 'pen',
+        color: '#000000',
+        size: 4,
+        opacity: 1,
+        points: [[10, 10, 0.5], [20, 20, 0.5]],
+        hasPressure: false,
+        timestamp: 1,
+      }],
       background: { color: 'transparent' },
     }),
     getDestinationNotePath: () => notePath,
@@ -78,8 +87,48 @@ describe('ConversionController routing', () => {
       'Clases/Correcta.md',
       'Blackboard/Ecuación.blackboard',
     );
-    expect(useCase.execute.mock.calls[0][0]).toBe(requestedTarget);
+    expect(useCase.execute.mock.calls[0][0]).not.toBe(requestedTarget);
+    expect(useCase.execute.mock.calls[0][0].getFile()).toEqual(requestedTarget.getFile());
     expect(useCase.execute.mock.calls[0][1]).toBe(expectedDestination);
+  });
+
+  it('captures only the selected vectors before asynchronous OCR starts', async () => {
+    const surface = {} as any;
+    const full = target();
+    const selected = {
+      ...full.getFile(),
+      strokes: [{
+        ...full.getFile().strokes[0],
+        id: 'selected',
+        points: [[30, 40, 0.5], [50, 60, 0.5]] as Array<[number, number, number]>,
+      }],
+    };
+    const selectionTarget: ConversionTarget = {
+      ...full,
+      getSelectionFile: () => selected,
+    };
+    const surfaces = {
+      conversionTargetForSurface: vi.fn(() => selectionTarget),
+    } as any;
+    const useCase = {
+      execute: vi.fn(async () => { throw new Error('stop after capture'); }),
+    } as any;
+    const controller = new ConversionController(
+      app(),
+      surfaces,
+      useCase,
+      { planInsertion: vi.fn(() => ({ notePath: 'Clases/Correcta.md', assetFolder: 'Clases/assets', mode: 'append' })) } as any,
+      {} as any,
+    );
+
+    const conversion = controller.start(surface, 'selection');
+    selected.strokes[0].points[0][0] = 999;
+    await conversion;
+
+    const captured = useCase.execute.mock.calls[0][0] as ConversionTarget;
+    expect(captured.getFile().strokes.map((stroke) => stroke.id)).toEqual(['selected']);
+    expect(captured.getFile().strokes[0].points[0][0]).toBe(30);
+    expect(Object.isFrozen(captured.getFile().strokes[0].points[0])).toBe(true);
   });
 
   it('locks immediately so repeated clicks cannot load two engines', async () => {
