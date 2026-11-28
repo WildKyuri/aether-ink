@@ -223,3 +223,14 @@ in the principal vault:
 6. simulated malformed/empty copies and explicit recovery confirmation;
 7. performance with multi-megabyte drawings;
 8. abrupt process termination; operating-system power loss is not performed automatically.
+
+### Partial user validation
+
+On 2026-11-28 the user reported the installed candidate functional during current testing. After a
+system restart, `Ctrl+Z` did not respond on the first Obsidian launch but worked after closing and
+opening Obsidian again. The installed `main.js` still matched the candidate SHA-256; the most likely
+cause was plugin synchronization replacing files after the first process had already loaded its
+JavaScript. This was not reproduced as a code defect.
+
+The complete manual matrix above remains pending. Undo history is session-local and is not expected
+to survive an Obsidian restart.
