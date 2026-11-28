@@ -1,7 +1,7 @@
 # Blackboard persistence integrity
 
 Date: 2026-11-27  
-Status: candidate built; installation and manual vault validation pending
+Status: installed; manual vault validation pending
 
 ## Scope
 
@@ -181,7 +181,7 @@ the persistence change introduced none. CSS `!important` count remains zero.
 
 ## Candidate and installation
 
-The candidate is not installed and no remote branch was changed.
+The candidate was installed on 2026-11-27. No remote branch was changed.
 
 ```text
 Base implementation commit: 602c1f7ea143133554a9f2de4a1a5de07046713b
@@ -194,6 +194,23 @@ manifest.json SHA-256: 0e2d5d26b85e80b68eaadc2ca16823f837b8f2609bdea403adaa8761d
 
 The earlier `20261127-230529-persistence-integrity-candidate` backup is retained but superseded:
 it predates the regression that preserves a forced checkpoint requested during an active write.
+
+Controlled installation:
+
+```text
+Previous installed main.js: 47f031f0fa188b10978cbddf10b2326eb944bd0bae67420581b2335c6973fddc
+Installed main.js: d8cacbf748426594a3ba1dcd374ea1c332edd41fa40b1bfc34d0a80aab85b7d0
+Immediate backup: /mnt/Files/Dev/obsidian-develops/Caelestia-Ink-backups/20261127-231744-before-persistence-integrity-install
+```
+
+Obsidian was confirmed closed. Only `.obsidian/plugins/blackboard/main.js` was replaced, using a
+temporary file in the same directory, SHA-256 verification, `sync`, and a same-filesystem rename.
+`styles.css`, `manifest.json`, `data.json`, hotkeys, PDF-to-MD and all Blackboard documents were
+preserved. The backup contains 35 files and its `SHA256SUMS` verification passed.
+
+The first installation command was safely cancelled before writing because its process guard
+matched its own shell command. The corrected guard required an Electron executable plus Obsidian's
+`app.asar`; installation then completed. No partial `main.js` was exposed.
 
 Manual validation remains pending in a disposable vault and, only after explicit authorization,
 in the principal vault:
