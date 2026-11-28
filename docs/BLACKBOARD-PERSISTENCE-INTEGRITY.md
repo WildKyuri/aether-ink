@@ -181,8 +181,15 @@ the persistence change introduced none. CSS `!important` count remains zero.
 
 ## Candidate and installation
 
-The candidate is not installed and no remote branch was changed. Final commit, bundle hashes and
-candidate-backup path are recorded after the release commit is created.
+The candidate is not installed and no remote branch was changed.
+
+```text
+Implementation commit: 602c1f7ea143133554a9f2de4a1a5de07046713b
+Candidate backup: /mnt/Files/Dev/obsidian-develops/Caelestia-Ink-backups/20261127-230529-persistence-integrity-candidate
+main.js SHA-256: c4fe87be34479cd07bab0513bede4f70db20593e84c2cfc28a120b1a2d362c62
+styles.css SHA-256: 866b41c113a1a5573438801f3f52e8a49db359e865d3cb4ee9fbf770ad7b847c
+manifest.json SHA-256: 0e2d5d26b85e80b68eaadc2ca16823f837b8f2609bdea403adaa8761da688ec5
+```
 
 Manual validation remains pending in a disposable vault and, only after explicit authorization,
 in the principal vault:
