@@ -57,6 +57,18 @@ describe('ObsidianDrawingRepository', () => {
 
       await expect(repo.load('missing.blackboard')).rejects.toThrow('File not found');
     });
+
+    it('exposes the raw bytes and flags a zero-length file as empty', async () => {
+      const tfile = new TFile();
+      app.vault.getAbstractFileByPath.mockReturnValue(tfile);
+      app.vault.read.mockResolvedValue('');
+
+      const result = await repo.load('empty.blackboard');
+
+      expect(result.content).toBe('');
+      expect(result.empty).toBe(true);
+      expect(result.readonly).toBe(false);
+    });
   });
 
   describe('save', () => {
@@ -76,6 +88,15 @@ describe('ObsidianDrawingRepository', () => {
 
       expect(app.vault.create).toHaveBeenCalledWith('test.blackboard', expect.any(String));
     });
+
+    it('refuses to recreate a missing file when create is false (no resurrection)', async () => {
+      app.vault.getAbstractFileByPath.mockReturnValue(null);
+
+      await expect(repo.save('deleted.blackboard', makeFile(), { create: false }))
+        .rejects.toThrow('Document no longer exists: deleted.blackboard');
+      expect(app.vault.create).not.toHaveBeenCalled();
+      expect(app.vault.modify).not.toHaveBeenCalled();
+    });
   });
 
   describe('writeRaw', () => {
@@ -94,6 +115,24 @@ describe('ObsidianDrawingRepository', () => {
       await repo.writeRaw('test.svg', '<svg></svg>');
 
       expect(app.vault.create).toHaveBeenCalledWith('test.svg', '<svg></svg>');
+    });
+  });
+
+  describe('verify', () => {
+    it('returns true only when the bytes read back are identical', async () => {
+      const tfile = new TFile();
+      app.vault.getAbstractFileByPath.mockReturnValue(tfile);
+      app.vault.read.mockResolvedValue('expected');
+
+      await expect(repo.verify('test.blackboard', 'expected')).resolves.toBe(true);
+      await expect(repo.verify('test.blackboard', 'different')).resolves.toBe(false);
+    });
+
+    it('returns false when the path disappeared', async () => {
+      app.vault.getAbstractFileByPath.mockReturnValue(null);
+
+      await expect(repo.verify('missing.blackboard', 'content')).resolves.toBe(false);
+      expect(app.vault.read).not.toHaveBeenCalled();
     });
   });
 

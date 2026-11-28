@@ -12,7 +12,8 @@ import { insertDrawingAtCursor, insertExistingDrawing, patchCanvas } from './pre
 import { BlackboardSettingTab } from './presentation/settings';
 import { mountBlackboardEmbed, releaseDetachedEmbeds, unmountAllEmbeds } from './presentation/embed';
 import { SurfaceManager } from './presentation/surface-manager';
-import { DocumentStore } from './application/document-store';
+import { DocumentStore, type PersistenceEvent } from './application/document-store';
+import { RecoveryStore } from './application/persistence/recovery-store';
 import { GlobalToolbar } from './presentation/global-toolbar';
 import { performanceDiagnostics } from './application/performance-diagnostics';
 import { parseEmbedSize, fitSavedEmbedSize } from './presentation/embed-size';
@@ -52,7 +53,8 @@ export default class BlackboardPlugin extends Plugin {
   // Single source of truth for `.blackboard` stroke data, keyed by path. Every surface of a
   // file shares one canonical document so edits propagate across panes/embeds/canvas nodes,
   // with a debounced single writer and an own-write/external-edit reconcile guard.
-  documentStore: DocumentStore = new DocumentStore();
+  documentStore!: DocumentStore;
+  private persistenceNotifiedAt = new Map<string, number>();
   // Exactly one ToolManager is the global source of truth for the active tool and every
   // tool's colour/size, shared across the standalone view and every embed/canvas node.
   // Seeded once from code defaults at startup. Mounting a surface never re-seeds it, so
@@ -73,6 +75,13 @@ export default class BlackboardPlugin extends Plugin {
     }
 
     this.repo = new ObsidianDrawingRepository(this.app);
+    // Crash-recovery snapshots live in the plugin's own data directory: never in the vault
+    // tree, never synced as drawings, and bounded to two slots per document.
+    const recoveryDir = this.manifest?.dir ? `${this.manifest.dir}/recovery` : null;
+    this.documentStore = new DocumentStore({
+      recovery: recoveryDir ? new RecoveryStore(this.app.vault.adapter, recoveryDir) : undefined,
+    });
+    this.documentStore.setEventHandler((event) => this.handlePersistenceEvent(event));
     this.createDrawingUseCase = new CreateDrawingUseCase(this.repo);
     this.exportSvgUseCase = new ExportSvgUseCase(this.repo);
     const regionExporter = new SvgRegionExporter();
@@ -137,9 +146,9 @@ export default class BlackboardPlugin extends Plugin {
     // hidden). A frozen WebView never fires the save timer, so an unflushed stroke would be
     // lost on lock; flushing on hide writes the canonical document while JS is still running.
     this.registerDomEvent(activeDocument, 'visibilitychange', () => {
-      if (activeDocument.hidden) this.documentStore.flushAll();
+      if (activeDocument.hidden) void this.documentStore.flushAll();
     });
-    this.registerDomEvent(activeWindow, 'pagehide', () => this.documentStore.flushAll());
+    this.registerDomEvent(activeWindow, 'pagehide', () => { void this.documentStore.flushAll(); });
 
     this.registerEvent(this.app.workspace.on('active-leaf-change', (leaf) => {
       performanceDiagnostics.count('workspace.active-leaf-change');
@@ -402,6 +411,9 @@ export default class BlackboardPlugin extends Plugin {
     // Unmount every live embed when the plugin unloads (reload/update/disable):
     // leaves the DOM re-mountable for the next instance and removes doc listeners.
     this.register(() => unmountAllEmbeds());
+    // Release already flushes each document, but wait for every in-flight write as well: a
+    // plugin reload must not lose the last strokes of a document whose surface is still open.
+    this.register(() => { void this.documentStore.flushAll(); });
 
     const embedObservers = new Map<HTMLElement, MutationObserver>();
     const refreshEmbedObservers = () => {
@@ -450,9 +462,11 @@ export default class BlackboardPlugin extends Plugin {
       // External-edit channel: reconcile the on-disk content into the shared document so
       // open surfaces refresh (another device, Obsidian Sync, manual edit). The store
       // ignores content equal to its own last write, so the plugin's own saves don't loop.
+      // The token orders concurrent reads: a slow earlier read cannot revert newer bytes.
+      const token = this.documentStore.beginReconcile(file.path);
       try {
         const content = await this.app.vault.read(file);
-        this.documentStore.reconcile(file.path, content);
+        this.documentStore.reconcile(file.path, content, token);
       } catch {
         // File may be mid-rename or unreadable this tick; the next modify event reconciles.
       }
@@ -471,10 +485,19 @@ export default class BlackboardPlugin extends Plugin {
           new Notice('La nota se renombró, pero no se pudo persistir la nueva ruta del historial.', 8000);
         }
       }
-      if (file instanceof TFile && file.extension === FILE_EXTENSION && this.settings.autoExportSvg) {
-        const oldSvgPath = oldPath.replace(/\.[^.]+$/, '.svg');
-        const newSvgPath = file.path.replace(/\.[^.]+$/, '.svg');
-        await this.repo.rename(oldSvgPath, newSvgPath);
+      if (file instanceof TFile && file.extension === FILE_EXTENSION) {
+        // Rebind the open document before any pending write runs: otherwise the next debounced
+        // save targets the old path, recreates it and leaves two copies of the drawing.
+        try {
+          await this.documentStore.rename(oldPath, file.path);
+        } catch {
+          new Notice(`El dibujo se renombró, pero no se pudo reasociar: ${file.path}`, 8000);
+        }
+        if (this.settings.autoExportSvg) {
+          const oldSvgPath = oldPath.replace(/\.[^.]+$/, '.svg');
+          const newSvgPath = file.path.replace(/\.[^.]+$/, '.svg');
+          await this.repo.rename(oldSvgPath, newSvgPath);
+        }
       }
     }));
 
@@ -492,6 +515,40 @@ export default class BlackboardPlugin extends Plugin {
   /** Window of the main Obsidian workspace. */
   private mainWindow(): Window {
     return this.app.workspace.containerEl.ownerDocument?.defaultView ?? window;
+  }
+
+  /**
+   * Surface persistence problems instead of swallowing them. Transient save errors are retried
+   * by the store; only a terminal failure, a rejected external edit or an ignored truncated
+   * write is shown. Notices are throttled per path so a flapping file cannot spam the UI.
+   */
+  private handlePersistenceEvent(event: PersistenceEvent): void {
+    if (event.kind === 'save' || event.kind === 'recovery') return;
+    const now = Date.now();
+    const last = this.persistenceNotifiedAt.get(event.path) ?? 0;
+    if (event.kind !== 'save-failed' && now - last < 30_000) return;
+    this.persistenceNotifiedAt.set(event.path, now);
+    if (event.kind === 'save-failed') {
+      new Notice(
+        `No se pudo guardar «${event.path}». Los cambios siguen en memoria; revisa el archivo antes de cerrar.`,
+        0,
+      );
+      return;
+    }
+    if (event.kind === 'reconcile-invalid') {
+      new Notice(`Se ignoró un cambio externo ilegible en «${event.path}».`, 8000);
+      return;
+    }
+    if (event.kind === 'reconcile-empty') {
+      new Notice(`Se ignoró un vaciado externo sospechoso de «${event.path}».`, 8000);
+      return;
+    }
+    if (event.kind === 'reconcile-conflict') {
+      new Notice(
+        `«${event.path}» cambió en disco mientras había trazos sin guardar. Revisa el archivo.`,
+        8000,
+      );
+    }
   }
 
   /** Resolve the note that owns this embed; never fall back to the globally active file. */

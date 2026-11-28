@@ -1807,6 +1807,35 @@ describe('BlackboardView shared-document sync (one source of truth)', () => {
     expect((view as any).fileData).toBe('{"version":3,"strokes":[]}');
   });
 
+  // Obsidian reuses one leaf's view for another drawing in the same tab. Keeping the previous
+  // handle would make the new file's strokes commit into the old document (cross-file
+  // overwrite). The view must release the old handle and bind to the new path.
+  it('rebinds the shared document when the view is reused for another file', async () => {
+    const store = new DocumentStore({ saveDelayMs: 0 });
+    const repo = mkRepo(fileWith([strokeOf('a')]));
+    const view = mountView(store, repo, 'A.blackboard');
+    await view.onOpen();
+    await tick();
+    const oldHandle = (view as any).handle;
+
+    view.file = Object.assign(new TFile(), { path: 'B.blackboard' });
+    view.setViewData('{"version":3,"strokes":[]}', true);
+    await tick();
+
+    expect((view as any).attachedPath).toBe('B.blackboard');
+    expect((view as any).handle.getPath()).toBe('B.blackboard');
+
+    // A late commit from the stale handle must be inert: it cannot write into A.
+    oldHandle.commit(fileWith([strokeOf('late')]));
+    await store.flushAll();
+    expect(repo.save.mock.calls.some((call: any[]) => call[0] === 'A.blackboard')).toBe(false);
+
+    // The live handle writes the new document.
+    (view as any).persist();
+    await store.flushAll();
+    expect(repo.save.mock.calls.at(-1)![0]).toBe('B.blackboard');
+  });
+
   it('commits a finished stroke through the store so siblings refresh', async () => {
     const store = new DocumentStore({ saveDelayMs: 0 });
     const repo = mkRepo(fileWith([strokeOf('a')]));

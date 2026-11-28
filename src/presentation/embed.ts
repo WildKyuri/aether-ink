@@ -1,5 +1,6 @@
 import type { IDrawingRepository } from '../domain/ports';
 import type { BlackboardFile, PluginSettings, Stroke } from '../domain/entities';
+import { Notice } from 'obsidian';
 import { DrawingEngine } from '../infrastructure/canvas-renderer';
 import type { ToolManager } from '../domain/tool-manager';
 import { eraseStrokesAlongSegment } from '../application/eraser-service';
@@ -13,6 +14,7 @@ import type { DocumentStore, SharedDocumentHandle } from '../application/documen
 import { engineSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
 import { SelectionController } from './selection-controller';
+import { notifyReadonlyDocument } from './recovery-notice';
 import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 // Tracked document/observer teardown callbacks. Handlers are registered with concrete event
@@ -92,12 +94,32 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   // The shared document is the single source of truth for this path. The engine renders its
   // canonical strokes and writes through it, so every other view of the same drawing stays in
   // sync. Without a store (older callers, isolated tests) this reads and saves via the repo.
-  const handle: SharedDocumentHandle | null = store ? await store.acquire(filePath, repo) : null;
-  const file = handle ? handle.getFile() : (await repo.load(filePath)).file;
+  let handle: SharedDocumentHandle | null = null;
+  let file: BlackboardFile;
+  let readonly = false;
+  try {
+    handle = store ? await store.acquire(filePath, repo) : null;
+    file = handle ? handle.getFile() : (await repo.load(filePath)).file;
+    readonly = handle?.isReadonly?.() ?? false;
+  } catch (error) {
+    // A drawing that cannot be read must not mount as an empty surface: drawing on it would
+    // create content for a file that may be damaged, and a later save could overwrite it.
+    embedEl.dataset.bbMounted = 'false';
+    embedEl.empty();
+    const detail = error instanceof Error ? error.message : String(error);
+    new Notice(`Caelestia Ink no pudo abrir «${filePath}». ${detail}`, 0);
+    return () => {};
+  }
   // Saved width/height describe the drawing at save time. Fitting against them (not the
   // live, growing content bounds) keeps strokes the same size when the embed is edited,
   // unmounted and mounted again.
   const refFile = () => (handle ? handle.getFile() : file);
+  if (readonly && handle) {
+    notifyReadonlyDocument(handle, () => {
+      readonly = false;
+      void saveDrawing();
+    });
+  }
 
   const drawingContainer = createDiv();
   drawingContainer.className = 'blackboard-drawing-container blackboard-embedded-drawing';
@@ -255,6 +277,9 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   }
 
   async function saveDrawing(): Promise<void> {
+    // A document whose on-disk copy was unreadable (or was recovered from a snapshot) is never
+    // written back until the user explicitly accepts the recovery.
+    if (readonly || handle?.isReadonly?.()) return;
     try {
       const fileToSave = buildCurrentFile();
       // The store is the single writer: commit persists (debounced) and refreshes siblings.
@@ -550,6 +575,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     surfaceManager?.unregister(surface);
     engine.destroy();
     handle?.release();
+    if (store) void store.flushPath(filePath);
     embedEl.dataset.bbMounted = 'false';
     liveEmbedDocumentListeners -= diagnosticListenerCount;
     performanceDiagnostics.gauge('listeners.embedDocument', liveEmbedDocumentListeners);

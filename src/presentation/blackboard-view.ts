@@ -1,4 +1,4 @@
-import { Scope, TextFileView, WorkspaceLeaf } from 'obsidian';
+import { Notice, Scope, TextFileView, WorkspaceLeaf } from 'obsidian';
 import type { KeymapEventHandler } from 'obsidian';
 import type { BlackboardFile, PluginSettings, Stroke } from '../domain/entities';
 import { FILE_EXTENSION } from '../domain/entities';
@@ -17,6 +17,7 @@ import type { SurfaceManager } from './surface-manager';
 import { engineSurface, type DrawingSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
 import { SelectionController } from './selection-controller';
+import { notifyReadonlyDocument } from './recovery-notice';
 import { performanceDiagnostics } from '../application/performance-diagnostics';
 
 export interface ConversionHistoryControls {
@@ -80,7 +81,12 @@ export class BlackboardView extends TextFileView {
   // and getViewData mirrors the same serialized content so any incidental Obsidian write is
   // byte-identical and suppressed by the store's own-write guard (no save->modify->reload loop).
   private handle: SharedDocumentHandle | null = null;
+  /** Path the handle is bound to. A view can be reused for another file in the same leaf. */
+  private attachedPath: string | null = null;
   private attaching: boolean = false;
+  /** The on-disk copy is unreadable (or recovered): never write over it without confirmation. */
+  private documentReadonly: boolean = false;
+  private readonlyNotified: boolean = false;
   // True once the engine has been populated with this file's strokes and represents the live
   // user state. Obsidian's TextFileView lifecycle can call clear() (which empties the engine)
   // during teardown/reuse/mobile-suspend and then getViewData() to persist; rebuilding from
@@ -231,8 +237,10 @@ export class BlackboardView extends TextFileView {
         fileHeight = result.file.height;
         fileStrokes = result.file.strokes;
         fileGuide = result.file.pageGuide;
+        if (result.readonly) this.documentReadonly = true;
       } catch {
         // Unparseable data falls back to the 800x600 empty-drawing defaults above.
+        this.documentReadonly = true;
       }
     }
 
@@ -245,8 +253,11 @@ export class BlackboardView extends TextFileView {
       this.engine.loadStrokes(fileStrokes);
     }
     this.engine.setPageGuide?.(fileGuide);
-    // The engine now mirrors this.fileData (empty or not), so getViewData() may rebuild from it.
-    this.contentLoaded = true;
+    // The engine mirrors this.fileData only when the file actually reached us. Obsidian can
+    // call onOpen before setViewData, and a read failure can look like an empty string: in
+    // both cases rebuilding from the engine would serialize a blank drawing over a real one.
+    const notLoaded = this.fileData === '' && (this.file?.stat?.size ?? 0) > 0;
+    this.contentLoaded = !notLoaded && !this.documentReadonly;
 
     if (this.isEmbedded) {
       this.drawingContainer.style.width = fileWidth + 'px';
@@ -351,11 +362,22 @@ export class BlackboardView extends TextFileView {
    */
   private async attachToStore(): Promise<void> {
     if (!this.store || !this.repo || !this.file || this.handle || this.attaching || !this.engine) return;
+    const path = this.file.path;
     this.attaching = true;
     try {
-      const handle = await this.store.acquire(this.file.path, this.repo);
-      if (!this.engine) { handle.release(); return; } // torn down while awaiting
+      const handle = await this.store.acquire(path, this.repo);
+      // Obsidian reuses a leaf's view for another file in the same tab. The handle is bound to
+      // a document entry, so attaching the wrong one would write this file's strokes into the
+      // previous document. Verify the path after the await and re-attach to the real one.
+      if (!this.engine || this.file?.path !== path) {
+        handle.release();
+        this.attaching = false;
+        if (this.engine) void this.attachToStore();
+        return;
+      }
       this.handle = handle;
+      this.attachedPath = handle.getPath();
+      this.applyHandleState(handle);
       const canonicalStrokes = handle.getStrokes();
       const canonicalGuide = handle.getFile().pageGuide;
       const strokesChanged = !sameStrokeData(this.engine.strokeManager.strokes, canonicalStrokes);
@@ -379,9 +401,54 @@ export class BlackboardView extends TextFileView {
         this.engine.staticDirty = true;
         this.engine.requestRender();
       });
+    } catch (error) {
+      // A document that cannot be read must never be treated as an empty drawing.
+      this.contentLoaded = false;
+      this.documentReadonly = true;
+      this.notifyDocumentProblem(path, error);
     } finally {
       this.attaching = false;
     }
+  }
+
+  /** Adopt the store's read-only/recovered state for this view. */
+  private applyHandleState(handle: SharedDocumentHandle): void {
+    if (!handle.isReadonly?.()) return;
+    this.documentReadonly = true;
+    this.contentLoaded = false;
+    this.notifyRecovery(handle);
+  }
+
+  private notifyRecovery(handle: SharedDocumentHandle): void {
+    if (this.readonlyNotified) return;
+    this.readonlyNotified = true;
+    notifyReadonlyDocument(handle, () => {
+      this.documentReadonly = false;
+      this.contentLoaded = true;
+      this.readonlyNotified = false;
+      this.persist();
+    });
+  }
+
+  private notifyDocumentProblem(path: string, error: unknown): void {
+    if (this.readonlyNotified) return;
+    this.readonlyNotified = true;
+    const detail = error instanceof Error ? error.message : String(error);
+    new Notice(
+      `Caelestia Ink no pudo abrir «${path}». No se sobrescribirá. ${detail}`,
+      0,
+    );
+  }
+
+  /** Release the store handle and flush its pending write. */
+  private detachFromStore(): void {
+    const handle = this.handle;
+    const path = this.attachedPath;
+    if (!handle) return;
+    this.handle = null;
+    this.attachedPath = null;
+    handle.release();
+    if (path && this.store) void this.store.flushPath(path);
   }
 
   /** Build the canonical file from the live engine. getViewData and commit both use it, so the
@@ -427,6 +494,13 @@ export class BlackboardView extends TextFileView {
     // blank to every other view. getViewData() has this guard; the store path skips
     // getViewData entirely, so it needs its own. (This wiped a drawing on iPad on 2026-08-21.)
     if (!this.contentLoaded) return;
+    if (this.handle?.isReadonly?.()) {
+      this.documentReadonly = true;
+      this.contentLoaded = false;
+      this.notifyRecovery(this.handle);
+      return;
+    }
+    if (this.documentReadonly) return;
     if (this.handle) this.handle.commit(this.buildFile());
     else this.requestSave();
   }
@@ -492,6 +566,17 @@ export class BlackboardView extends TextFileView {
 
   setViewData(data: string, clear: boolean): void {
     this.fileData = data;
+    // Obsidian reuses a leaf's view when another drawing is opened in the same tab. Release
+    // the previous document's handle BEFORE the engine is loaded with the new strokes, so a
+    // later persist() can never commit file B's content into file A.
+    if (clear) {
+      const nextPath = this.file?.path ?? null;
+      if (this.handle && this.attachedPath !== nextPath) {
+        this.detachFromStore();
+        this.documentReadonly = false;
+        this.readonlyNotified = false;
+      }
+    }
     // Once the store owns this drawing, Obsidian's reload after a save is the store's own write
     // coming back (outside edits arrive through the store's reconcile instead). Reloading the
     // engine here would wipe the undo history after every stroke, and when the write is slow
@@ -503,8 +588,9 @@ export class BlackboardView extends TextFileView {
         const result = deserialize(data);
         this.engine.loadStrokes(result.file.strokes);
         this.engine.setPageGuide?.(result.file.pageGuide);
-        // The engine now mirrors the file: getViewData() may rebuild from it again.
-        this.contentLoaded = true;
+        if (result.readonly) this.documentReadonly = true;
+        // The engine mirrors the file only when the file is safe to write back.
+        this.contentLoaded = !result.readonly;
         if (this.isEmbedded) {
           this.engine.setCanvasSize(result.file.width, result.file.height);
           if (this.drawingContainer) {
@@ -517,6 +603,8 @@ export class BlackboardView extends TextFileView {
       } catch {
         // Unparseable data, or a layout racing a detached container during teardown. The
         // engine is left as it is, and the next resize lays it out again.
+        this.documentReadonly = true;
+        this.contentLoaded = false;
       }
       this.engine.staticDirty = true;
       this.engine.render();
@@ -530,6 +618,13 @@ export class BlackboardView extends TextFileView {
     // The engine no longer holds the file's strokes; getViewData() must fall back to the last
     // loaded bytes rather than serialize this empty engine over a real drawing (data loss).
     this.contentLoaded = false;
+    // Obsidian calls clear() before reusing the view for another file. Keep the newest
+    // canonical bytes (a sibling may have committed since this view loaded) and detach, so
+    // the old entry can never receive the new file's strokes.
+    if (this.handle) {
+      try { this.fileData = serialize(this.handle.getFile()); } catch { /* keep previous bytes */ }
+      this.detachFromStore();
+    }
   }
 
   async onClose(): Promise<void> {
@@ -553,8 +648,11 @@ export class BlackboardView extends TextFileView {
       }
     }
     if (this.handle) {
-      this.handle.release();
-      this.handle = null;
+      const path = this.attachedPath;
+      this.detachFromStore();
+      // Obsidian awaits onClose; wait for the final write so quitting right after closing a
+      // tab cannot drop the last stroke.
+      if (path && this.store) await this.store.flushPath(path);
     }
     liveBlackboardDocumentListeners -= this.diagnosticListenerCount;
     this.diagnosticListenerCount = 0;

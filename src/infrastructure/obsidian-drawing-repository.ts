@@ -1,26 +1,38 @@
 import { App, TFile, normalizePath } from 'obsidian';
-import type { IDrawingRepository } from '../domain/ports';
+import type { IDrawingRepository, LoadedDrawing, SaveOptions } from '../domain/ports';
+import { MissingDocumentError } from '../domain/ports';
 import type { BlackboardFile } from '../domain/entities';
 import { serialize, deserialize } from '../application/file-format';
 
 export class ObsidianDrawingRepository implements IDrawingRepository {
   constructor(private app: App) {}
 
-  async load(path: string): Promise<{ file: BlackboardFile; warnings: string[]; readonly: boolean }> {
+  async load(path: string): Promise<LoadedDrawing> {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) throw new Error(`File not found: ${path}`);
     const content = await this.app.vault.read(file);
-    return deserialize(content);
+    const result = deserialize(content);
+    return { ...result, content, empty: content.trim() === '' };
   }
 
-  async save(path: string, drawingFile: BlackboardFile): Promise<void> {
+  async save(path: string, drawingFile: BlackboardFile, options?: SaveOptions): Promise<void> {
     const content = serialize(drawingFile);
     const file = this.app.vault.getAbstractFileByPath(path);
     if (file instanceof TFile) {
       await this.app.vault.modify(file, content);
-    } else {
-      await this.app.vault.create(path, content);
+      return;
     }
+    // A pending debounced write must never recreate a document that was deleted, renamed or
+    // moved to another path while the write was queued: that resurrects stale content and can
+    // leave two files claiming the same drawing.
+    if (options?.create === false) throw new MissingDocumentError(path);
+    await this.app.vault.create(path, content);
+  }
+
+  async verify(path: string, expectedContent: string): Promise<boolean> {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!(file instanceof TFile)) return false;
+    return await this.app.vault.read(file) === expectedContent;
   }
 
   async writeRaw(path: string, content: string): Promise<void> {

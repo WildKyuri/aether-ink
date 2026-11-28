@@ -460,8 +460,8 @@ describe('BlackboardPlugin', () => {
 
     it('discards pending document writes immediately when a Blackboard file is deleted', async () => {
       const plugin = createPlugin();
-      const discard = vi.spyOn(plugin.documentStore, 'discard');
       await plugin.onload();
+      const discard = vi.spyOn(plugin.documentStore, 'discard');
       const deleteRegistration = (plugin.app.vault.on as any).mock.calls.find(
         (call: any[]) => call[0] === 'delete',
       );
@@ -529,7 +529,11 @@ describe('BlackboardPlugin', () => {
       await modifyHandler(tfile);
 
       expect(plugin.app.vault.read).toHaveBeenCalledWith(tfile);
-      expect(reconcileSpy).toHaveBeenCalledWith('Draw.blackboard', '{"version":3,"strokes":[]}');
+      expect(reconcileSpy).toHaveBeenCalledWith(
+        'Draw.blackboard',
+        '{"version":3,"strokes":[]}',
+        expect.any(Number),
+      );
     });
 
     it('modify handler ignores non-blackboard files (no read, no reconcile)', async () => {

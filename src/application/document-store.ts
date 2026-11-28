@@ -2,17 +2,41 @@ import type { BlackboardFile, Stroke } from '../domain/entities';
 import type { IDrawingRepository } from '../domain/ports';
 import { serialize, deserialize } from './file-format';
 import { performanceDiagnostics } from './performance-diagnostics';
+import type { RecoveryStore } from './persistence/recovery-store';
+
+/** Last known-good content recovered for a document whose on-disk copy was unreadable. */
+export interface RecoveryInfo {
+  readonly savedAt: number;
+  readonly strokeCount: number;
+}
+
+export interface PersistenceEvent {
+  readonly kind: 'save' | 'save-failed' | 'reconcile-invalid' | 'reconcile-empty' | 'reconcile-conflict' | 'recovery';
+  readonly path: string;
+  readonly error?: unknown;
+}
 
 /**
  * A handle to the shared document for one file path, held by a single mounted surface.
  * Each acquire() returns a distinct handle (a distinct subscriber identity), so a commit
  * from one surface notifies its siblings but never itself.
+ *
+ * The handle is bound to the document ENTRY, not to a mutable path string: renaming the file
+ * updates the entry and every live handle keeps writing to the same document.
  */
 export interface SharedDocumentHandle {
+  /** Current path of the bound document (changes after a rename). */
+  getPath(): string;
   /** Canonical strokes for the path (authoritative across all surfaces). */
   getStrokes(): Stroke[];
   /** Canonical file (for the saved width/height used as a stable fit reference). */
   getFile(): BlackboardFile;
+  /** True when the on-disk copy was unreadable/recovered and writes are blocked. */
+  isReadonly(): boolean;
+  /** Recovery metadata when the canonical state came from a snapshot. */
+  getRecovery(): RecoveryInfo | null;
+  /** Accept a recovered document and allow it to be written back over the damaged file. */
+  confirmRecovery(): void;
   /** Register this surface's refresh callback (fired when a sibling or external edit lands). */
   subscribe(onChange: () => void): void;
   /** Replace the canonical document, persist (debounced), and refresh sibling surfaces. */
@@ -22,25 +46,52 @@ export interface SharedDocumentHandle {
 }
 
 interface Entry {
+  path: string;
   file: BlackboardFile;
   subscribers: Map<symbol, () => void>;
   refCount: number;
-  /**
-   * Serialized contents this store wrote to disk (or accepted as an external edit), which
-   * may still echo back through the vault `modify` event. The `modify` handler is async, so
-   * the echo of an EARLIER save can arrive AFTER a newer commit has moved the document on.
-   * With only a single "last written" slot, that stale echo looks like a foreign edit and the
-   * document reverts to it, deleting the strokes drawn in between. Remembering every recent
-   * write closes that race.
-   */
+  /** Serialized contents this store wrote to disk (or accepted as an external edit). */
   seen: Set<string>;
-  saveTimer: number | null;
   repo: IDrawingRepository;
+  revision: number;
+  persistedRevision: number;
+  dirty: boolean;
+  writing: boolean;
+  failed: boolean;
+  retryCount: number;
+  saveTimer: number | null;
+  retryTimer: number | null;
+  idleWaiters: Array<() => void>;
+  removeWhenIdle: boolean;
+  /** The document was deleted or replaced; in-flight and queued writes must abort. */
+  discarded: boolean;
+  readonly: boolean;
+  recovery: RecoveryInfo | null;
+  lastVerifiedContent: string | null;
+  lastSnapshotAt: number;
+  lastReconcileToken: number;
+}
+
+export interface DocumentStoreOptions {
+  saveDelayMs?: number;
+  recovery?: RecoveryStore;
+  /** Minimum interval between crash-recovery snapshots of the same drawing. */
+  snapshotIntervalMs?: number;
+  now?: () => number;
+  onEvent?: (event: PersistenceEvent) => void;
 }
 
 /** How many recent writes to remember. Far more than the disk writes that can be in flight
  * at once, so a delayed echo is still recognized, and the set stays bounded. */
 const SEEN_LIMIT = 32;
+const MAX_RETRIES = 5;
+
+class WriteVerificationError extends Error {
+  constructor(readonly path: string) {
+    super(`Saved content could not be verified: ${path}`);
+    this.name = 'WriteVerificationError';
+  }
+}
 
 /**
  * Single source of truth for `.blackboard` stroke data, keyed by file path. Every mounted
@@ -49,60 +100,207 @@ const SEEN_LIMIT = 32;
  * and synchronously refreshes the other surfaces, so a stroke drawn on one shows on all of
  * them right away. External edits arrive through reconcile(), which ignores echoes of the
  * store's own writes.
+ *
+ * Persistence guarantees:
+ * - one writer per document: writes are serialized and coalesced to the newest revision;
+ * - a write is addressed to the document entry, so a rename or a view reuse cannot retarget it;
+ * - a save never creates a missing file, so a delayed write cannot resurrect a deleted path;
+ * - unreadable/truncated disk content is never treated as a legitimate empty drawing;
+ * - the entry survives until its pending write settles, so a new surface cannot read stale
+ *   bytes from disk while the previous surface's last edit is still being written.
  */
 export class DocumentStore {
   private entries = new Map<string, Entry>();
+  private pendingLoads = new Map<string, Promise<Entry>>();
   private invalidationVersion = new Map<string, number>();
+  private reconcileTokens = new Map<string, number>();
   private readonly saveDelayMs: number;
+  private readonly snapshotIntervalMs: number;
+  private readonly now: () => number;
+  private readonly recovery: RecoveryStore | null;
+  private onEvent: ((event: PersistenceEvent) => void) | null;
 
-  constructor(opts?: { saveDelayMs?: number }) {
+  constructor(opts?: DocumentStoreOptions) {
     this.saveDelayMs = opts?.saveDelayMs ?? 250;
+    this.snapshotIntervalMs = opts?.snapshotIntervalMs ?? 30_000;
+    this.now = opts?.now ?? Date.now;
+    this.recovery = opts?.recovery ?? null;
+    this.onEvent = opts?.onEvent ?? null;
+  }
+
+  setEventHandler(handler: ((event: PersistenceEvent) => void) | null): void {
+    this.onEvent = handler;
   }
 
   async acquire(path: string, repo: IDrawingRepository): Promise<SharedDocumentHandle> {
     let entry = this.entries.get(path);
     if (!entry) {
-      const version = this.invalidationVersion.get(path) ?? 0;
-      const started = performanceDiagnostics.begin();
-      const { file } = await repo.load(path);
-      performanceDiagnostics.end('documents.load.duration', started);
-      performanceDiagnostics.count('documents.loads');
-      if ((this.invalidationVersion.get(path) ?? 0) !== version) {
-        throw new Error(`Document removed while loading: ${path}`);
+      let pending = this.pendingLoads.get(path);
+      if (!pending) {
+        pending = this.loadEntry(path, repo);
+        this.pendingLoads.set(path, pending);
+        const clear = () => {
+          if (this.pendingLoads.get(path) === pending) this.pendingLoads.delete(path);
+        };
+        void pending.then(clear, clear);
       }
-      entry = {
-        file,
-        subscribers: new Map(),
-        refCount: 0,
-        seen: new Set(),
-        saveTimer: null,
-        repo,
-      };
-      this.entries.set(path, entry);
-      performanceDiagnostics.gauge('documents.open', this.entries.size);
+      entry = await pending;
+    }
+    if (this.entries.get(path) !== entry) {
+      throw new Error(`Document removed while loading: ${path}`);
     }
     entry.refCount++;
+    entry.removeWhenIdle = false;
     const id = Symbol('surface');
     const e = entry;
+    let released = false;
     return {
+      getPath: () => e.path,
       getStrokes: () => e.file.strokes,
       getFile: () => e.file,
+      isReadonly: () => e.readonly,
+      getRecovery: () => e.recovery,
+      confirmRecovery: () => this.confirmRecovery(e),
       subscribe: (onChange) => { e.subscribers.set(id, onChange); },
-      commit: (file) => this.commit(path, id, file),
-      release: () => this.release(path, id),
+      commit: (file) => {
+        // A released handle belongs to a surface that already unmounted (or to a view that was
+        // reused for another file). Its late writes must not reach the document.
+        if (released) return;
+        this.commit(e, id, file);
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        this.release(e, id);
+      },
     };
   }
 
-  /** External edits (vault `modify`): refresh from disk unless the content is one of the store's own writes. */
-  reconcile(path: string, diskContent: string): void {
+  private async loadEntry(path: string, repo: IDrawingRepository): Promise<Entry> {
+    const version = this.invalidationVersion.get(path) ?? 0;
+    const started = performanceDiagnostics.begin();
+    const loaded = await repo.load(path);
+    performanceDiagnostics.end('documents.load.duration', started);
+    performanceDiagnostics.count('documents.loads');
+    if ((this.invalidationVersion.get(path) ?? 0) !== version) {
+      throw new Error(`Document removed while loading: ${path}`);
+    }
+
+    let file = loaded.file;
+    let readonly = loaded.readonly;
+    let recovery: RecoveryInfo | null = null;
+    const unreadable = loaded.warnings.includes('Invalid JSON') ||
+      loaded.warnings.includes('Invalid file structure');
+
+    // A zero-length file and a truncated write are indistinguishable on their own. When a
+    // valid snapshot exists and the on-disk copy is empty or unparseable, the snapshot is the
+    // only trustworthy state. It is loaded read-only: nothing is written back until the user
+    // explicitly confirms the recovery.
+    if (this.recovery && (unreadable || (loaded.empty ?? false))) {
+      try {
+        const snapshot = await this.recovery.load(path);
+        if (snapshot) {
+          const decoded = deserialize(snapshot.content);
+          if (!decoded.readonly && decoded.file.strokes.length > 0) {
+            file = decoded.file;
+            readonly = true;
+            recovery = { savedAt: snapshot.savedAt, strokeCount: decoded.file.strokes.length };
+            this.emit({ kind: 'recovery', path });
+          }
+        }
+      } catch (error) {
+        this.emit({ kind: 'recovery', path, error });
+      }
+    }
+
+    const entry: Entry = {
+      path,
+      file,
+      subscribers: new Map(),
+      refCount: 0,
+      seen: new Set(),
+      repo,
+      revision: 0,
+      persistedRevision: 0,
+      dirty: false,
+      writing: false,
+      failed: false,
+      retryCount: 0,
+      saveTimer: null,
+      retryTimer: null,
+      idleWaiters: [],
+      removeWhenIdle: false,
+      discarded: false,
+      readonly,
+      recovery,
+      lastVerifiedContent: loaded.content ?? null,
+      lastSnapshotAt: 0,
+      lastReconcileToken: 0,
+    };
+    this.entries.set(path, entry);
+    performanceDiagnostics.gauge('documents.open', this.entries.size);
+    if (readonly) performanceDiagnostics.count('documents.readonly');
+    return entry;
+  }
+
+  /**
+   * Reserve an ordering token for an external read that is about to start. Reconcile ignores
+   * any result whose token is older than the last applied one, so two `modify` events whose
+   * reads finish out of order cannot revert the document to older bytes.
+   */
+  beginReconcile(path: string): number {
+    const entry = this.entries.get(path);
+    const next = Math.max((entry?.lastReconcileToken ?? 0), this.lastIssuedReconcileToken(path)) + 1;
+    this.reconcileTokens.set(path, next);
+    return next;
+  }
+
+  private lastIssuedReconcileToken(path: string): number {
+    return this.reconcileTokens.get(path) ?? 0;
+  }
+
+  /**
+   * External edits (vault `modify`): refresh from disk unless the content is one of the store's
+   * own writes. `token` orders concurrent reads: a slow read that started earlier can never
+   * overwrite a newer accepted revision.
+   */
+  reconcile(path: string, diskContent: string, token?: number): void {
     const entry = this.entries.get(path);
     if (!entry) return;
+    if (token !== undefined) {
+      if (token <= entry.lastReconcileToken) return;
+      entry.lastReconcileToken = token;
+    }
     if (diskContent === serialize(entry.file)) return; // already the canonical state
     if (entry.seen.has(diskContent)) return; // an echo (possibly delayed) of one of the store's own writes
-    const { file } = deserialize(diskContent);
-    entry.file = file;
-    this.remember(entry, diskContent); // remember accepted bytes so duplicate echoes are ignored too
+
+    const parsed = deserialize(diskContent);
+    const unreadable = parsed.warnings.includes('Invalid JSON') ||
+      parsed.warnings.includes('Invalid file structure');
+    if (unreadable || parsed.readonly) {
+      this.emit({ kind: 'reconcile-invalid', path });
+      return;
+    }
+    if (diskContent.trim() === '' && entry.file.strokes.length > 0) {
+      // A zero-byte read is a truncated write far more often than a deliberate clear.
+      this.emit({ kind: 'reconcile-empty', path });
+      return;
+    }
+    if (entry.dirty || entry.writing) {
+      // Unsaved local strokes exist. Do not silently drop either side.
+      this.emit({ kind: 'reconcile-conflict', path });
+      return;
+    }
+
+    entry.file = parsed.file;
+    entry.revision++;
+    entry.lastVerifiedContent = diskContent;
+    // A repaired/replaced file is trustworthy again: leave the recovered read-only state.
+    entry.readonly = false;
+    entry.recovery = null;
+    this.remember(entry, diskContent);
     for (const cb of entry.subscribers.values()) cb(); // genuine external edit: refresh everyone
+    performanceDiagnostics.count('documents.reconcile.applied');
   }
 
   /**
@@ -115,21 +313,117 @@ export class DocumentStore {
     const entry = this.entries.get(path);
     if (!entry) return;
     if (entry.saveTimer !== null) window.clearTimeout(entry.saveTimer);
+    if (entry.retryTimer !== null) window.clearTimeout(entry.retryTimer);
     entry.saveTimer = null;
+    entry.retryTimer = null;
+    entry.dirty = false;
+    entry.discarded = true;
     entry.subscribers.clear();
     this.entries.delete(path);
+    this.resolveIdle(entry);
+    if (this.recovery) {
+      // A later document may reuse the same path. Do not offer it a snapshot belonging to
+      // the deleted document.
+      void this.recovery.remove(path);
+    }
     performanceDiagnostics.gauge('documents.open', this.entries.size);
     performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
   }
 
-  private commit(path: string, originId: symbol, file: BlackboardFile): void {
+  /**
+   * Move the shared entry to the document's new path. Obsidian emits `rename` after the file
+   * has moved, so the entry must be rebound before any queued write starts. An already-running
+   * write is allowed to settle, then the newest canonical revision is written to the new path.
+   */
+  async rename(oldPath: string, newPath: string): Promise<void> {
+    if (oldPath === newPath) return;
+    const pending = this.pendingLoads.get(oldPath);
+    if (pending) {
+      try { await pending; } catch { /* the load failed; nothing to migrate */ }
+    }
+    const entry = this.entries.get(oldPath);
+    if (!entry) {
+      if (this.recovery) {
+        try { await this.recovery.rename(oldPath, newPath); } catch { /* bounded, best effort */ }
+      }
+      return;
+    }
+    if (entry.saveTimer !== null) {
+      window.clearTimeout(entry.saveTimer);
+      entry.saveTimer = null;
+    }
+    this.entries.delete(oldPath);
+    entry.path = newPath;
+    this.entries.set(newPath, entry);
+    // Persist once at the destination even if the revision appeared clean. A write that was
+    // in flight when Obsidian renamed the file may have completed against the old TFile.
+    entry.dirty = true;
+    this.enqueueWrite(entry, true);
+    await this.whenIdle(entry);
+    if (this.recovery) {
+      try { await this.recovery.rename(oldPath, newPath); } catch { /* bounded, best effort */ }
+    }
+    performanceDiagnostics.count('documents.renamed');
+    for (const cb of entry.subscribers.values()) cb();
+  }
+
+  /**
+   * Immediately write every path with a pending debounced save and resolve once every write
+   * has settled. Called when the app is about to be backgrounded or suspended (iPad lock
+   * screen, tab hidden) and on plugin unload.
+   */
+  flushAll(): Promise<void> {
+    const waits: Promise<void>[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.saveTimer !== null) {
+        window.clearTimeout(entry.saveTimer);
+        entry.saveTimer = null;
+        entry.dirty = true;
+      }
+      if (entry.dirty) this.enqueueWrite(entry, true);
+      waits.push(this.whenIdle(entry));
+    }
+    performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
+    return Promise.all(waits).then(() => undefined);
+  }
+
+  /** Flush and wait for one document (used when its last surface closes). */
+  flushPath(path: string): Promise<void> {
     const entry = this.entries.get(path);
-    if (!entry) return;
+    if (!entry) return Promise.resolve();
+    if (entry.saveTimer !== null) {
+      window.clearTimeout(entry.saveTimer);
+      entry.saveTimer = null;
+      entry.dirty = true;
+    }
+    if (entry.dirty) this.enqueueWrite(entry, true);
+    return this.whenIdle(entry);
+  }
+
+  private confirmRecovery(entry: Entry): void {
+    if (entry.discarded || this.entries.get(entry.path) !== entry) return;
+    if (!entry.readonly || !entry.recovery) return;
+    entry.readonly = false;
+    entry.recovery = null;
+    entry.dirty = true;
+    performanceDiagnostics.count('documents.recovery.confirmed');
+    for (const cb of entry.subscribers.values()) cb();
+    this.scheduleSave(entry);
+  }
+
+  private commit(entry: Entry, originId: symbol, file: BlackboardFile): void {
+    if (entry.discarded || this.entries.get(entry.path) !== entry) return; // stale handle
+    if (entry.readonly) return; // unreadable document: never overwrite it
     entry.file = file;
+    entry.revision++;
+    entry.dirty = true;
+    entry.failed = false;
+    entry.retryCount = 0;
+    entry.removeWhenIdle = false;
     for (const [id, cb] of entry.subscribers) {
       if (id !== originId) cb(); // refresh siblings, never the committer
     }
-    this.scheduleSave(path);
+    this.scheduleSave(entry);
   }
 
   /** Remember serialized content as one of the store's own writes, dropping the oldest past SEEN_LIMIT. */
@@ -142,59 +436,158 @@ export class DocumentStore {
     }
   }
 
-  /**
-   * Immediately write every path with a pending debounced save. Called when the app is about
-   * to be backgrounded or suspended (iPad lock screen, tab hidden). Without it, a stroke drawn
-   * in the debounce window before suspension is lost, because the timer never fires while the
-   * WebView is frozen. It writes the canonical document, so it can never blank a drawing.
-   */
-  flushAll(): void {
-    for (const [path, entry] of this.entries) {
-      if (entry.saveTimer !== null) {
-        window.clearTimeout(entry.saveTimer);
-        entry.saveTimer = null;
-        this.remember(entry, serialize(entry.file));
-        void entry.repo.save(path, entry.file);
-        performanceDiagnostics.count('documents.saves.flushed');
-      }
-    }
-    performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
-  }
-
-  private scheduleSave(path: string): void {
-    const entry = this.entries.get(path);
-    if (!entry) return;
+  private scheduleSave(entry: Entry): void {
+    if (entry.discarded) return;
     if (entry.saveTimer !== null) window.clearTimeout(entry.saveTimer);
     performanceDiagnostics.count('documents.saves.scheduled');
     entry.saveTimer = window.setTimeout(() => {
       entry.saveTimer = null;
-      // Remember exactly what is about to be written BEFORE its `modify` echo can arrive, so a
-      // later reconcile recognizes it even after newer commits move the document on.
-      this.remember(entry, serialize(entry.file));
-      void entry.repo.save(path, entry.file);
-      performanceDiagnostics.count('documents.saves.executed');
+      this.enqueueWrite(entry);
       performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
     }, this.saveDelayMs);
     performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
   }
 
-  private release(path: string, id: symbol): void {
-    const entry = this.entries.get(path);
-    if (!entry) return;
-    entry.subscribers.delete(id);
-    entry.refCount--;
-    if (entry.refCount <= 0) {
-      // Flush any pending debounced write so the last edit is never lost on unmount.
-      if (entry.saveTimer !== null) {
-        window.clearTimeout(entry.saveTimer);
-        entry.saveTimer = null;
-        this.remember(entry, serialize(entry.file));
-        void entry.repo.save(path, entry.file);
-        performanceDiagnostics.count('documents.saves.releaseFlush');
+  private enqueueWrite(entry: Entry, forceSnapshot = false): void {
+    if (entry.discarded) {
+      this.settle(entry);
+      return;
+    }
+    if (entry.writing) return; // the running loop picks up the newer revision
+    if (!entry.dirty) {
+      this.settle(entry);
+      return;
+    }
+    entry.writing = true;
+    void this.writeLoop(entry, forceSnapshot);
+  }
+
+  private async writeLoop(entry: Entry, forceSnapshot: boolean): Promise<void> {
+    try {
+      while (entry.dirty && !entry.readonly && !entry.discarded) {
+        entry.dirty = false;
+        const snapshotFile = entry.file;
+        const content = serialize(snapshotFile);
+        const revision = entry.revision;
+        const path = entry.path;
+        const checkpoint = forceSnapshot || this.shouldSnapshot(entry);
+        forceSnapshot = false;
+        try {
+          if (this.recovery && checkpoint) {
+            try {
+              await this.recovery.save(path, content);
+              entry.lastSnapshotAt = this.now();
+              if (entry.discarded) {
+                // Deletion raced the snapshot write. Remove the just-finished stale snapshot
+                // so a future document at the same path cannot recover unrelated content.
+                await this.recovery.remove(path);
+                break;
+              }
+            } catch (error) {
+              // A failed snapshot must never block the real write.
+              this.emit({ kind: 'recovery', path, error });
+            }
+          }
+          await entry.repo.save(path, snapshotFile, { create: false });
+          if (checkpoint && entry.repo.verify && !(await entry.repo.verify(path, content))) {
+            throw new WriteVerificationError(path);
+          }
+          if (checkpoint) entry.lastSnapshotAt = this.now();
+          entry.lastVerifiedContent = content;
+          entry.persistedRevision = revision;
+          entry.retryCount = 0;
+          entry.failed = false;
+          this.remember(entry, content);
+          performanceDiagnostics.count('documents.saves.executed');
+        } catch (error) {
+          if (entry.discarded) break;
+          entry.dirty = true;
+          if (entry.path !== path) {
+            // The file was renamed while this write targeted the former path. Retry the
+            // canonical revision immediately at the new destination.
+            continue;
+          }
+          if (error instanceof WriteVerificationError) {
+            // A different writer may have changed the file immediately after our save. Do not
+            // overwrite it again automatically; retain the canonical state in memory and ask
+            // the user to inspect the conflict.
+            entry.dirty = false;
+            entry.failed = true;
+            this.emit({ kind: 'save-failed', path, error });
+            performanceDiagnostics.count('documents.saves.failed');
+            break;
+          }
+          entry.retryCount++;
+          this.emit({ kind: 'save', path, error });
+          if (entry.retryCount > MAX_RETRIES) {
+            // Give up loudly instead of spinning forever. The canonical document stays in
+            // memory; the next commit or flush retries from scratch.
+            entry.dirty = false;
+            entry.failed = true;
+            this.emit({ kind: 'save-failed', path, error });
+            performanceDiagnostics.count('documents.saves.failed');
+            break;
+          }
+          this.scheduleRetry(entry);
+          break;
+        }
       }
-      this.entries.delete(path);
+    } finally {
+      entry.writing = false;
+      this.settle(entry);
+    }
+  }
+
+  private scheduleRetry(entry: Entry): void {
+    if (entry.discarded || entry.retryTimer !== null) return;
+    const delay = Math.min(1000 * entry.retryCount, 15_000);
+    entry.retryTimer = window.setTimeout(() => {
+      entry.retryTimer = null;
+      this.enqueueWrite(entry);
+    }, delay);
+  }
+
+  private shouldSnapshot(entry: Entry): boolean {
+    return entry.lastSnapshotAt === 0 ||
+      this.now() - entry.lastSnapshotAt >= this.snapshotIntervalMs;
+  }
+
+  private whenIdle(entry: Entry): Promise<void> {
+    if (!entry.writing && !entry.dirty && entry.saveTimer === null && entry.retryTimer === null) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => entry.idleWaiters.push(resolve));
+  }
+
+  private settle(entry: Entry): void {
+    if (entry.writing || entry.dirty || entry.saveTimer !== null || entry.retryTimer !== null) return;
+    this.resolveIdle(entry);
+    if (entry.removeWhenIdle && entry.refCount <= 0 && this.entries.get(entry.path) === entry) {
+      this.entries.delete(entry.path);
       performanceDiagnostics.gauge('documents.open', this.entries.size);
     }
+  }
+
+  private resolveIdle(entry: Entry): void {
+    const waiters = entry.idleWaiters.splice(0);
+    for (const resolve of waiters) resolve();
+  }
+
+  private release(entry: Entry, id: symbol): void {
+    if (this.entries.get(entry.path) !== entry) return;
+    entry.subscribers.delete(id);
+    entry.refCount--;
+    if (entry.refCount > 0) return;
+    // Keep the entry reachable until the final write settles: a surface that mounts during
+    // that window must reuse the canonical state, not re-read the older bytes still on disk.
+    if (entry.saveTimer !== null) {
+      window.clearTimeout(entry.saveTimer);
+      entry.saveTimer = null;
+      entry.dirty = true;
+    }
+    if (entry.dirty) this.enqueueWrite(entry, true);
+    entry.removeWhenIdle = true;
+    this.settle(entry);
   }
 
   private pendingSaveCount(): number {
@@ -203,5 +596,13 @@ export class DocumentStore {
       if (entry.saveTimer !== null) count++;
     }
     return count;
+  }
+
+  private emit(event: PersistenceEvent): void {
+    try {
+      this.onEvent?.(event);
+    } catch {
+      // Diagnostics must never break persistence.
+    }
   }
 }
