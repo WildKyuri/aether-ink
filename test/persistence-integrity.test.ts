@@ -133,8 +133,11 @@ describe('DocumentStore persistence integrity', () => {
     expect((repo.save.mock.calls[1][1] as BlackboardFile).strokes[0].id).toBe('v3');
 
     gates[1].resolve();
-    await store.flushAll();
+    await tick();
     expect(repo.save).toHaveBeenCalledTimes(2);
+    await store.flushAll();
+    // The flush adds one readback checkpoint for the latest revision; it does not reorder it.
+    expect(repo.save).toHaveBeenCalledTimes(3);
   });
 
   it('never asks the repository to create a missing file', async () => {
@@ -277,6 +280,30 @@ describe('DocumentStore persistence integrity', () => {
     gate.resolve();
     await flushing;
     expect(flushed).toBe(true);
+  });
+
+  it('does not lose a forced checkpoint requested while another write is active', async () => {
+    const first = deferred();
+    const second = deferred();
+    let saveCall = 0;
+    const verify = vi.fn().mockResolvedValue(true);
+    const repo = mockRepo(file([stroke('a')]), {
+      save: vi.fn(() => (saveCall++ === 0 ? first.promise : second.promise)),
+      verify,
+    });
+    const store = new DocumentStore({ saveDelayMs: 0 });
+    const handle = await store.acquire('Suspend.blackboard', repo);
+    handle.commit(file([stroke('latest')]));
+    await tick();
+
+    const flushing = store.flushAll();
+    first.resolve();
+    await tick();
+
+    expect(repo.save).toHaveBeenCalledTimes(2);
+    second.resolve();
+    await flushing;
+    expect(verify).toHaveBeenCalled();
   });
 
   it('reads a forced checkpoint back and reports a byte mismatch without overwriting again', async () => {

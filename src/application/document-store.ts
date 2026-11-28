@@ -55,12 +55,14 @@ interface Entry {
   repo: IDrawingRepository;
   revision: number;
   persistedRevision: number;
+  checkpointRevision: number;
   dirty: boolean;
   writing: boolean;
   failed: boolean;
   retryCount: number;
   saveTimer: number | null;
   retryTimer: number | null;
+  forceCheckpoint: boolean;
   idleWaiters: Array<() => void>;
   removeWhenIdle: boolean;
   /** The document was deleted or replaced; in-flight and queued writes must abort. */
@@ -68,7 +70,7 @@ interface Entry {
   readonly: boolean;
   recovery: RecoveryInfo | null;
   lastVerifiedContent: string | null;
-  lastSnapshotAt: number;
+  lastCheckpointAt: number;
   lastReconcileToken: number;
 }
 
@@ -222,19 +224,21 @@ export class DocumentStore {
       repo,
       revision: 0,
       persistedRevision: 0,
+      checkpointRevision: 0,
       dirty: false,
       writing: false,
       failed: false,
       retryCount: 0,
       saveTimer: null,
       retryTimer: null,
+      forceCheckpoint: false,
       idleWaiters: [],
       removeWhenIdle: false,
       discarded: false,
       readonly,
       recovery,
       lastVerifiedContent: loaded.content ?? null,
-      lastSnapshotAt: 0,
+      lastCheckpointAt: 0,
       lastReconcileToken: 0,
     };
     this.entries.set(path, entry);
@@ -380,7 +384,10 @@ export class DocumentStore {
         entry.saveTimer = null;
         entry.dirty = true;
       }
-      if (entry.dirty) this.enqueueWrite(entry, true);
+      if (entry.dirty || entry.writing || entry.persistedRevision > entry.checkpointRevision) {
+        entry.dirty = true;
+        this.enqueueWrite(entry, true);
+      }
       waits.push(this.whenIdle(entry));
     }
     performanceDiagnostics.gauge('documents.saveTimers.pending', this.pendingSaveCount());
@@ -396,7 +403,10 @@ export class DocumentStore {
       entry.saveTimer = null;
       entry.dirty = true;
     }
-    if (entry.dirty) this.enqueueWrite(entry, true);
+    if (entry.dirty || entry.writing || entry.persistedRevision > entry.checkpointRevision) {
+      entry.dirty = true;
+      this.enqueueWrite(entry, true);
+    }
     return this.whenIdle(entry);
   }
 
@@ -453,7 +463,8 @@ export class DocumentStore {
       this.settle(entry);
       return;
     }
-    if (entry.writing) return; // the running loop picks up the newer revision
+    if (forceSnapshot) entry.forceCheckpoint = true;
+    if (entry.writing) return; // the running loop picks up the newer revision/checkpoint
     if (!entry.dirty) {
       this.settle(entry);
       return;
@@ -470,13 +481,13 @@ export class DocumentStore {
         const content = serialize(snapshotFile);
         const revision = entry.revision;
         const path = entry.path;
-        const checkpoint = forceSnapshot || this.shouldSnapshot(entry);
+        const checkpoint = forceSnapshot || entry.forceCheckpoint || this.shouldCheckpoint(entry);
         forceSnapshot = false;
+        if (checkpoint) entry.forceCheckpoint = false;
         try {
           if (this.recovery && checkpoint) {
             try {
               await this.recovery.save(path, content);
-              entry.lastSnapshotAt = this.now();
               if (entry.discarded) {
                 // Deletion raced the snapshot write. Remove the just-finished stale snapshot
                 // so a future document at the same path cannot recover unrelated content.
@@ -492,9 +503,10 @@ export class DocumentStore {
           if (checkpoint && entry.repo.verify && !(await entry.repo.verify(path, content))) {
             throw new WriteVerificationError(path);
           }
-          if (checkpoint) entry.lastSnapshotAt = this.now();
+          if (checkpoint) entry.lastCheckpointAt = this.now();
           entry.lastVerifiedContent = content;
           entry.persistedRevision = revision;
+          if (checkpoint) entry.checkpointRevision = revision;
           entry.retryCount = 0;
           entry.failed = false;
           this.remember(entry, content);
@@ -502,6 +514,7 @@ export class DocumentStore {
         } catch (error) {
           if (entry.discarded) break;
           entry.dirty = true;
+          if (checkpoint) entry.forceCheckpoint = true;
           if (entry.path !== path) {
             // The file was renamed while this write targeted the former path. Retry the
             // canonical revision immediately at the new destination.
@@ -547,9 +560,9 @@ export class DocumentStore {
     }, delay);
   }
 
-  private shouldSnapshot(entry: Entry): boolean {
-    return entry.lastSnapshotAt === 0 ||
-      this.now() - entry.lastSnapshotAt >= this.snapshotIntervalMs;
+  private shouldCheckpoint(entry: Entry): boolean {
+    return entry.lastCheckpointAt === 0 ||
+      this.now() - entry.lastCheckpointAt >= this.snapshotIntervalMs;
   }
 
   private whenIdle(entry: Entry): Promise<void> {
@@ -585,7 +598,10 @@ export class DocumentStore {
       entry.saveTimer = null;
       entry.dirty = true;
     }
-    if (entry.dirty) this.enqueueWrite(entry, true);
+    if (entry.dirty || entry.writing || entry.persistedRevision > entry.checkpointRevision) {
+      entry.dirty = true;
+      this.enqueueWrite(entry, true);
+    }
     entry.removeWhenIdle = true;
     this.settle(entry);
   }

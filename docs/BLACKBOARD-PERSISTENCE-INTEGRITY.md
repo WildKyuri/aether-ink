@@ -172,7 +172,7 @@ Latest complete automated result before documentation:
 Node.js: 24.22.3
 Typecheck: passed
 ESLint: 0 errors, 12 inherited warnings
-Vitest: 910 passed in 41 files
+Vitest: 911 passed in 41 files
 Production build: passed
 ```
 
