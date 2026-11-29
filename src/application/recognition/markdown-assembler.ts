@@ -16,14 +16,14 @@ function escapeCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
-function frontmatter(document: IntermediateDocument): string[] {
+function frontmatter(recognized: IntermediateDocument): string[] {
   const lines = [
     '---',
-    `caelestia_source: ${quote(document.sourcePath)}`,
-    `caelestia_fingerprint: ${quote(document.sourceFingerprint)}`,
-    `caelestia_engine: ${quote(document.engineId)}`,
+    `caelestia_source: ${quote(recognized.sourcePath)}`,
+    `caelestia_fingerprint: ${quote(recognized.sourceFingerprint)}`,
+    `caelestia_engine: ${quote(recognized.engineId)}`,
   ];
-  if (document.simulated) lines.push('caelestia_simulated: true');
+  if (recognized.simulated) lines.push('caelestia_simulated: true');
   lines.push('---');
   return lines;
 }
@@ -51,8 +51,8 @@ function tableBlock(headers: readonly string[], rows: readonly (readonly string[
   ];
 }
 
-function contentFor(document: IntermediateDocument, regionId: string): RegionContent | undefined {
-  return document.regions.find((entry) => entry.regionId === regionId)?.content;
+function contentFor(recognized: IntermediateDocument, regionId: string): RegionContent | undefined {
+  return recognized.regions.find((entry) => entry.regionId === regionId)?.content;
 }
 
 function embed(region: RecognitionRegion, destination: ConversionDestination, caption?: string): string {
@@ -93,20 +93,20 @@ function renderRegion(
  * reference never reach this output: only Markdown content and, when unavoidable, region SVGs.
  */
 export function assembleMarkdown(
-  document: IntermediateDocument,
+  recognized: IntermediateDocument,
   regions: readonly RecognitionRegion[],
   classification: ConversionClassification,
   destination: ConversionDestination,
   latexOverrides?: ReadonlyMap<string, string>,
 ): string {
-  const lines = destination.mode === 'append' ? [] : [...frontmatter(document), ''];
+  const lines = destination.mode === 'append' ? [] : [...frontmatter(recognized), ''];
   for (const region of sortedRegions(regions)) {
     const kind = effectiveKind(region, classification);
     if (kind === 'unknown') {
       lines.push(...pendingBlock(region, destination));
       continue;
     }
-    lines.push(...renderRegion(region, kind, contentFor(document, region.id), destination, latexOverrides));
+    lines.push(...renderRegion(region, kind, contentFor(recognized, region.id), destination, latexOverrides));
   }
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return `${lines.join('\n')}\n`;

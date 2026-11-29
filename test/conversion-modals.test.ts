@@ -77,6 +77,56 @@ function draft(): ConversionDraft {
   };
 }
 
+function cornellDraft(): ConversionDraft {
+  const base = draft();
+  const blocks = [
+    {
+      blockId: 'cornell-001',
+      region: 'cue' as const,
+      bounds: { x: 50, y: 200, width: 120, height: 30 },
+      strokeIds: ['cue-stroke'],
+      readingOrder: 0,
+      cueId: 'cornell-001',
+      kind: 'text' as const,
+      text: 'Clave',
+    },
+    {
+      blockId: 'cornell-002',
+      region: 'notes' as const,
+      bounds: { x: 300, y: 200, width: 300, height: 60 },
+      strokeIds: ['notes-stroke'],
+      readingOrder: 1,
+      cueId: 'cornell-001',
+      kind: 'text' as const,
+      text: 'Desarrollo',
+    },
+  ];
+  return {
+    ...base,
+    destination: { ...destination, mode: 'append' },
+    format: 'cornell',
+    cornell: { geometry: null, blocks, warnings: [] },
+    regions: blocks.map((block) => ({
+      id: block.blockId,
+      bounds: block.bounds,
+      strokeIds: block.strokeIds,
+      kind: block.kind,
+      readingOrder: block.readingOrder,
+      cornellRegion: block.region,
+      cueId: block.cueId,
+    })),
+    document: {
+      ...base.document,
+      regions: blocks.map((block) => ({
+        regionId: block.blockId,
+        content: { kind: 'text' as const, text: block.text },
+      })),
+    },
+    markdown: '> [!cue] Clave\n\nDesarrollo\n',
+    plainMarkdown: 'Clave\n\nDesarrollo\n',
+  };
+}
+
 function exporter(): RegionAssetExporter & { export: ReturnType<typeof vi.fn> } {
   const exported = vi.fn(() => '<svg></svg>');
   return { export: exported } as unknown as RegionAssetExporter & { export: ReturnType<typeof vi.fn> };
@@ -183,6 +233,37 @@ describe('conversion preview modal layout', () => {
     expect(textarea.value).not.toContain('aviso de prueba');
     expect(textarea.value).not.toContain('confianza');
     expect(textarea.value).not.toContain('12 ms');
+  });
+
+  it('exposes Cornell region, order, association and text corrections', () => {
+    const modal = new MarkdownPreviewModal(
+      {} as never,
+      cornellDraft(),
+      exporter(),
+      writer(),
+    );
+    modal.open();
+
+    const rows = Array.from(
+      modal.contentEl.querySelectorAll('.blackboard-conversion-cornell-block'),
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector('.blackboard-conversion-order')).not.toBeNull();
+    expect(rows[1].querySelectorAll('select')).toHaveLength(3);
+
+    const correction = rows[1].querySelector(
+      '.blackboard-conversion-cornell-text',
+    ) as HTMLTextAreaElement;
+    correction.value = 'Desarrollo corregido';
+    correction.dispatchEvent(new Event('input'));
+
+    const source = modal.contentEl.querySelector(
+      '.blackboard-conversion-preview',
+    ) as HTMLTextAreaElement;
+    expect(source.value).toContain('> [!cue] Clave\n\nDesarrollo corregido');
+    expect(modal.contentEl.querySelector(
+      '.blackboard-conversion-class-option input[type="checkbox"]',
+    )).not.toBeNull();
   });
 
   it('renders the preview through the Markdown renderer, LaTeX included', () => {

@@ -105,6 +105,41 @@ describe('ObsidianConversionWriter', () => {
     await expect(writer.write(destination, '$$x^2$$', [])).rejects.toThrow('ya fue insertado');
   });
 
+  it('adds the Cornell class only when explicitly authorized', async () => {
+    const notePath = 'Clases/Cornell.md';
+    const initial = '---\ntitle: Clase\ncssclasses: [daily, oceano]\n---\n\n# Clase';
+    const { app, contents } = fakeApp([notePath], { [notePath]: initial });
+    const writer = new ObsidianConversionWriter(app);
+    const destination = writer.planInsertion(notePath, 'Blackboard/Cornell.blackboard');
+
+    await writer.write(destination, '> [!cue] Clave\n\nDesarrollo', [], {
+      addCornellClass: true,
+      cornellMarkers: true,
+    });
+
+    const result = contents.get(notePath) ?? '';
+    expect(result).toContain('title: Clase');
+    expect(result).toContain('cssclasses: [daily, oceano, cornell-note]');
+    expect(result).toContain('> [!cue] Clave');
+  });
+
+  it('leaves front matter untouched when Cornell class authorization is absent', async () => {
+    const notePath = 'Clases/Sin autorización.md';
+    const initial = '---\ncssclasses: [daily]\n---\nTexto';
+    const { app, contents } = fakeApp([notePath], { [notePath]: initial });
+    const writer = new ObsidianConversionWriter(app);
+
+    await writer.write(
+      writer.planInsertion(notePath, 'Blackboard/Cornell.blackboard'),
+      '> [!cue] Clave\n\nDesarrollo',
+      [],
+      { cornellMarkers: true },
+    );
+
+    expect(contents.get(notePath)).toContain('cssclasses: [daily]');
+    expect(contents.get(notePath)).not.toContain('cornell-note');
+  });
+
   it('rejects a duplicate snapshot before creating any new assets', async () => {
     const notePath = 'Clases/Álgebra.md';
     const marker = '<!-- caelestia-ocr:fingerprint-assets -->';
@@ -218,5 +253,142 @@ describe('ObsidianConversionWriter', () => {
       [],
     )).rejects.toThrow('disk failure');
     expect(history.canUndo()).toBe(false);
+  });
+
+  it('rejects invalid front matter without any partial write, marker, asset or history record', async () => {
+    const notePath = 'Clases/YAML inválido.md';
+    const initial = '---\ntitle: [sin-cierre\naliases: [Uno, Dos]\n---\nTexto original';
+    const { app, vault, contents, writes } = fakeApp([notePath], { [notePath]: initial });
+    const history = new ConversionHistory(app, null, vi.fn(async () => undefined));
+    const writer = new ObsidianConversionWriter(app, history);
+    const destination = {
+      ...writer.planInsertion(notePath, 'Blackboard/Cornell.blackboard'),
+      idempotencyKey: 'invalid-yaml-fingerprint',
+    };
+
+    await expect(writer.write(destination, '> [!cue] Clave\n\nDesarrollo', [{
+      key: 'region',
+      fileName: 'region.svg',
+      mimeType: 'image/svg+xml',
+      data: '<svg/>',
+    }], {
+      addCornellClass: true,
+      cornellMarkers: true,
+    })).rejects.toThrow(/Front matter inválido.*no ha sido modificada/i);
+
+    expect(contents.get(notePath)).toBe(initial);
+    expect(contents.get(notePath)).not.toContain('caelestia-ocr:');
+    expect(vault.process).not.toHaveBeenCalled();
+    expect(vault.createFolder).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+    expect(history.canUndo()).toBe(false);
+  });
+
+  it('allows retry after the user corrects invalid YAML', async () => {
+    const notePath = 'Clases/Reintento.md';
+    const invalid = '---\ntitle: [sin-cierre\n---\nTexto';
+    const { app, contents } = fakeApp([notePath], { [notePath]: invalid });
+    const writer = new ObsidianConversionWriter(app);
+    const destination = writer.planInsertion(notePath, 'Blackboard/Cornell.blackboard');
+
+    await expect(writer.write(destination, '> [!cue] Clave\n\nDesarrollo', [], {
+      addCornellClass: true,
+      cornellMarkers: true,
+    })).rejects.toThrow('Front matter inválido');
+    expect(contents.get(notePath)).toBe(invalid);
+
+    contents.set(notePath, '---\ntitle: Clase corregida\n---\nTexto');
+    await writer.write(destination, '> [!cue] Clave\n\nDesarrollo', [], {
+      addCornellClass: true,
+      cornellMarkers: true,
+    });
+
+    expect(contents.get(notePath)).toContain('cssclasses:\n  - cornell-note');
+    expect(contents.get(notePath)).toContain('> [!cue] Clave');
+  });
+
+  it('cancels when a closed note changes after preflight without overwriting it', async () => {
+    const notePath = 'Clases/Conflicto.md';
+    const initial = '---\ntitle: Inicial\n---\nTexto';
+    const external = '---\ntitle: Cambio externo\n---\nTexto editado';
+    const { app, vault, contents } = fakeApp([notePath], { [notePath]: initial });
+    vault.read
+      .mockImplementationOnce(async () => initial)
+      .mockImplementationOnce(async () => {
+        contents.set(notePath, external);
+        return external;
+      });
+    const history = new ConversionHistory(app, null, vi.fn(async () => undefined));
+    const writer = new ObsidianConversionWriter(app, history);
+
+    await expect(writer.write(
+      writer.planInsertion(notePath, 'Blackboard/Cornell.blackboard'),
+      '> [!cue] Clave\n\nDesarrollo',
+      [],
+      { addCornellClass: true, cornellMarkers: true },
+    )).rejects.toThrow(/cambió durante la conversión/i);
+
+    expect(contents.get(notePath)).toBe(external);
+    expect(vault.process).not.toHaveBeenCalled();
+    expect(history.canUndo()).toBe(false);
+  });
+
+  it('undoes and redoes a valid Cornell insertion while retaining the authorized class', async () => {
+    const notePath = 'Clases/Undo Cornell.md';
+    const initial = '---\ntitle: Clase\n---\nTexto';
+    const { app, contents } = fakeApp([notePath], { [notePath]: initial });
+    const history = new ConversionHistory(app, null, vi.fn(async () => undefined));
+    const writer = new ObsidianConversionWriter(app, history);
+    const destination = {
+      ...writer.planInsertion(notePath, 'Blackboard/Cornell.blackboard'),
+      idempotencyKey: 'undo-cornell',
+    };
+
+    await writer.write(destination, '> [!cue] Clave\n\nDesarrollo', [], {
+      addCornellClass: true,
+      cornellMarkers: true,
+    });
+    const applied = contents.get(notePath) ?? '';
+    expect(applied).toContain('cornell-note');
+    expect(applied).toContain('Desarrollo');
+
+    await history.undo();
+    expect(contents.get(notePath)).toContain('cornell-note');
+    expect(contents.get(notePath)).not.toContain('Desarrollo');
+    await history.redo();
+    expect(contents.get(notePath)).toBe(applied);
+  });
+
+  it('commits an editor class update and insertion in one transaction', async () => {
+    const notePath = 'Clases/Editor Cornell.md';
+    const initial = '---\ntitle: Clase\n---\nTexto';
+    const { app, vault, files } = fakeApp([notePath], { [notePath]: initial });
+    let editorContent = initial;
+    const transaction = vi.fn((tx: { changes?: Array<{ text: string }> }) => {
+      editorContent = tx.changes?.[0]?.text ?? editorContent;
+    });
+    const replaceRange = vi.fn();
+    app.workspace.activeEditor = {
+      file: files.get(notePath),
+      editor: {
+        getValue: () => editorContent,
+        transaction,
+        replaceRange,
+      },
+    };
+    const writer = new ObsidianConversionWriter(app);
+
+    await writer.write(
+      writer.planInsertion(notePath, 'Blackboard/Cornell.blackboard'),
+      '> [!cue] Clave\n\nDesarrollo',
+      [],
+      { addCornellClass: true, cornellMarkers: true },
+    );
+
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(replaceRange).not.toHaveBeenCalled();
+    expect(editorContent).toContain('cssclasses:\n  - cornell-note');
+    expect(editorContent).toContain('> [!cue] Clave');
+    expect(vault.process).not.toHaveBeenCalled();
   });
 });

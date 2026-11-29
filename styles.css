@@ -411,6 +411,41 @@ button.blackboard-gt-size-dot.blackboard-gt-size-dot.blackboard-gt-size-dot {
   flex-direction: column;
   gap: 6px;
 }
+.blackboard-conversion-formats {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.blackboard-conversion-format,
+.blackboard-conversion-class-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.blackboard-conversion-format-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.blackboard-conversion-format-choices label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.blackboard-conversion-format {
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+.blackboard-conversion-format > div,
+.blackboard-conversion-class-option > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.blackboard-conversion-list-hint {
+  margin: 0 0 6px;
+}
 .blackboard-conversion-region {
   display: flex;
   flex-wrap: wrap;
@@ -431,6 +466,44 @@ button.blackboard-gt-size-dot.blackboard-gt-size-dot.blackboard-gt-size-dot {
   flex: 0 1 auto;
   max-width: 100%;
   min-width: min(140px, 100%);
+}
+.blackboard-conversion-cornell-block {
+  padding: 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+}
+.blackboard-conversion-cornell-head,
+.blackboard-conversion-cornell-controls,
+.blackboard-conversion-order {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.blackboard-conversion-cornell-head {
+  justify-content: space-between;
+}
+.blackboard-conversion-order {
+  width: auto;
+}
+.blackboard-conversion-order button {
+  min-width: 32px;
+  padding: 2px 8px;
+}
+.blackboard-conversion-cornell-controls select {
+  flex: 1 1 140px;
+  min-width: min(140px, 100%);
+}
+.blackboard-conversion-cornell-text {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
 }
 /* Editable transcription under its region row; full width so long LaTeX stays reachable. */
 .blackboard-conversion-latex {

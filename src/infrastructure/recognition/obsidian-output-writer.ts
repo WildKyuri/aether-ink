@@ -1,10 +1,26 @@
 import { App, normalizePath, TFile } from 'obsidian';
 import type { Editor } from 'obsidian';
 import type { ConversionDestination, OutputAsset } from '../../domain/recognition';
+import { ensureCornellClass } from '../../application/recognition/cornell-frontmatter';
 import type {
   ConversionHistory,
   ConversionHistoryRecord,
 } from './conversion-history';
+
+export interface ConversionWriteOptions {
+  /** Explicit user authorization to add `cornell-note` to the destination front matter. */
+  readonly addCornellClass?: boolean;
+  /** Keep history/OCR markers inside existing blocks so Cornell adds no empty grid rows. */
+  readonly cornellMarkers?: boolean;
+}
+
+function embedTrailingMarker(markdown: string, marker: string): string {
+  const lines = markdown.split('\n');
+  let last = lines.length - 1;
+  while (last >= 0 && lines[last].trim() === '') last--;
+  const insideCallout = last >= 0 && /^>/.test(lines[last]);
+  return insideCallout ? `\n> ${marker}\n` : `\n${marker}\n`;
+}
 
 function parentPath(path: string): string {
   const index = path.lastIndexOf('/');
@@ -53,9 +69,14 @@ export class ObsidianConversionWriter {
     throw new Error('No se pudo encontrar una carpeta de recursos disponible.');
   }
 
-  async write(destination: ConversionDestination, markdown: string, assets: readonly OutputAsset[]): Promise<void> {
+  async write(
+    destination: ConversionDestination,
+    markdown: string,
+    assets: readonly OutputAsset[],
+    options: ConversionWriteOptions = {},
+  ): Promise<void> {
     if (destination.mode === 'append') {
-      await this.append(destination, markdown, assets);
+      await this.append(destination, markdown, assets, options);
       return;
     }
     if (this.app.vault.getAbstractFileByPath(destination.notePath)) {
@@ -91,6 +112,7 @@ export class ObsidianConversionWriter {
     destination: ConversionDestination,
     markdown: string,
     assets: readonly OutputAsset[],
+    options: ConversionWriteOptions = {},
   ): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(destination.notePath);
     if (!(file instanceof TFile) || file.extension !== 'md') {
@@ -99,42 +121,78 @@ export class ObsidianConversionWriter {
     const clean = markdown.trim();
     if (!clean) throw new Error('El reconocimiento no contiene Markdown para insertar.');
 
+    const editor = this.editorFor(destination.notePath);
+    const preflightContent = editor ? editor.getValue() : await this.app.vault.read(file);
+    const marker = destination.idempotencyKey
+      ? `<!-- caelestia-ocr:${destination.idempotencyKey} -->`
+      : '';
+    if (marker && preflightContent.includes(marker)) {
+      throw new Error('Este resultado ya fue insertado en la nota destino.');
+    }
+
+    // Validate and prepare metadata without writing it. The class and conversion are committed
+    // together below, so invalid YAML cannot leave a partial property-only update.
+    const preparedContent = options.addCornellClass
+      ? ensureCornellClass(preflightContent)
+      : preflightContent;
+
     const historyDraft = this.history
       ? await this.history.createDraft(
         destination.notePath,
         clean,
         destination.idempotencyKey ?? '',
+        { embedMarkers: options.cornellMarkers === true },
       )
       : null;
-    const marker = destination.idempotencyKey
-      ? `<!-- caelestia-ocr:${destination.idempotencyKey} -->`
-      : '';
-    const editor = this.editorFor(destination.notePath);
     // Reject a known duplicate before creating its asset folder. The final editor/vault update
     // repeats the same check against the latest content, so a concurrent insertion is still
     // refused rather than duplicated.
-    const preflightContent = editor ? editor.getValue() : await this.app.vault.read(file);
-    if (historyDraft) this.history!.buildInsertion(preflightContent, historyDraft);
-    else this.insertion(preflightContent, clean, marker);
+    if (historyDraft) this.history!.buildInsertion(preparedContent, historyDraft);
+    else this.insertion(preparedContent, clean, marker, options.cornellMarkers === true);
 
+    // Detect a change that happened while the history draft was prepared before creating assets.
+    const latest = editor ? editor.getValue() : await this.app.vault.read(file);
+    if (latest !== preflightContent) {
+      throw new Error('La nota destino cambió durante la conversión. No se modificó la nota; revisa los cambios y vuelve a intentarlo.');
+    }
     if (assets.length > 0) await this.writeAssets(destination, assets);
 
     let operation: ConversionHistoryRecord | null = null;
     if (editor) {
       const current = editor.getValue();
+      if (current !== preflightContent) {
+        throw new Error('La nota destino cambió durante la conversión. No se modificó la nota; revisa los cambios y vuelve a intentarlo.');
+      }
+      const base = options.addCornellClass ? ensureCornellClass(current) : current;
       operation = historyDraft
-        ? this.history!.buildInsertion(current, historyDraft)
+        ? this.history!.buildInsertion(base, historyDraft)
         : null;
-      const addition = operation?.insertedText ?? this.insertion(current, clean, marker);
-      const lines = current.split('\n');
-      const line = Math.max(0, lines.length - 1);
-      editor.replaceRange(addition, { line, ch: lines[line]?.length ?? 0 });
+      const addition = operation?.insertedText ?? this.insertion(base, clean, marker, options.cornellMarkers === true);
+      if (base !== current) {
+        const lines = current.split('\n');
+        const lastLine = Math.max(0, lines.length - 1);
+        editor.transaction({
+          changes: [{
+            from: { line: 0, ch: 0 },
+            to: { line: lastLine, ch: lines[lastLine]?.length ?? 0 },
+            text: base + addition,
+          }],
+        });
+      } else {
+        const lines = current.split('\n');
+        const line = Math.max(0, lines.length - 1);
+        editor.replaceRange(addition, { line, ch: lines[line]?.length ?? 0 });
+      }
     } else {
       await this.app.vault.process(file, (current) => {
+        if (current !== preflightContent) {
+          throw new Error('La nota destino cambió durante la conversión. No se modificó la nota; revisa los cambios y vuelve a intentarlo.');
+        }
+        const base = options.addCornellClass ? ensureCornellClass(current) : current;
         operation = historyDraft
-          ? this.history!.buildInsertion(current, historyDraft)
+          ? this.history!.buildInsertion(base, historyDraft)
           : null;
-        return current + (operation?.insertedText ?? this.insertion(current, clean, marker));
+        return base + (operation?.insertedText ?? this.insertion(base, clean, marker, options.cornellMarkers === true));
       });
     }
     if (operation && this.history) await this.history.record(operation);
@@ -152,12 +210,17 @@ export class ObsidianConversionWriter {
     return found;
   }
 
-  private insertion(current: string, markdown: string, marker: string): string {
+  private insertion(
+    current: string,
+    markdown: string,
+    marker: string,
+    cornellMarkers = false,
+  ): string {
     if (marker && current.includes(marker)) {
       throw new Error('Este resultado ya fue insertado en la nota destino.');
     }
     const prefix = current.length === 0 ? '' : current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
-    const suffix = marker ? `\n\n${marker}\n` : '\n';
+    const suffix = !marker ? '\n' : cornellMarkers ? embedTrailingMarker(markdown, marker) : `\n\n${marker}\n`;
     return `${prefix}${markdown}${suffix}`;
   }
 

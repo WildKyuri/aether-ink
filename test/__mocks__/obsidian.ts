@@ -1,4 +1,10 @@
 import { vi } from 'vitest';
+import { parse } from 'yaml';
+
+/** Mirrors Obsidian's public parser closely enough to exercise strict YAML validation. */
+export function parseYaml(yaml: string): unknown {
+  return parse(yaml);
+}
 
 export class App {}
 export class TFile {

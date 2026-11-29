@@ -1,4 +1,5 @@
 import type { BlackboardFile } from './entities';
+import type { PageGuide } from './page-guide';
 
 export interface Rect {
   x: number;
@@ -29,6 +30,61 @@ export interface RecognitionSnapshot {
   readonly height: number;
   readonly contentBounds: Readonly<Rect>;
   readonly strokes: readonly SnapshotStroke[];
+  /** Page guide captured with the strokes. Hidden guides still carry Cornell geometry. */
+  readonly pageGuide?: Readonly<PageGuide>;
+  /** Cornell regions derived from `pageGuide`; null or absent for non-Cornell pages. */
+  readonly cornellGeometry?: Readonly<CornellGeometry> | null;
+}
+
+export type ConversionFormat = 'auto' | 'markdown' | 'cornell';
+export type CornellRegionKind = 'header' | 'cue' | 'notes' | 'summary' | 'margin';
+export type CornellHeadingLevel = 1 | 2 | 3 | 4;
+
+export interface CornellGeometry {
+  readonly mode: 'a4-cornell' | 'letter-cornell';
+  readonly page: Readonly<Rect>;
+  readonly inner: Readonly<Rect>;
+  readonly header: Readonly<Rect>;
+  readonly cue: Readonly<Rect>;
+  readonly notes: Readonly<Rect>;
+  readonly summary: Readonly<Rect>;
+  readonly margin: number;
+  readonly headerDividerY: number;
+  readonly summaryDividerY: number;
+  readonly cueDividerX: number;
+}
+
+export interface CornellBlock {
+  readonly id: string;
+  readonly region: CornellRegionKind;
+  readonly bounds: Readonly<Rect>;
+  readonly strokeIds: readonly string[];
+  readonly readingOrder: number;
+  readonly headingLevel?: CornellHeadingLevel;
+  /** Cue block this notes block belongs to. Null means development without a cue. */
+  readonly cueId?: string | null;
+  /** True when the block crosses a Cornell divider or sits in the margin. */
+  readonly ambiguous?: boolean;
+}
+
+export interface CornellBlockContent {
+  readonly blockId: string;
+  readonly region: CornellRegionKind;
+  readonly bounds: Readonly<Rect>;
+  readonly strokeIds: readonly string[];
+  readonly readingOrder: number;
+  readonly headingLevel?: CornellHeadingLevel;
+  readonly cueId?: string | null;
+  readonly ambiguous?: boolean;
+  readonly kind: RegionKind;
+  readonly text: string;
+  readonly confidence?: number;
+}
+
+export interface CornellDocument {
+  readonly geometry: Readonly<CornellGeometry> | null;
+  readonly blocks: readonly CornellBlockContent[];
+  readonly warnings: readonly string[];
 }
 
 /** Live surface adapter. Both getters are read on demand: a view's file is assigned after
@@ -54,6 +110,11 @@ export interface RecognitionRegion {
   readonly strokeIds: readonly string[];
   readonly kind: RegionKind;
   readonly readingOrder: number;
+  /** Cornell role when the conversion format is structured. */
+  readonly cornellRegion?: CornellRegionKind;
+  readonly headingLevel?: CornellHeadingLevel;
+  readonly cueId?: string | null;
+  readonly ambiguous?: boolean;
 }
 
 /**
@@ -170,6 +231,12 @@ export interface ConversionDraft {
   readonly markdown: string;
   readonly assets: readonly OutputAsset[];
   readonly diagnostics: ConversionDiagnostics;
+  /** Resolved output format. Absent means the legacy Markdown path. */
+  readonly format?: 'markdown' | 'cornell';
+  /** Structured blocks and geometry; present only for Cornell drafts. */
+  readonly cornell?: CornellDocument;
+  /** Callout-free rendering of the same OCR text, used when switching formats in preview. */
+  readonly plainMarkdown?: string;
 }
 
 export type ConversionStage = 'snapshot' | 'segment' | 'recognize' | 'assemble';

@@ -36,6 +36,8 @@ export interface ConversionInsertionDraft {
   readonly snapshotFingerprint: string;
   readonly contentDigest: string;
   readonly createdAt: number;
+  /** Cornell notes keep the markers inside existing blocks so they add no empty grid rows. */
+  readonly embedMarkers?: boolean;
 }
 
 function offsetToPos(text: string, offset: number): { line: number; ch: number } {
@@ -67,6 +69,29 @@ function operationId(): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+/**
+ * Cornell Notes Pro treats a standalone HTML comment as a `body` block, which adds an empty
+ * grid row with a divider segment. The markers are therefore embedded inside existing blocks:
+ * the start delimiter goes into the first cue callout, and the OCR/end delimiters continue the
+ * last block. Cue text has no length limit, unlike the title.
+ */
+function embedCornellMarkers(markdown: string, start: string, ocr: string, end: string): string {
+  const lines = markdown.split('\n');
+  const cueIndex = lines.findIndex((line) => /^>\s*\[!cue\]/i.test(line));
+  let startPlaced = false;
+  if (cueIndex >= 0) {
+    lines.splice(cueIndex + 1, 0, `> ${start}`);
+    startPlaced = true;
+  }
+  const trailing = [startPlaced ? '' : start, ocr, end].filter((marker) => marker.length > 0);
+  let last = lines.length - 1;
+  while (last >= 0 && lines[last].trim() === '') last--;
+  if (last < 0) return trailing.join('\n');
+  const insideCallout = /^>/.test(lines[last]);
+  lines.splice(last + 1, 0, ...trailing.map((marker) => insideCallout ? `> ${marker}` : marker));
+  return lines.join('\n');
 }
 
 function validRecord(value: unknown): value is ConversionHistoryRecord {
@@ -108,6 +133,7 @@ export class ConversionHistory {
     notePath: string,
     markdown: string,
     snapshotFingerprint: string,
+    options: { embedMarkers?: boolean } = {},
   ): Promise<ConversionInsertionDraft> {
     const clean = markdown.trim();
     if (!clean) throw new Error('El reconocimiento no contiene Markdown para insertar.');
@@ -121,6 +147,7 @@ export class ConversionHistory {
       snapshotFingerprint,
       contentDigest: await sha256(clean),
       createdAt: Date.now(),
+      embedMarkers: options.embedMarkers === true,
     };
   }
 
@@ -140,8 +167,9 @@ export class ConversionHistory {
           : '\n\n';
     const start = `<!-- caelestia-conversion:start:${draft.id}:${draft.contentDigest} -->`;
     const end = `<!-- caelestia-conversion:end:${draft.id} -->`;
-    const markerLine = snapshotMarker ? `\n\n${snapshotMarker}` : '';
-    const insertedText = `${prefix}${start}\n${draft.markdown}${markerLine}\n${end}\n`;
+    const insertedText = draft.embedMarkers
+      ? `${prefix}${embedCornellMarkers(draft.markdown, start, snapshotMarker, end)}\n`
+      : `${prefix}${start}\n${draft.markdown}${snapshotMarker ? `\n\n${snapshotMarker}` : ''}\n${end}\n`;
     const tombstoneText = `${prefix}<!-- caelestia-conversion:undone:${draft.id} -->\n`;
     return {
       id: draft.id,

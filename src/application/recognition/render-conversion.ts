@@ -10,8 +10,8 @@ import { assembleMarkdown } from './markdown-assembler';
 import { buildRegionAssets } from './assets';
 
 /** The engine's reading is the starting point; the user can correct it before saving. */
-export function initialClassification(document: IntermediateDocument): Map<string, RegionKind> {
-  return new Map(document.regions.map((entry) => [entry.regionId, entry.content.kind]));
+export function initialClassification(recognized: IntermediateDocument): Map<string, RegionKind> {
+  return new Map(recognized.regions.map((entry) => [entry.regionId, entry.content.kind]));
 }
 
 export function renderConversion(

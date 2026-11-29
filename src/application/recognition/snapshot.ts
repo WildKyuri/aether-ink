@@ -1,4 +1,6 @@
 import type { BlackboardFile } from '../../domain/entities';
+import type { PageGuide } from '../../domain/page-guide';
+import { buildCornellGeometry } from '../../domain/cornell-geometry';
 import type { ConversionScope, RecognitionSnapshot, Rect, SnapshotStroke } from '../../domain/recognition';
 
 function finite(value: number, fallback = 0): number {
@@ -54,6 +56,10 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function cloneGuide(guide: PageGuide | undefined): PageGuide | undefined {
+  return guide ? { ...guide, cornell: { ...guide.cornell } } : undefined;
+}
+
 function freezeSnapshot(snapshot: RecognitionSnapshot): RecognitionSnapshot {
   for (const stroke of snapshot.strokes) {
     for (const point of stroke.points) Object.freeze(point);
@@ -62,6 +68,11 @@ function freezeSnapshot(snapshot: RecognitionSnapshot): RecognitionSnapshot {
   }
   Object.freeze(snapshot.strokes);
   Object.freeze(snapshot.contentBounds);
+  if (snapshot.pageGuide) {
+    Object.freeze(snapshot.pageGuide.cornell);
+    Object.freeze(snapshot.pageGuide);
+  }
+  if (snapshot.cornellGeometry) Object.freeze(snapshot.cornellGeometry);
   return Object.freeze(snapshot);
 }
 
@@ -81,6 +92,7 @@ export async function createRecognitionSnapshot(
     timestamp: finite(stroke.timestamp),
   }));
   const fingerprint = await sha256(canonicalPayload(file, strokes));
+  const pageGuide = cloneGuide(file.pageGuide);
   return freezeSnapshot({
     scope,
     sourcePath,
@@ -90,5 +102,7 @@ export async function createRecognitionSnapshot(
     height: Math.max(1, finite(file.height, 600)),
     contentBounds: calculateBounds(strokes, file),
     strokes,
+    pageGuide,
+    cornellGeometry: buildCornellGeometry(pageGuide),
   });
 }

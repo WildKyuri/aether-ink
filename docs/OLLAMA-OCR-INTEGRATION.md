@@ -1,6 +1,6 @@
 ---
 title: Caelestia-Ink — Integración OCR con Ollama
-status: en curso
+status: candidato local
 date: 2026-11-17
 cssclasses: [daily, oceano, medium-font]
 ---
@@ -13,6 +13,15 @@ La integración funcional está implementada y cubierta por pruebas automatizada
 experimental. La primera validación interactiva detectó que la API OpenAI-compatible limitaba la
 solicitud a 4096 tokens; el transporte ya fue corregido y validado con la API nativa y contexto
 8192. Falta repetir el flujo interactivo con el build corregido.
+
+El 2026-11-28 se añadió la salida Cornell estructurada por regiones. Conserva el transporte
+`/api/chat`, `glm-ocr:q8_0`, reintentos, timeout y cancelación, pero el ensamblador local decide la
+sintaxis Cornell. El contrato y su validación están en
+[`CORNELL-OCR.md`](./CORNELL-OCR.md). La candidata no está instalada ni publicada.
+
+La gestión autorizada de `cornell-note` valida el YAML completo con `parseYaml` de Obsidian. Una
+nota inválida o modificada concurrentemente se rechaza sin escritura parcial ni entrada de
+historial; la vista previa se conserva para permitir la corrección y el reintento.
 
 | Área | Estado |
 | --- | --- |

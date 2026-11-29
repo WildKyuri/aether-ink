@@ -65,6 +65,35 @@ describe('ConversionHistory', () => {
     expect(env.vault.process).toHaveBeenCalledTimes(2);
   });
 
+  it('embeds Cornell markers without adding standalone body blocks', async () => {
+    const env = environment();
+    const history = new ConversionHistory(env.app, null, vi.fn(async () => undefined));
+    const markdown = [
+      '> [!title] Tema',
+      '',
+      '> [!cue] Clave',
+      '',
+      'Desarrollo',
+      '',
+      '> [!summary] Resumen',
+      '> Síntesis',
+    ].join('\n');
+    const draft = await history.createDraft(
+      env.file.path,
+      markdown,
+      'snapshot-cornell',
+      { embedMarkers: true },
+    );
+    const operation = history.buildInsertion(env.contents.get(env.file.path) ?? '', draft);
+
+    expect(operation.insertedText).toMatch(
+      /> \[!cue\] Clave\n> <!-- caelestia-conversion:start:/,
+    );
+    expect(operation.insertedText).toContain('> <!-- caelestia-ocr:snapshot-cornell -->');
+    expect(operation.insertedText).toContain('> <!-- caelestia-conversion:end:');
+    expect(operation.insertedText).not.toMatch(/\n<!-- caelestia-(?:ocr|conversion):/);
+  });
+
   it('uses the exact open editor and preserves unrelated later edits', async () => {
     const env = environment();
     let editorText = '# Nota';
