@@ -127,8 +127,7 @@ export default class BlackboardPlugin extends Plugin {
         if (win && win !== this.mainWindow()) this.ensureToolbar(win);
       });
       this.register(() => {
-        for (const toolbar of this.toolbars.values()) toolbar.destroy();
-        this.toolbars.clear();
+        for (const win of this.toolbars.keys()) this.removeToolbar(win);
       });
       this.routeToolbar();
     });
@@ -138,8 +137,11 @@ export default class BlackboardPlugin extends Plugin {
       this.routeToolbar();
     }));
     this.registerEvent(this.app.workspace.on('window-close', (_win, win) => {
-      this.toolbars.get(win)?.destroy();
-      this.toolbars.delete(win);
+      this.removeToolbar(win);
+      this.openingMarkdown.delete(win);
+      const timer = this.toolbarRouteTimers.get(win);
+      if (timer !== undefined) win.clearTimeout(timer);
+      this.toolbarRouteTimers.delete(win);
       this.routeToolbar();
     }));
     // Flush pending debounced saves before the app is suspended (iPad lock screen / tab
@@ -172,6 +174,7 @@ export default class BlackboardPlugin extends Plugin {
     this.register(() => {
       for (const [win, timer] of this.toolbarRouteTimers) win.clearTimeout(timer);
       this.toolbarRouteTimers.clear();
+      this.openingMarkdown.clear();
     });
     try {
       this.registerExtensions([FILE_EXTENSION], VIEW_TYPE);
@@ -203,7 +206,7 @@ export default class BlackboardPlugin extends Plugin {
       name: 'Insert drawing',
       callback: async () => {
         try {
-          await insertDrawingAtCursor(this.app, this.settings, this.createDrawingUseCase, this.repo, this.surfaceManager, this.toolManager, this.documentStore);
+          await insertDrawingAtCursor(this.app, this.settings, this.createDrawingUseCase);
         } catch {
           // Insertion is best-effort: a failure here must not surface as an error.
         }
@@ -215,7 +218,7 @@ export default class BlackboardPlugin extends Plugin {
       name: 'Insert existing drawing',
       callback: () => {
         try {
-          insertExistingDrawing(this.app, this.repo, this.settings, this.surfaceManager, this.toolManager, this.documentStore);
+          insertExistingDrawing(this.app);
         } catch {
           // Best-effort like insert-drawing: a failure here must not surface as an error.
         }
@@ -332,7 +335,7 @@ export default class BlackboardPlugin extends Plugin {
           .setIcon('pencil')
           .onClick(async () => {
             try {
-              await insertDrawingAtCursor(this.app, this.settings, this.createDrawingUseCase, this.repo, this.surfaceManager, this.toolManager, this.documentStore);
+              await insertDrawingAtCursor(this.app, this.settings, this.createDrawingUseCase);
             } catch {
               // Best-effort like the insert-drawing command.
             }
@@ -464,16 +467,18 @@ export default class BlackboardPlugin extends Plugin {
       // ignores content equal to its own last write, so the plugin's own saves don't loop.
       // The token orders concurrent reads: a slow earlier read cannot revert newer bytes.
       const path = file.path;
-      const token = this.documentStore.beginReconcile(path);
-      if (token !== null) {
-        try {
+      try {
+        // A read that overlaps a successful write may contain bytes from before it. Re-read
+        // once rather than applying those bytes or blindly discarding a genuine external edit.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const token = await this.documentStore.beginReconcile(path);
+          if (token === null) break;
           const content = await this.app.vault.read(file);
-          if (file.path === path && this.app.vault.getAbstractFileByPath(path) === file) {
-            this.documentStore.reconcile(path, content, token);
-          }
-        } catch {
-          // File may be mid-rename or unreadable this tick; the next modify event reconciles.
+          if (file.path !== path || this.app.vault.getAbstractFileByPath(path) !== file) break;
+          if (this.documentStore.reconcile(path, content, token) !== 'reread') break;
         }
+      } catch {
+        // File may be mid-rename or unreadable this tick; the next modify event reconciles.
       }
       if (this.settings.autoExportSvg) {
         try { await this.exportSvgUseCase.execute(file.path, this.settings.svgExportPath); } catch {
@@ -577,9 +582,9 @@ export default class BlackboardPlugin extends Plugin {
       ? this.app.workspace.containerEl
       : (win.document.querySelector<HTMLElement>('.workspace') ?? win.document.body);
     const toolbar = new GlobalToolbar(host, this.surfaceManager, () => {
-      void insertDrawingAtCursor(this.app, this.settings, this.createDrawingUseCase, this.repo, this.surfaceManager, this.toolManager, this.documentStore);
+      void insertDrawingAtCursor(this.app, this.settings, this.createDrawingUseCase);
     }, () => {
-      insertExistingDrawing(this.app, this.repo, this.settings, this.surfaceManager, this.toolManager, this.documentStore);
+      insertExistingDrawing(this.app);
     }, this.settings, (position) => {
       this.settings.toolbarPosition = position;
       void this.saveSettings();
@@ -589,7 +594,18 @@ export default class BlackboardPlugin extends Plugin {
       void this.conversionController.start(surface, 'selection');
     });
     this.toolbars.set(win, toolbar);
+    win.addEventListener('focus', this.onWindowFocus);
     return toolbar;
+  }
+
+  private readonly onWindowFocus = (event: FocusEvent): void => {
+    this.routeToolbar(undefined, event.currentTarget as Window);
+  };
+
+  private removeToolbar(win: Window): void {
+    win.removeEventListener('focus', this.onWindowFocus);
+    this.toolbars.get(win)?.destroy();
+    this.toolbars.delete(win);
   }
 
   /** Window that owns a leaf, read from its container element. */
@@ -629,29 +645,17 @@ export default class BlackboardPlugin extends Plugin {
     const read = (leaf: WorkspaceLeaf | null): { contentEl: HTMLElement; viewType: string } | null => {
       if (!leaf) return null;
       const view = leaf.view as unknown as
-        | { contentEl?: HTMLElement; getViewType?: () => string }
+        | { contentEl?: HTMLElement; file?: TFile | null; getViewType?: () => string }
         | undefined;
       const contentEl = view?.contentEl;
-      if (!contentEl || !contentEl.isConnected) return null;
+      if (!contentEl || !contentEl.isConnected || contentEl.closest('[hidden]')) return null;
       if (contentEl.ownerDocument?.defaultView !== win) return null;
+      const opening = this.openingMarkdown.get(win);
+      if (opening?.leaf === leaf && view.file?.path !== opening.path) return null;
+      this.openingMarkdown.delete(win);
       return { contentEl, viewType: view?.getViewType?.() ?? '' };
     };
-    const direct = read(preferred);
-    if (direct) return direct;
-
-    let found: { contentEl: HTMLElement; viewType: string } | null = null;
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      if (found) return;
-      const view = leaf.view as unknown as
-        | { contentEl?: HTMLElement; containerEl?: HTMLElement; getViewType?: () => string }
-        | undefined;
-      const contentEl = view?.contentEl;
-      if (!contentEl || contentEl.ownerDocument?.defaultView !== win) return;
-      const leafEl = view?.containerEl?.closest('.workspace-leaf') ?? view?.containerEl;
-      if (!leafEl?.classList.contains('mod-active')) return;
-      found = { contentEl, viewType: view?.getViewType?.() ?? '' };
-    });
-    return found;
+    return read(preferred);
   }
 
   private repositionToolbars(): void {
@@ -676,14 +680,18 @@ export default class BlackboardPlugin extends Plugin {
    * briefly re-routing to the outgoing Blackboard view. The deferred verification remains the
    * authority after Obsidian commits the replacement (and restores binding on the return trip).
    */
+  private readonly openingMarkdown = new Map<Window, { leaf: WorkspaceLeaf | null; path: string }>();
+
   private routeToolbarAfterFileOpen(file: TFile | null): void {
     const win = activeWindow ?? this.mainWindow();
     if (file?.extension === 'md') {
+      this.openingMarkdown.set(win, { leaf: this.activeLeafInWindow(win), path: file.path });
       const toolbar = this.toolbars.get(win);
       toolbar?.setSurfaceBindingEnabled(false);
       toolbar?.setHost(null);
       toolbar?.refreshBinding();
     } else {
+      this.openingMarkdown.delete(win);
       this.routeToolbar();
     }
     this.scheduleToolbarRoute(win);
@@ -709,23 +717,27 @@ export default class BlackboardPlugin extends Plugin {
    * driven by the focused window; every other toolbar falls back to the drawing in its
    * own document (SurfaceManager.surfaceForDocument).
    */
-  private routeToolbar(leaf?: WorkspaceLeaf | null): void {
+  private routeToolbar(leaf?: WorkspaceLeaf | null, windowHint?: Window): void {
     const started = performanceDiagnostics.begin();
     performanceDiagnostics.count('toolbar.route.calls');
-    const focusWin = leaf?.view?.containerEl?.ownerDocument?.defaultView
+    const focusWin = windowHint ?? leaf?.view?.containerEl?.ownerDocument?.defaultView
       ?? activeWindow
       ?? this.mainWindow();
 
+    let focusedView: HTMLElement | null = null;
     for (const [win, toolbar] of this.toolbars) {
       const info = this.activeViewInWindow(win);
-      toolbar.setSurfaceBindingEnabled(info?.viewType !== 'markdown');
+      if (win === focusWin) focusedView = info?.contentEl ?? null;
+      toolbar.setView?.(info?.contentEl ?? null);
+      toolbar.setSurfaceBindingEnabled(!!info && info.viewType !== 'markdown');
       // Persistent pill: only Canvas hosts the collapsed no-surface pill (issue #9). Set the
       // host before activating so the no-surface fallback anchors correctly.
       toolbar.setHost(info && isPillHostViewType(info.viewType) ? info.contentEl : null);
     }
 
-    const focused = this.activeViewInWindow(focusWin);
-    this.surfaceManager.activateForView(focused?.contentEl ?? null);
+    this.surfaceManager.activateForView(this.toolbars.has(focusWin)
+      ? focusedView
+      : this.activeViewInWindow(focusWin)?.contentEl ?? null);
     // The active surface can stay the same while the visible view changes (a drawing tab left
     // open behind a note, a same-leaf view replacement). Re-resolve every toolbar so none
     // stays bound to a drawing that is no longer on screen.

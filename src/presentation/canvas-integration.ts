@@ -12,6 +12,8 @@ import { performanceDiagnostics } from '../application/performance-diagnostics';
 // characters, and the capital V in CanvasViewLike perturbs the release bundle's mangling.
 import type { CanvasViewLike as CanvasHostLike } from '../types/obsidian-internals';
 
+const refreshCanvas = new WeakMap<App, () => void>();
+
 /**
  * The insert-drawing commands target a Markdown/Canvas host that can receive an embed. When the
  * standalone Blackboard view is active there is no such host, so the commands show a notice and
@@ -36,11 +38,6 @@ export async function embedDrawingIntoHost(
   app: App,
   name: string,
   file: TFile | null,
-  repo: IDrawingRepository,
-  settings: PluginSettings,
-  surfaceManager?: SurfaceManager,
-  toolManager?: ToolManager,
-  store?: DocumentStore,
 ): Promise<void> {
   const activeView = app.workspace.getActiveViewOfType(MarkdownView);
   if (activeView) {
@@ -69,9 +66,7 @@ export async function embedDrawingIntoHost(
         size: { width: 400, height: 300 },
         file,
       });
-      window.setTimeout(() => patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store), 200);
-      window.setTimeout(() => patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store), 500);
-      window.setTimeout(() => patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store), 1000);
+      refreshCanvas.get(app)?.();
     }
     return;
   }
@@ -81,7 +76,7 @@ export async function embedDrawingIntoHost(
   if (file instanceof TFile) await app.workspace.getLeaf(false).openFile(file);
 }
 
-export async function insertDrawingAtCursor(app: App, settings: PluginSettings, createDrawing: CreateDrawingUseCase, repo: IDrawingRepository, surfaceManager?: SurfaceManager, toolManager?: ToolManager, store?: DocumentStore): Promise<void> {
+export async function insertDrawingAtCursor(app: App, settings: PluginSettings, createDrawing: CreateDrawingUseCase): Promise<void> {
   if (isBlackboardViewActive(app)) {
     new Notice('Open a Markdown or canvas note to insert a drawing.');
     return;
@@ -89,7 +84,7 @@ export async function insertDrawingAtCursor(app: App, settings: PluginSettings, 
   const path = await createDrawing.execute(settings, 'fixed');
   const name = path.split('/').pop() || path;
   const created = app.vault.getAbstractFileByPath(path);
-  await embedDrawingIntoHost(app, name, created instanceof TFile ? created : null, repo, settings, surfaceManager, toolManager, store);
+  await embedDrawingIntoHost(app, name, created instanceof TFile ? created : null);
 }
 
 /** Suggester listing every `.blackboard` file in the vault; selecting one runs `onChoose`. */
@@ -110,13 +105,13 @@ export class BlackboardFileSuggestModal extends FuzzySuggestModal<TFile> {
 }
 
 /** Open the file picker and embed the chosen existing drawing into the active host. */
-export function insertExistingDrawing(app: App, repo: IDrawingRepository, settings: PluginSettings, surfaceManager?: SurfaceManager, toolManager?: ToolManager, store?: DocumentStore): void {
+export function insertExistingDrawing(app: App): void {
   if (isBlackboardViewActive(app)) {
     new Notice('Open a Markdown or canvas note to insert a drawing.');
     return;
   }
   new BlackboardFileSuggestModal(app, (file) => {
-    void embedDrawingIntoHost(app, file.name, file, repo, settings, surfaceManager, toolManager, store);
+    void embedDrawingIntoHost(app, file.name, file);
   }).open();
 }
 
@@ -125,36 +120,11 @@ export function insertExistingDrawing(app: App, repo: IDrawingRepository, settin
 // parse, first render) stalls the Canvas for 100+ ms. Spread out, each frame stays short and
 // every node is still drawable within a few frames of appearing.
 const MOUNTS_PER_FRAME = 2;
-const mountQueue = new Map<HTMLElement, () => void>();
-let drainScheduled = false;
 
-function drainMountQueue(): void {
-  drainScheduled = false;
-  performanceDiagnostics.count('canvas.mountQueue.drains');
-  let n = 0;
-  for (const [contentEl, mount] of Array.from(mountQueue)) {
-    mountQueue.delete(contentEl);
-    // Still attached and not mounted by someone else meanwhile.
-    if (!contentEl.isConnected || contentEl.dataset.bbMounted === 'true') continue;
-    mount();
-    if (++n >= MOUNTS_PER_FRAME) break;
-  }
-  performanceDiagnostics.gauge('canvas.mountQueue.size', mountQueue.size);
-  if (mountQueue.size > 0) scheduleDrain();
-}
-
-function scheduleDrain(): void {
-  if (drainScheduled) return;
-  drainScheduled = true;
-  window.requestAnimationFrame(drainMountQueue);
-}
-
-function patchCanvasFileNodes(repo: IDrawingRepository, app: App, settings: PluginSettings, surfaceManager?: SurfaceManager, toolManager?: ToolManager, store?: DocumentStore): void {
+function patchCanvasFileNodes(view: CanvasHostLike, enqueue: (el: HTMLElement, mount: () => void) => void,
+  mountDrawing: (el: HTMLElement, path: string) => void): void {
   const started = performanceDiagnostics.begin();
   performanceDiagnostics.count('canvas.patch.calls');
-  const leaf = app.workspace.getMostRecentLeaf();
-  if (!leaf) return;
-  const view = leaf?.view as CanvasHostLike | undefined;
   if (!view?.canvas) return;
   releaseDetachedEmbeds();
 
@@ -178,10 +148,9 @@ function patchCanvasFileNodes(repo: IDrawingRepository, app: App, settings: Plug
     // present, skip: mounting a second engine would paint the in-progress stroke twice.
     if (contentEl.querySelector('.blackboard-static')) continue;
 
-    if (mountQueue.has(contentEl)) continue;
     const path = node.file.path;
-    mountQueue.set(contentEl, () => {
-      void mountBlackboardEmbed(repo, contentEl, path, settings, surfaceManager, toolManager, store);
+    enqueue(contentEl, () => {
+      if (node.contentEl === contentEl && node.file?.path === path) mountDrawing(contentEl, path);
     });
     queued++;
     // No automatic content-driven node sizing: a drawing must only ever resize when
@@ -189,24 +158,82 @@ function patchCanvasFileNodes(repo: IDrawingRepository, app: App, settings: Plug
     // larger as you drew near an edge.
   }
   if (queued > 0) performanceDiagnostics.count('canvas.nodes.queued', queued);
-  performanceDiagnostics.gauge('canvas.mountQueue.size', mountQueue.size);
   performanceDiagnostics.end('canvas.patch.duration', started);
-  if (mountQueue.size > 0) scheduleDrain();
 }
 
 export function patchCanvas(app: App, plugin: Plugin, settings: PluginSettings, repo: IDrawingRepository, createDrawing: CreateDrawingUseCase, surfaceManager?: SurfaceManager, toolManager?: ToolManager, store?: DocumentStore): void {
-  plugin.registerEvent(app.workspace.on('layout-change', () => {
-    performanceDiagnostics.count('workspace.layout-change.canvas');
-    const leaf = app.workspace.getMostRecentLeaf();
-    if (!leaf) return;
-    const view = leaf.view as CanvasHostLike;
-    if (!view?.canvas?.cardMenuEl) return;
+  const mountQueue = new Map<HTMLElement, () => void>();
+  const frames = new Map<Window, number>();
+  const owner = (el: HTMLElement) => el.ownerDocument.defaultView ?? window;
+  const schedule = (win: Window) => {
+    if (frames.has(win)) return;
+    frames.set(win, win.requestAnimationFrame(() => {
+      frames.delete(win);
+      performanceDiagnostics.count('canvas.mountQueue.drains');
+      let mounted = 0;
+      for (const [el, mount] of mountQueue) {
+        if (owner(el) !== win) continue;
+        mountQueue.delete(el);
+        if (!el.isConnected || el.checkVisibility?.() === false ||
+            el.dataset.bbMounted === 'true' || el.querySelector('.blackboard-static')) continue;
+        mount();
+        if (++mounted >= MOUNTS_PER_FRAME) break;
+      }
+      performanceDiagnostics.gauge('canvas.mountQueue.size', mountQueue.size);
+      for (const el of mountQueue.keys()) {
+        if (owner(el) === win) { schedule(win); break; }
+      }
+    }));
+  };
+  const enqueue = (el: HTMLElement, mount: () => void) => {
+    mountQueue.set(el, mount);
+    performanceDiagnostics.gauge('canvas.mountQueue.size', mountQueue.size);
+    schedule(owner(el));
+  };
+  const clearQueue = (win?: Window) => {
+    for (const [ownerWindow, id] of frames) {
+      if (win && win !== ownerWindow) continue;
+      ownerWindow.cancelAnimationFrame(id);
+      frames.delete(ownerWindow);
+    }
+    for (const el of mountQueue.keys()) {
+      if (!win || owner(el) === win) mountQueue.delete(el);
+    }
+    performanceDiagnostics.gauge('canvas.mountQueue.size', mountQueue.size);
+  };
+  let observed: HTMLElement | null = null;
+  const observer = new MutationObserver(() => {
+    performanceDiagnostics.count('canvas.mutations');
+    refresh();
+  });
+  function refresh(): void {
+    const view = app.workspace.getMostRecentLeaf()?.view as CanvasHostLike | undefined;
+    const host = view?.canvas ? view.contentEl ?? null : null;
+    if (host !== observed) {
+      observer.disconnect();
+      observed = host;
+      if (host) observer.observe(host, { childList: true, subtree: true });
+    }
+    if (!view?.canvas) return;
     // The card-menu pencil button was removed: the floating toolbar's new/insert
     // buttons are the only on-screen entry points. Older versions added
     // #blackboard-add-drawing here, so remove any survivor and reloads heal the menu.
-    view.canvas.cardMenuEl.querySelector('#blackboard-add-drawing')?.remove();
-
-    patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store);
+    view.canvas.cardMenuEl?.querySelector('#blackboard-add-drawing')?.remove();
+    patchCanvasFileNodes(view, enqueue, (el, path) => {
+      void mountBlackboardEmbed(repo, el, path, settings, surfaceManager, toolManager, store);
+    });
+  }
+  refreshCanvas.set(app, refresh);
+  plugin.registerEvent(app.workspace.on('layout-change', () => {
+    performanceDiagnostics.count('workspace.layout-change.canvas');
+    refresh();
+  }));
+  plugin.registerEvent(app.workspace.on('window-close', (_window, win) => {
+    clearQueue(win);
+    if (observed && owner(observed) === win) {
+      observer.disconnect();
+      observed = null;
+    }
   }));
 
   // Tab switches fire this event once per pane change. Without coalescing, switching five tabs
@@ -219,31 +246,17 @@ export function patchCanvas(app: App, plugin: Plugin, settings: PluginSettings, 
     leafChangeTimer = window.setTimeout(() => {
       leafChangeTimer = null;
       performanceDiagnostics.gauge('canvas.leafChangeTimers.pending', 0);
-      patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store);
+      refresh();
     }, 200);
     performanceDiagnostics.gauge('canvas.leafChangeTimers.pending', 1);
   }));
+  const initialTimer = window.setTimeout(refresh, 500);
   plugin.register(() => {
     if (leafChangeTimer !== null) window.clearTimeout(leafChangeTimer);
     leafChangeTimer = null;
+    window.clearTimeout(initialTimer);
+    observer.disconnect();
+    clearQueue();
+    if (refreshCanvas.get(app) === refresh) refreshCanvas.delete(app);
   });
-
-  const observer = new MutationObserver(() => {
-    performanceDiagnostics.count('canvas.mutations');
-    patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store);
-  });
-  plugin.registerEvent(app.workspace.on('layout-change', () => {
-    const leaf = app.workspace.getMostRecentLeaf();
-    if (!leaf) return;
-    const view = leaf.view as CanvasHostLike;
-    if (!view?.canvas) return;
-    const el = view.contentEl;
-    if (el && !el.dataset.bbCanvasObserved) {
-      el.dataset.bbCanvasObserved = 'true';
-      observer.observe(el, { childList: true, subtree: true });
-    }
-  }));
-  plugin.register(() => observer.disconnect());
-
-  window.setTimeout(() => patchCanvasFileNodes(repo, app, settings, surfaceManager, toolManager, store), 500);
 }

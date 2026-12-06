@@ -468,11 +468,20 @@ export class GlobalToolbar {
    * drawing inside its own active view, so a popout keeps its toolbar while the main window
    * shows a note, and no toolbar survives after the drawing's view is replaced.
    */
+  private routedView: HTMLElement | null | undefined;
+
+  setView(content: HTMLElement | null): void {
+    this.routedView = content;
+  }
+
   private localSurface(
     s: DrawingSurface | null,
     el: HTMLElement | null,
   ): { surface: DrawingSurface; el: HTMLElement } | null {
     if (!this.surfaceBindingEnabled) return null;
+    if (this.routedView !== undefined) {
+      return this.routedView ? this.manager.surfaceForView(this.routedView) : null;
+    }
     if (s && el && el.ownerDocument === this.doc) {
       const activeView = this.manager.resolveActiveView(this.doc);
       // No workspace DOM yet (startup/tests): trust the manager's active surface.

@@ -143,6 +143,41 @@ describe('BlackboardPlugin', () => {
   });
 
   describe('onload', () => {
+    it.each(['disabled', 'ollama'] as const)('does not load recognition on startup or navigation (%s)', async (recognitionEngine) => {
+      const plugin = createPlugin();
+      plugin.loadData = vi.fn().mockResolvedValue({ recognitionEngine, ollamaBaseUrl: 'http://127.0.0.1:1' });
+      const load = vi.spyOn(plugin as any, 'loadRecognitionUseCase');
+      await plugin.onload();
+      const route = plugin.app.workspace.on.mock.calls.find(([event]: [string]) => event === 'active-leaf-change')![1];
+      route(null);
+      expect(load).not.toHaveBeenCalled();
+    });
+
+    it('does not rebind the outgoing Blackboard while a new Markdown file is still loading', async () => {
+      vi.useFakeTimers();
+      const previous = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+      try {
+        const plugin = createPlugin();
+        const content = previous.createDiv({ cls: 'view-content' });
+        const board = Object.assign(new TFile(), { path: 'Previous.blackboard', extension: 'blackboard' });
+        const note = Object.assign(new TFile(), { path: 'Nueva.md', extension: 'md' });
+        const leaf = { view: { file: board, containerEl: previous, contentEl: content, getViewType: () => 'blackboard-view' } };
+        plugin.app.workspace.containerEl = document.body;
+        plugin.app.workspace.activeLeaf = leaf;
+        const toolbar = { setHost: vi.fn(), setSurfaceBindingEnabled: vi.fn(), refreshBinding: vi.fn(), setView: vi.fn() };
+        (plugin as any).toolbars.set(window, toolbar);
+        plugin.surfaceManager.register({} as any, content.createDiv());
+        (plugin as any).routeToolbarAfterFileOpen(note);
+        await vi.runAllTimersAsync();
+        (plugin as any).routeToolbar();
+        expect(toolbar.setSurfaceBindingEnabled).toHaveBeenLastCalledWith(false);
+        expect(plugin.surfaceManager.getActive()).toBeNull();
+      } finally {
+        previous.remove();
+        vi.useRealTimers();
+      }
+    });
+
     it('re-routes after a same-leaf Markdown transition commits', async () => {
       vi.useFakeTimers();
       try {
@@ -526,6 +561,17 @@ describe('BlackboardPlugin', () => {
 
       const modifyHandler = plugin.app.vault.on.mock.calls.find((c: any) => c[0] === 'modify')![1];
       const tfile = Object.assign(new TFile(), { path: 'Draw.blackboard', extension: 'blackboard' });
+      // An unopened board gets its latest bytes on load; the event should not read it now.
+      await modifyHandler(tfile);
+      expect(plugin.app.vault.read).not.toHaveBeenCalled();
+      await plugin.documentStore.acquire(tfile.path, {
+        load: async () => ({
+          file: { version: 3, width: 800, height: 600, strokes: [], background: { color: 'transparent' } },
+          warnings: [],
+          readonly: false,
+        }),
+      } as any);
+      plugin.app.vault.getAbstractFileByPath.mockReturnValue(tfile);
       await modifyHandler(tfile);
 
       expect(plugin.app.vault.read).toHaveBeenCalledWith(tfile);
@@ -594,24 +640,26 @@ describe('BlackboardPlugin', () => {
       await expect(insertCmd.callback()).resolves.not.toThrow();
     });
 
-    it('insert-drawing command passes the shared DocumentStore (inserted node reads live doc, not stale disk)', async () => {
+    it('insert-drawing command uses the workspace whose Canvas observer has the shared store', async () => {
       const plugin = createPlugin();
       await plugin.onload();
       const commands = (plugin.addCommand as any).mock.calls.map((c: any) => c[0]);
       await commands.find((c: any) => c.id === 'insert-drawing').callback();
-      // insertDrawingAtCursor(app, settings, createDrawing, repo, surfaceManager, toolManager, store)
       const args = (insertDrawingAtCursor as any).mock.calls.at(-1);
-      expect(args[6]).toBe(plugin.documentStore);
+      const canvasArgs = (patchCanvas as any).mock.calls.at(-1);
+      expect(args[0]).toBe(canvasArgs[0]);
+      expect(canvasArgs[7]).toBe(plugin.documentStore);
     });
 
-    it('insert-existing-drawing command passes the shared DocumentStore', async () => {
+    it('insert-existing-drawing uses the workspace whose Canvas observer has the shared store', async () => {
       const plugin = createPlugin();
       await plugin.onload();
       const commands = (plugin.addCommand as any).mock.calls.map((c: any) => c[0]);
       commands.find((c: any) => c.id === 'insert-existing-drawing').callback();
-      // insertExistingDrawing(app, repo, settings, surfaceManager, toolManager, store)
       const args = (insertExistingDrawing as any).mock.calls.at(-1);
-      expect(args[5]).toBe(plugin.documentStore);
+      const canvasArgs = (patchCanvas as any).mock.calls.at(-1);
+      expect(args[0]).toBe(canvasArgs[0]);
+      expect(canvasArgs[7]).toBe(plugin.documentStore);
     });
 
     it('vault modify handler handles a .blackboard file without throwing', async () => {

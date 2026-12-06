@@ -73,6 +73,7 @@ interface Entry {
   lastVerifiedContent: string | null;
   lastCheckpointAt: number;
   lastReconcileToken: number;
+  lastWriteToken: number;
 }
 
 export interface DocumentStoreOptions {
@@ -213,6 +214,9 @@ export class DocumentStore {
       }
     }
 
+    if ((this.invalidationVersion.get(path) ?? 0) !== version) {
+      throw new Error(`Document removed while loading: ${path}`);
+    }
     const entry: Entry = {
       path,
       file,
@@ -239,6 +243,7 @@ export class DocumentStore {
       lastVerifiedContent: loaded.content ?? null,
       lastCheckpointAt: 0,
       lastReconcileToken: this.reconcileToken,
+      lastWriteToken: 0,
     };
     this.entries.set(path, entry);
     performanceDiagnostics.gauge('documents.open', this.entries.size);
@@ -251,7 +256,11 @@ export class DocumentStore {
    * any result whose token is older than the last applied one, so two `modify` events whose
    * reads finish out of order cannot revert the document to older bytes.
    */
-  beginReconcile(path: string): number | null {
+  async beginReconcile(path: string): Promise<number | null> {
+    const pending = this.pendingLoads.get(path);
+    if (pending) {
+      try { await pending; } catch { return null; }
+    }
     const entry = this.entries.get(path);
     if (!entry) return null;
     this.reconcileToken = Math.max(entry.lastReconcileToken, this.reconcileToken) + 1;
@@ -263,11 +272,13 @@ export class DocumentStore {
    * own writes. `token` orders concurrent reads: a slow read that started earlier can never
    * overwrite a newer accepted revision.
    */
-  reconcile(path: string, diskContent: string, token?: number): void {
+  reconcile(path: string, diskContent: string, token?: number): 'reread' | void {
     const entry = this.entries.get(path);
     if (!entry) return;
     if (token !== undefined) {
       if (token <= entry.lastReconcileToken) return;
+      if (token <= entry.lastWriteToken && diskContent !== entry.lastVerifiedContent &&
+          diskContent !== entry.pendingContent) return 'reread';
       entry.lastReconcileToken = token;
     }
     if (diskContent === entry.lastVerifiedContent || diskContent === entry.pendingContent) return;
@@ -491,11 +502,12 @@ export class DocumentStore {
                 await this.recovery.remove(path);
                 break;
               }
-            } catch (error) {
+              if (conflictAtStart) entry.checkpointRevision = revision;
+      } catch (error) {
               // A failed snapshot must never block the real write.
               this.emit({ kind: conflictAtStart ? 'save-failed' : 'recovery', path, error });
-            }
-          }
+      }
+    }
           if (entry.path !== path || (entry.conflicted && !conflictAtStart)) {
             entry.dirty = true;
             continue;
@@ -513,6 +525,7 @@ export class DocumentStore {
           }
           if (checkpoint) entry.lastCheckpointAt = this.now();
           entry.lastVerifiedContent = content;
+          entry.lastWriteToken = this.reconcileToken;
           entry.persistedRevision = revision;
           if (checkpoint) entry.checkpointRevision = revision;
           entry.retryCount = 0;

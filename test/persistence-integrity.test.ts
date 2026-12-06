@@ -289,6 +289,21 @@ describe('DocumentStore persistence integrity', () => {
     await store.flushAll();
   });
 
+  it('asks for a fresh read when a delayed event spans a write, but accepts a genuine external rollback', async () => {
+    const initial = file([stroke('original')]);
+    const repo = mockRepo(initial);
+    const store = new DocumentStore({ saveDelayMs: 10_000 });
+    const path = 'Delayed.blackboard';
+    const handle = await store.acquire(path, repo);
+    handle.commit(file([stroke('new')]));
+    const token = (await store.beginReconcile(path))!;
+    await store.flushAll();
+    expect(store.reconcile(path, serialize(initial), token)).toBe('reread');
+    expect(ids(handle)).toEqual(['new']);
+    store.reconcile(path, serialize(initial), (await store.beginReconcile(path))!);
+    expect(ids(handle)).toEqual(['original']);
+  });
+
   it('checkpoints a real conflict without writing over disk, even after closing and reopening', async () => {
     const recovery = new RecoveryStore(memoryAdapter() as any, 'recovery');
     const repo = mockRepo(file([stroke('disk')]));
