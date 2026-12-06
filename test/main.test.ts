@@ -326,6 +326,60 @@ describe('BlackboardPlugin', () => {
       }
     });
 
+    it.each(['directly to A', 'through B then A'])(
+      'rebinds the toolbar after native new-note navigation %s without requiring file-open on return',
+      async (route) => {
+        vi.useFakeTimers();
+        const app = toolbarWorkspace();
+        try {
+          const boardA = app.createLeaf('blackboard-view', 'Blackboard/A.blackboard');
+          const a = app.mount(boardA.view);
+          const boardB = app.createLeaf('blackboard-view', 'Blackboard/B.blackboard');
+          const b = app.mount(boardB.view);
+          app.workspace.activeLeaf = boardA;
+          await app.plugin.onload();
+          const root = app.host.querySelector<HTMLElement>('.blackboard-global-toolbar')!;
+          const pen = root.querySelector<HTMLButtonElement>('[data-tool="pen"]')!;
+          expect(root.style.display).toBe('');
+
+          const note = app.createLeaf('markdown', 'Untitled.md');
+          // The native creation has signaled the file, but the new tab is still mounting.
+          app.emit('file-open', note.view.file);
+          expect(root.style.display).toBe('none');
+          app.emit('layout-change');
+          expect(pen.disabled).toBe(true);
+          boardA.view.containerEl.hidden = true;
+          app.workspace.activeLeaf = note;
+          Object.assign(note.view, { file: null }); // The view is already Markdown before its file state settles.
+          app.emit('active-leaf-change', note);
+          app.emit('layout-change');
+          expect(root.style.display).toBe('none');
+
+          if (route === 'through B then A') {
+            app.workspace.activeLeaf = boardB;
+            app.emit('active-leaf-change', boardB);
+            app.emit('file-open', boardB.view.file);
+            app.emit('layout-change');
+            expect(root.style.display).toBe('');
+            pen.click();
+            expect(b.surface.setTool).toHaveBeenCalledExactlyOnceWith('pen');
+          }
+          app.workspace.activeLeaf = boardA; // A is the same mounted surface as before.
+          app.emit('active-leaf-change', boardA);
+          boardA.view.containerEl.hidden = false;
+          app.emit('layout-change');
+          await vi.runAllTimersAsync();
+          expect(root.style.display).toBe('');
+          pen.click();
+          expect(a.surface.setTool).toHaveBeenCalledExactlyOnceWith('pen');
+          expect(b.surface.setTool).toHaveBeenCalledTimes(route === 'through B then A' ? 1 : 0);
+        } finally {
+          app.dispose();
+          vi.useRealTimers();
+        }
+      },
+    );
+
     it('re-routes after a same-leaf Markdown transition commits', async () => {
       vi.useFakeTimers();
       try {

@@ -65,7 +65,7 @@ export default class BlackboardPlugin extends Plugin {
   // necessarily committed its new content/view type. Keep one deferred verification per
   // window so Markdown's disabled-toolbar state cannot remain stuck after returning to a board.
   private toolbarRouteTimers = new Map<Window, number>();
-  private readonly pendingToolbarMarkdown = new Map<Window, TFile>();
+  private readonly pendingToolbarMarkdown = new Map<Window, WorkspaceLeaf['view']>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -627,15 +627,15 @@ export default class BlackboardPlugin extends Plugin {
   /** Content element and view type of the active leaf inside a given window. */
   private activeViewInWindow(win: Window, leafHint?: WorkspaceLeaf | null): { contentEl: HTMLElement; viewType: string } | null {
     const leaf = leafHint && this.leafWindow(leafHint) === win ? leafHint : this.activeLeafInWindow(win);
-    const view = leaf?.view as { contentEl?: HTMLElement; getViewType?: () => string; file?: TFile | null } | undefined;
-    const contentEl = view?.contentEl;
-    if (!contentEl?.isConnected || contentEl.ownerDocument.defaultView !== win || contentEl.closest('[hidden]')) return null;
+    const view = leaf?.view;
     const viewType = view?.getViewType?.() ?? '';
-    const pending = this.pendingToolbarMarkdown.get(win);
-    if (pending !== undefined) {
-      if (viewType !== 'markdown' || view?.file?.path !== pending.path) return null;
+    const outgoing = this.pendingToolbarMarkdown.get(win);
+    if (outgoing && view) {
+      if (view === outgoing && viewType !== 'markdown') return null;
       this.pendingToolbarMarkdown.delete(win);
     }
+    const contentEl = view && 'contentEl' in view ? view.contentEl as HTMLElement : undefined;
+    if (!contentEl?.isConnected || contentEl.ownerDocument.defaultView !== win || contentEl.closest('[hidden]')) return null;
     return { contentEl, viewType };
   }
 
@@ -659,11 +659,12 @@ export default class BlackboardPlugin extends Plugin {
    * `file-open` can run before a same-leaf replacement exposes its new view type. When the
    * incoming file is Markdown, hide that window's controls from the event intent instead of
    * briefly re-routing to the outgoing Blackboard view. Keep the intent across layout and
-   * deferred events until that Markdown file is visible or a different file opens.
+   * deferred events only while the outgoing view instance is still active.
    */
   private routeToolbarAfterFileOpen(file: TFile | null): void {
     const win = activeWindow ?? this.mainWindow();
-    if (file?.extension === 'md') this.pendingToolbarMarkdown.set(win, file);
+    const view = file?.extension === 'md' ? this.activeLeafInWindow(win)?.view : undefined;
+    if (view && view.getViewType?.() !== 'markdown') this.pendingToolbarMarkdown.set(win, view);
     else this.pendingToolbarMarkdown.delete(win);
     this.routeToolbar();
     this.scheduleToolbarRoute(win);
