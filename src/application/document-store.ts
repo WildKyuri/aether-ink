@@ -1,5 +1,6 @@
 import type { BlackboardFile, Stroke } from '../domain/entities';
 import type { IDrawingRepository } from '../domain/ports';
+import { DrawingConflictError } from '../domain/ports';
 import { serialize, deserialize } from './file-format';
 import { performanceDiagnostics } from './performance-diagnostics';
 import type { RecoveryStore } from './persistence/recovery-store';
@@ -50,13 +51,13 @@ interface Entry {
   file: BlackboardFile;
   subscribers: Map<symbol, () => void>;
   refCount: number;
-  /** Serialized contents this store wrote to disk (or accepted as an external edit). */
-  seen: Set<string>;
+  pendingContent: string | null;
   repo: IDrawingRepository;
   revision: number;
   persistedRevision: number;
   checkpointRevision: number;
   dirty: boolean;
+  conflicted: boolean;
   writing: boolean;
   failed: boolean;
   retryCount: number;
@@ -83,9 +84,6 @@ export interface DocumentStoreOptions {
   onEvent?: (event: PersistenceEvent) => void;
 }
 
-/** How many recent writes to remember. Far more than the disk writes that can be in flight
- * at once, so a delayed echo is still recognized, and the set stays bounded. */
-const SEEN_LIMIT = 32;
 const MAX_RETRIES = 5;
 
 class WriteVerificationError extends Error {
@@ -115,7 +113,7 @@ export class DocumentStore {
   private entries = new Map<string, Entry>();
   private pendingLoads = new Map<string, Promise<Entry>>();
   private invalidationVersion = new Map<string, number>();
-  private reconcileTokens = new Map<string, number>();
+  private reconcileToken = 0;
   private readonly saveDelayMs: number;
   private readonly snapshotIntervalMs: number;
   private readonly now: () => number;
@@ -220,12 +218,13 @@ export class DocumentStore {
       file,
       subscribers: new Map(),
       refCount: 0,
-      seen: new Set(),
+      pendingContent: null,
       repo,
       revision: 0,
       persistedRevision: 0,
       checkpointRevision: 0,
       dirty: false,
+      conflicted: false,
       writing: false,
       failed: false,
       retryCount: 0,
@@ -239,7 +238,7 @@ export class DocumentStore {
       recovery,
       lastVerifiedContent: loaded.content ?? null,
       lastCheckpointAt: 0,
-      lastReconcileToken: 0,
+      lastReconcileToken: this.reconcileToken,
     };
     this.entries.set(path, entry);
     performanceDiagnostics.gauge('documents.open', this.entries.size);
@@ -252,15 +251,11 @@ export class DocumentStore {
    * any result whose token is older than the last applied one, so two `modify` events whose
    * reads finish out of order cannot revert the document to older bytes.
    */
-  beginReconcile(path: string): number {
+  beginReconcile(path: string): number | null {
     const entry = this.entries.get(path);
-    const next = Math.max((entry?.lastReconcileToken ?? 0), this.lastIssuedReconcileToken(path)) + 1;
-    this.reconcileTokens.set(path, next);
-    return next;
-  }
-
-  private lastIssuedReconcileToken(path: string): number {
-    return this.reconcileTokens.get(path) ?? 0;
+    if (!entry) return null;
+    this.reconcileToken = Math.max(entry.lastReconcileToken, this.reconcileToken) + 1;
+    return this.reconcileToken;
   }
 
   /**
@@ -275,8 +270,8 @@ export class DocumentStore {
       if (token <= entry.lastReconcileToken) return;
       entry.lastReconcileToken = token;
     }
-    if (diskContent === serialize(entry.file)) return; // already the canonical state
-    if (entry.seen.has(diskContent)) return; // an echo (possibly delayed) of one of the store's own writes
+    if (diskContent === entry.lastVerifiedContent || diskContent === entry.pendingContent) return;
+    if (entry.dirty && !entry.conflicted && diskContent === serialize(entry.file)) return;
 
     const parsed = deserialize(diskContent);
     const unreadable = parsed.warnings.includes('Invalid JSON') ||
@@ -290,9 +285,8 @@ export class DocumentStore {
       this.emit({ kind: 'reconcile-empty', path });
       return;
     }
-    if (entry.dirty || entry.writing) {
-      // Unsaved local strokes exist. Do not silently drop either side.
-      this.emit({ kind: 'reconcile-conflict', path });
+    if (entry.conflicted || entry.dirty || entry.writing || entry.failed) {
+      this.markConflict(entry);
       return;
     }
 
@@ -302,7 +296,6 @@ export class DocumentStore {
     // A repaired/replaced file is trustworthy again: leave the recovered read-only state.
     entry.readonly = false;
     entry.recovery = null;
-    this.remember(entry, diskContent);
     for (const cb of entry.subscribers.values()) cb(); // genuine external edit: refresh everyone
     performanceDiagnostics.count('documents.reconcile.applied');
   }
@@ -358,6 +351,7 @@ export class DocumentStore {
     }
     this.entries.delete(oldPath);
     entry.path = newPath;
+    entry.lastReconcileToken = this.reconcileToken;
     this.entries.set(newPath, entry);
     // Persist once at the destination even if the revision appeared clean. A write that was
     // in flight when Obsidian renamed the file may have completed against the old TFile.
@@ -436,14 +430,16 @@ export class DocumentStore {
     this.scheduleSave(entry);
   }
 
-  /** Remember serialized content as one of the store's own writes, dropping the oldest past SEEN_LIMIT. */
-  private remember(entry: Entry, content: string): void {
-    entry.seen.add(content);
-    while (entry.seen.size > SEEN_LIMIT) {
-      const oldest = entry.seen.values().next().value;
-      if (oldest === undefined) break;
-      entry.seen.delete(oldest);
-    }
+  private markConflict(entry: Entry): void {
+    if (entry.conflicted) return;
+    entry.conflicted = true;
+    entry.dirty = true;
+    if (entry.saveTimer !== null) window.clearTimeout(entry.saveTimer);
+    if (entry.retryTimer !== null) window.clearTimeout(entry.retryTimer);
+    entry.saveTimer = null;
+    entry.retryTimer = null;
+    this.emit({ kind: 'reconcile-conflict', path: entry.path });
+    this.enqueueWrite(entry, true);
   }
 
   private scheduleSave(entry: Entry): void {
@@ -481,13 +477,14 @@ export class DocumentStore {
         const content = serialize(snapshotFile);
         const revision = entry.revision;
         const path = entry.path;
-        const checkpoint = forceSnapshot || entry.forceCheckpoint || this.shouldCheckpoint(entry);
+        const checkpoint = entry.conflicted || forceSnapshot || entry.forceCheckpoint || this.shouldCheckpoint(entry);
         forceSnapshot = false;
         if (checkpoint) entry.forceCheckpoint = false;
         try {
+          const conflictAtStart = entry.conflicted;
           if (this.recovery && checkpoint) {
             try {
-              await this.recovery.save(path, content);
+              await this.recovery.save(path, content, conflictAtStart);
               if (entry.discarded) {
                 // Deletion raced the snapshot write. Remove the just-finished stale snapshot
                 // so a future document at the same path cannot recover unrelated content.
@@ -496,10 +493,21 @@ export class DocumentStore {
               }
             } catch (error) {
               // A failed snapshot must never block the real write.
-              this.emit({ kind: 'recovery', path, error });
+              this.emit({ kind: conflictAtStart ? 'save-failed' : 'recovery', path, error });
             }
           }
-          await entry.repo.save(path, snapshotFile, { create: false });
+          if (entry.path !== path || (entry.conflicted && !conflictAtStart)) {
+            entry.dirty = true;
+            continue;
+          }
+          if (entry.conflicted) continue; // snapshot only; never overwrite the other version
+          entry.pendingContent = content;
+          await entry.repo.save(path, snapshotFile, {
+            create: false,
+            content,
+            expectedContent: entry.lastVerifiedContent ?? undefined,
+            isCurrent: () => !entry.discarded && !entry.conflicted && entry.path === path,
+          });
           if (checkpoint && entry.repo.verify && !(await entry.repo.verify(path, content))) {
             throw new WriteVerificationError(path);
           }
@@ -509,7 +517,6 @@ export class DocumentStore {
           if (checkpoint) entry.checkpointRevision = revision;
           entry.retryCount = 0;
           entry.failed = false;
-          this.remember(entry, content);
           performanceDiagnostics.count('documents.saves.executed');
         } catch (error) {
           if (entry.discarded) break;
@@ -520,15 +527,19 @@ export class DocumentStore {
             // canonical revision immediately at the new destination.
             continue;
           }
+          if (entry.conflicted) continue;
+          if (error instanceof DrawingConflictError) {
+            this.markConflict(entry);
+            continue;
+          }
           if (error instanceof WriteVerificationError) {
             // A different writer may have changed the file immediately after our save. Do not
             // overwrite it again automatically; retain the canonical state in memory and ask
             // the user to inspect the conflict.
-            entry.dirty = false;
-            entry.failed = true;
+            this.markConflict(entry);
             this.emit({ kind: 'save-failed', path, error });
             performanceDiagnostics.count('documents.saves.failed');
-            break;
+            continue;
           }
           entry.retryCount++;
           this.emit({ kind: 'save', path, error });
@@ -543,6 +554,8 @@ export class DocumentStore {
           }
           this.scheduleRetry(entry);
           break;
+        } finally {
+          entry.pendingContent = null;
         }
       }
     } finally {
@@ -575,7 +588,7 @@ export class DocumentStore {
   private settle(entry: Entry): void {
     if (entry.writing || entry.dirty || entry.saveTimer !== null || entry.retryTimer !== null) return;
     this.resolveIdle(entry);
-    if (entry.removeWhenIdle && entry.refCount <= 0 && this.entries.get(entry.path) === entry) {
+    if (!entry.conflicted && entry.removeWhenIdle && entry.refCount <= 0 && this.entries.get(entry.path) === entry) {
       this.entries.delete(entry.path);
       performanceDiagnostics.gauge('documents.open', this.entries.size);
     }

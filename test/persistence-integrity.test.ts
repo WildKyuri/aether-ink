@@ -149,7 +149,7 @@ describe('DocumentStore persistence integrity', () => {
     await tick();
 
     expect(repo.save).toHaveBeenCalledTimes(1);
-    expect(repo.save.mock.calls[0][2]).toEqual({ create: false });
+    expect(repo.save.mock.calls[0][2]).toMatchObject({ create: false });
   });
 
   it('does not resurrect a deleted file and reports a terminal failure instead of looping', async () => {
@@ -263,6 +263,54 @@ describe('DocumentStore persistence integrity', () => {
     store.reconcile('Conflict.blackboard', serialize(file([stroke('external')])));
 
     expect(ids(handle)).toEqual(['local']);
+  });
+
+  it('ignores the disk baseline and an in-flight write echo while a sibling has newer strokes', async () => {
+    const initial = file([stroke('disk')]);
+    const disk = serialize(initial).replace(/,/g, ', ');
+    const gate = deferred();
+    const repo = mockRepo(initial, {
+      load: vi.fn().mockResolvedValue({ file: initial, content: disk, warnings: [], readonly: false }),
+      save: vi.fn().mockImplementationOnce(() => gate.promise),
+    });
+    const onEvent = vi.fn();
+    const store = new DocumentStore({ saveDelayMs: 0, onEvent });
+    const first = await store.acquire('Echo.blackboard', repo);
+    const sibling = await store.acquire('Echo.blackboard', repo);
+    const saving = file([stroke('saving')]);
+    first.commit(saving);
+    await tick();
+    sibling.commit(file([stroke('newer')]));
+    store.reconcile('Echo.blackboard', disk);
+    store.reconcile('Echo.blackboard', serialize(saving));
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(ids(first)).toEqual(['newer']);
+    gate.resolve();
+    await store.flushAll();
+  });
+
+  it('checkpoints a real conflict without writing over disk, even after closing and reopening', async () => {
+    const recovery = new RecoveryStore(memoryAdapter() as any, 'recovery');
+    const repo = mockRepo(file([stroke('disk')]));
+    const onEvent = vi.fn();
+    const store = new DocumentStore({ saveDelayMs: 10_000, recovery, onEvent });
+    const path = 'Conflict.blackboard';
+    const handle = await store.acquire(path, repo);
+    const local = file([stroke('local')]);
+    const external = serialize(file([stroke('external')]));
+    handle.commit(local);
+    store.reconcile(path, external);
+    store.reconcile(path, external);
+    handle.release();
+    await store.flushAll();
+    expect(repo.save).not.toHaveBeenCalled();
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith({ kind: 'reconcile-conflict', path });
+    expect((await recovery.load(path, true))?.content).toBe(serialize(local));
+    expect(await recovery.load(path)).toBeNull();
+    const reopened = await store.acquire(path, repo);
+    expect(ids(reopened)).toEqual(['local']);
+    await store.flushAll();
+    expect(repo.save).not.toHaveBeenCalled();
   });
 
   it('flushAll resolves only after the write it forced has settled', async () => {

@@ -54,8 +54,8 @@ export class RecoveryStore {
     private readonly now: () => number = Date.now,
   ) {}
 
-  private slotPath(path: string, slot: number): string {
-    return `${this.baseDir}/${recoveryKey(path)}.${slot}.json`;
+  private slotPath(path: string, slot: number, conflict = false): string {
+    return `${this.baseDir}/${recoveryKey(path)}${conflict ? '.conflict' : ''}.${slot}.json`;
   }
 
   private ensureDir(): Promise<void> {
@@ -73,23 +73,24 @@ export class RecoveryStore {
     return this.ready;
   }
 
-  async save(path: string, content: string): Promise<void> {
+  async save(path: string, content: string, conflict = false): Promise<void> {
     await this.ensureDir();
-    const slot = this.cursor.get(path) ?? 0;
-    this.cursor.set(path, (slot + 1) % SLOT_COUNT);
+    const key = conflict ? `${path}\0conflict` : path;
+    const slot = this.cursor.get(key) ?? 0;
+    this.cursor.set(key, (slot + 1) % SLOT_COUNT);
     const record: RecoveryRecord = {
       version: 1,
       path,
       savedAt: this.now(),
       content,
     };
-    await this.adapter.write(this.slotPath(path, slot), JSON.stringify(record));
+    await this.adapter.write(this.slotPath(path, slot, conflict), JSON.stringify(record));
   }
 
-  async load(path: string): Promise<RecoverySnapshot | null> {
+  async load(path: string, conflict = false): Promise<RecoverySnapshot | null> {
     let newest: RecoverySnapshot | null = null;
     for (let slot = 0; slot < SLOT_COUNT; slot++) {
-      const target = this.slotPath(path, slot);
+      const target = this.slotPath(path, slot, conflict);
       try {
         if (!(await this.adapter.exists(target))) continue;
         const raw = await this.adapter.read(target);

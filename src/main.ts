@@ -463,12 +463,17 @@ export default class BlackboardPlugin extends Plugin {
       // open surfaces refresh (another device, Obsidian Sync, manual edit). The store
       // ignores content equal to its own last write, so the plugin's own saves don't loop.
       // The token orders concurrent reads: a slow earlier read cannot revert newer bytes.
-      const token = this.documentStore.beginReconcile(file.path);
-      try {
-        const content = await this.app.vault.read(file);
-        this.documentStore.reconcile(file.path, content, token);
-      } catch {
-        // File may be mid-rename or unreadable this tick; the next modify event reconciles.
+      const path = file.path;
+      const token = this.documentStore.beginReconcile(path);
+      if (token !== null) {
+        try {
+          const content = await this.app.vault.read(file);
+          if (file.path === path && this.app.vault.getAbstractFileByPath(path) === file) {
+            this.documentStore.reconcile(path, content, token);
+          }
+        } catch {
+          // File may be mid-rename or unreadable this tick; the next modify event reconciles.
+        }
       }
       if (this.settings.autoExportSvg) {
         try { await this.exportSvgUseCase.execute(file.path, this.settings.svgExportPath); } catch {
@@ -545,8 +550,8 @@ export default class BlackboardPlugin extends Plugin {
     }
     if (event.kind === 'reconcile-conflict') {
       new Notice(
-        `«${event.path}» cambió en disco mientras había trazos sin guardar. Revisa el archivo.`,
-        8000,
+        `«${event.path}» cambió en disco mientras había trazos sin guardar. El guardado se bloqueó; conserva la pizarra abierta para revisar ambas versiones.`,
+        0,
       );
     }
   }
