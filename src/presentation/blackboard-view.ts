@@ -16,6 +16,7 @@ declare const __DEV_BUILD__: boolean;
 import type { SurfaceManager } from './surface-manager';
 import { engineSurface, type DrawingSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
+import { SpacePan } from './space-pan';
 import { SelectionController } from './selection-controller';
 import { notifyReadonlyDocument } from './recovery-notice';
 import { performanceDiagnostics } from '../application/performance-diagnostics';
@@ -114,10 +115,7 @@ export class BlackboardView extends TextFileView {
   // rejection), and a stroke is not begun while this map is non-empty (finger gesture wins).
   private navPointers: Map<number, { x: number; y: number }> = new Map();
   private pinchPrev: { dist: number; x: number; y: number } | null = null;
-  // Desktop space+drag pan state.
-  private spaceDown: boolean = false;
-  private spacePanActive: boolean = false;
-  private spacePanPrev: { x: number; y: number } | null = null;
+  private spacePan: SpacePan | null = null;
   // Eraser drag batch: the stroke list before the drag (one undo step per drag) and the
   // previous pointer position in drawing space (so the rubber sweeps a segment, not dots).
   private eraseBefore: Stroke[] | null = null;
@@ -614,6 +612,7 @@ export class BlackboardView extends TextFileView {
   }
 
   clear(): void {
+    this.spacePan?.reset();
     if (this.engine) this.engine.strokeManager.reset();
     // The engine no longer holds the file's strokes; getViewData() must fall back to the last
     // loaded bytes rather than serialize this empty engine over a real drawing (data loss).
@@ -628,6 +627,8 @@ export class BlackboardView extends TextFileView {
   }
 
   async onClose(): Promise<void> {
+    this.spacePan?.destroy();
+    this.spacePan = null;
     this.contentEl.classList.remove('blackboard-standalone-host');
     if (this.scope) {
       for (const h of this.keyHandlers) this.scope.unregister(h);
@@ -689,9 +690,6 @@ export class BlackboardView extends TextFileView {
     this.lastStandaloneSize = null;
     this.navPointers.clear();
     this.pinchPrev = null;
-    this.spaceDown = false;
-    this.spacePanActive = false;
-    this.spacePanPrev = null;
     this.editing = false;
   }
 
@@ -862,6 +860,21 @@ export class BlackboardView extends TextFileView {
       return e.pointerType === 'pen' || e.pointerType === 'mouse';
     };
 
+    this.spacePan = new SpacePan(dc, engine,
+      () => {
+        if (this.isEmbedded) {
+          return engine.toolManager.activeTool === 'selection' && this.activeSurfaceForDocument() === this.surface;
+        }
+        const activeView = this.app?.workspace?.getActiveViewOfType?.(BlackboardView);
+        return activeView === undefined ? this.activeSurfaceForDocument() === this.surface : activeView === this;
+      },
+      (event) => !this.strokeActive && !this.selectionController?.hasPointerGesture() &&
+        (event.pointerType === 'mouse' ||
+          (!this.isEmbedded && event.pointerType === 'pen' && engine.toolManager.activeTool !== 'selection')),
+      () => { this.userInteracted = true; },
+      this.surfaceManager,
+    );
+
     const onDocPointerDown = (e: PointerEvent) => {
       const inside = isInsideDrawing(e);
       const drawInput = isDrawingInput(e);
@@ -870,6 +883,7 @@ export class BlackboardView extends TextFileView {
       }
       if (!inside) return;
       if (this.scrubbyZoom?.pointerDown(e)) return;
+      if (this.spacePan?.pointerDown(e)) return;
 
       // Standalone finger navigation: a touch pans or pinch-zooms the view and never draws.
       // While a pen stroke is active, fingers are ignored so a resting palm cannot pan.
@@ -888,16 +902,6 @@ export class BlackboardView extends TextFileView {
           e.stopPropagation();
           e.preventDefault();
         }
-        return;
-      }
-
-      // Standalone desktop space+drag pan (mouse held with the space bar down).
-      if (!this.isEmbedded && this.spaceDown && e.pointerType !== 'touch') {
-        e.stopPropagation();
-        e.preventDefault();
-        this.userInteracted = true;
-        this.spacePanActive = true;
-        this.spacePanPrev = { x: e.clientX, y: e.clientY };
         return;
       }
 
@@ -931,6 +935,7 @@ export class BlackboardView extends TextFileView {
 
     const onDocPointerMove = (e: PointerEvent) => {
       if (this.scrubbyZoom?.pointerMove(e)) return;
+      if (this.spacePan?.pointerMove(e)) return;
       if (this.selectionController?.pointerMove(e)) {
         e.stopPropagation();
         e.preventDefault();
@@ -968,17 +973,6 @@ export class BlackboardView extends TextFileView {
         return;
       }
 
-      // Standalone desktop space+drag pan.
-      if (!this.isEmbedded && this.spacePanActive && this.spacePanPrev) {
-        e.stopPropagation();
-        e.preventDefault();
-        const dx = e.clientX - this.spacePanPrev.x;
-        const dy = e.clientY - this.spacePanPrev.y;
-        this.spacePanPrev = { x: e.clientX, y: e.clientY };
-        if (dx || dy) engine.panBy(dx, dy);
-        return;
-      }
-
       if (!this.strokeActive) return;
       if (!isDrawingInput(e)) return;
       e.stopPropagation();
@@ -988,6 +982,7 @@ export class BlackboardView extends TextFileView {
 
     const onDocPointerUp = (e: PointerEvent) => {
       if (this.scrubbyZoom?.pointerEnd(e)) return;
+      if (this.spacePan?.pointerEnd(e)) return;
       if (this.selectionController?.pointerEnd(e)) {
         e.stopPropagation();
         return;
@@ -995,12 +990,6 @@ export class BlackboardView extends TextFileView {
       if (!this.isEmbedded && this.navPointers.has(e.pointerId)) {
         this.navPointers.delete(e.pointerId);
         this.pinchPrev = null;
-        e.stopPropagation();
-        return;
-      }
-      if (!this.isEmbedded && this.spacePanActive) {
-        this.spacePanActive = false;
-        this.spacePanPrev = null;
         e.stopPropagation();
         return;
       }
@@ -1077,26 +1066,9 @@ export class BlackboardView extends TextFileView {
             }
           }
         }
-        if (e.code !== 'Space') return;
-        this.spaceDown = true;
-        // Space is the pan modifier here, so it must not also do the browser's page-scroll: that
-        // smooth-scrolls the pane and slides the surface under the pointer mid-stroke. Only when
-        // this view is the active one and focus is not in a text field (typing a space elsewhere
-        // keeps working).
-        // instanceOf, not instanceof: in a popout window the target belongs to that window's
-        // HTMLElement class, which a plain instanceof against this window's class rejects.
-        const t = e.target as Node | null;
-        if (t?.instanceOf?.(HTMLElement) && (t.isContentEditable || t.closest('input, textarea, select'))) return;
-        if (this.app?.workspace?.getActiveViewOfType?.(BlackboardView) !== this) return;
-        e.preventDefault();
-      };
-      const onKeyUp = (e: KeyboardEvent) => {
-        if (e.code === 'Space') { this.spaceDown = false; this.spacePanActive = false; this.spacePanPrev = null; }
       };
       doc.addEventListener('keydown', onKeyDown, true);
-      doc.addEventListener('keyup', onKeyUp, true);
       this.docListeners.push({ type: 'keydown', fn: onKeyDown, capture: true });
-      this.docListeners.push({ type: 'keyup', fn: onKeyUp, capture: true });
     }
   }
 

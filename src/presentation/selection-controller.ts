@@ -98,6 +98,10 @@ export class SelectionController {
     return this.selected.size > 0;
   }
 
+  hasPointerGesture(): boolean {
+    return this.gesture !== null;
+  }
+
   /** Detached vector snapshot. Group expansion happens before cloning. */
   snapshotSelectedStrokes(): Stroke[] {
     return this.selectedStrokes();

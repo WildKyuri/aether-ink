@@ -1617,6 +1617,7 @@ describe('BlackboardView', () => {
 
     it('space+drag pans on desktop (mouse) via engine.panBy', async () => {
       const view = createView();
+      document.body.appendChild(view.contentEl);
       await view.onOpen();
       const engine = (view as any).engine;
       const dc = (view as any).drawingContainer as HTMLElement;
@@ -1628,22 +1629,117 @@ describe('BlackboardView', () => {
       expect(engine.panBy).toHaveBeenCalledWith(30, -10);
       expect(engine.beginStroke).not.toHaveBeenCalled();
       document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+      await view.onClose();
+      view.contentEl.remove();
     });
+
+    it.each(['key first', 'pointer first', 'blur', 'modal focus', 'tab switch', 'pointer cancel', 'lost capture'])(
+      'pans with V without changing the selected group or persisting (%s)',
+      async (exit) => {
+        const manager = new SurfaceManager();
+        const leaf = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+        const content = leaf.createDiv({ cls: 'view-content' });
+        const view = createViewWith(manager, undefined);
+        content.appendChild(view.contentEl);
+        await view.onOpen();
+        const engine = (view as any).engine;
+        const drawing = (view as any).drawingContainer as HTMLElement;
+        const selection = (view as any).selectionController;
+        const selectionDown = vi.spyOn(selection, 'pointerDown');
+        let captured: number | null = null;
+        Object.assign(drawing, {
+          setPointerCapture: vi.fn((id: number) => { captured = id; }),
+          hasPointerCapture: (id: number) => id === captured,
+          releasePointerCapture: vi.fn(() => { captured = null; }),
+        });
+        const strokes = [10, 30].map((x) => ({
+          id: `stroke-${x}`, groupId: 'group', tool: 'pen', color: '#ffffff', opacity: 1,
+          size: 2, points: [[x, 10, 0.5], [x + 5, 15, 0.5]], timestamp: 1, hasPressure: false,
+        }));
+        engine.strokeManager.setStrokes(structuredClone(strokes));
+        engine.toolManager.activeTool = 'selection';
+        // Select just the first stroke via marquee; group expansion selects both.
+        downAt(drawing, 0, 0, 'mouse');
+        moveAt(20, 22, 'mouse');
+        upAt(20, 22, 'mouse');
+        const selected = selection.getSelectedIds();
+        expect(selected).toEqual(new Set(strokes.map(({ id }) => id)));
+        const persist = vi.spyOn(view as any, 'persist');
+        selectionDown.mockClear();
+        const space = (type: string) => drawing.dispatchEvent(
+          new KeyboardEvent(type, { code: 'Space', bubbles: true, cancelable: true }),
+        );
+        space('keydown');
+        // A pan beginning over the selected group would otherwise move or scale it.
+        downAt(drawing, 23, 12, 'mouse', 7);
+        moveAt(53, 17, 'mouse', 7);
+        expect(engine.panBy).toHaveBeenCalledExactlyOnceWith(30, 5);
+        expect(drawing.setPointerCapture).toHaveBeenCalledExactlyOnceWith(7);
+        expect(selectionDown).not.toHaveBeenCalled();
+        if (exit === 'key first') space('keyup');
+        if (exit === 'pointer first') upAt(53, 17, 'mouse', 7);
+        if (exit === 'blur') window.dispatchEvent(new Event('blur'));
+        if (exit === 'pointer cancel') cancelAt(53, 17, 'mouse', 7);
+        if (exit === 'lost capture') {
+          captured = null;
+          drawing.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 7, bubbles: true }));
+        }
+        if (exit === 'modal focus') {
+          const modal = document.body.createDiv({ cls: 'modal-container' });
+          modal.createEl('input').focus();
+          modal.remove();
+        }
+        if (exit === 'tab switch') {
+          const otherLeaf = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+          leaf.removeClass('mod-active');
+          manager.activateForView(otherLeaf.createDiv({ cls: 'view-content' }));
+          otherLeaf.remove();
+          leaf.addClass('mod-active');
+          manager.activateForView(content);
+        }
+        moveAt(85, 100, 'mouse', 7);
+        upAt(85, 100, 'mouse', 7);
+        expect(engine.panBy).toHaveBeenCalledTimes(1);
+        expect(captured).toBeNull();
+        if (['blur', 'modal focus', 'tab switch', 'pointer cancel', 'lost capture'].includes(exit)) {
+          // A fresh pointer gesture without pressing Space must not keep panning.
+          downAt(drawing, 23, 12, 'mouse', 9);
+          upAt(23, 12, 'mouse', 9);
+          expect(engine.panBy).toHaveBeenCalledTimes(1);
+          expect(selectionDown).toHaveBeenCalledOnce();
+        }
+        space('keyup');
+        expect(selection.getSelectedIds()).toEqual(selected);
+        expect(engine.strokeManager.strokes).toEqual(strokes);
+        expect(engine.strokeManager.commitReplace).not.toHaveBeenCalled();
+        expect(engine.beginStroke).not.toHaveBeenCalled();
+        expect(persist).not.toHaveBeenCalled();
+        expect(engine.toolManager.activeTool).toBe('selection');
+        // Selection works again without changing tools.
+        downAt(drawing, 200, 200, 'mouse', 8);
+        upAt(200, 200, 'mouse', 8);
+        expect(selection.getSelectedIds().size).toBe(0);
+        await view.onClose();
+        leaf.remove();
+      },
+    );
 
     it('Space does not page-scroll the pane while this view is active (it is the pan modifier)', async () => {
       const view = createView();
+      document.body.appendChild(view.contentEl);
       await view.onOpen();
       (view as any).app = { workspace: { getActiveViewOfType: () => view } };
       const ev = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true });
       document.dispatchEvent(ev);
       expect(ev.defaultPrevented).toBe(true);
-      expect((view as any).spaceDown).toBe(true);
       document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
       await view.onClose();
+      view.contentEl.remove();
     });
 
     it('Space still types normally in a text field and when another view is active', async () => {
       const view = createView();
+      document.body.appendChild(view.contentEl);
       await view.onOpen();
       (view as any).app = { workspace: { getActiveViewOfType: () => view } };
       const input = document.createElement('input');
@@ -1659,10 +1755,12 @@ describe('BlackboardView', () => {
       expect(elsewhere.defaultPrevented).toBe(false);
       document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
       await view.onClose();
+      view.contentEl.remove();
     });
 
     it('Space still types normally in a text field inside a popout window', async () => {
       const view = createView();
+      document.body.appendChild(view.contentEl);
       await view.onOpen();
       (view as any).app = { workspace: { getActiveViewOfType: () => view } };
       // A popout window has its own window, document and HTMLElement class.
@@ -1679,6 +1777,7 @@ describe('BlackboardView', () => {
       popout.window.close();
       document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
       await view.onClose();
+      view.contentEl.remove();
     });
 
     it('marks the pane non-scrolling (the surface fills it; navigation is the view transform)', async () => {

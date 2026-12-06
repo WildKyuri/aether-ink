@@ -3,6 +3,7 @@ import { installInstanceOf, installObsidianDom } from './setup';
 import type { BlackboardFile, PluginSettings } from '../src/domain/entities';
 import type { IDrawingRepository } from '../src/domain/ports';
 import { DEFAULT_PLUGIN_SETTINGS } from '../src/domain/entities';
+import { SurfaceManager } from '../src/presentation/surface-manager';
 
 vi.mock('../src/application/file-format', () => ({
   serialize: vi.fn((file: BlackboardFile) => JSON.stringify(file)),
@@ -782,6 +783,54 @@ describe('host-driven sizing (no file-mutating resize handle)', () => {
     const target = surfaceManager.register.mock.calls[0][2];
 
     expect(target.getSelectionFile().strokes.map((stroke: any) => stroke.id)).toEqual(['selected']);
+  });
+
+  it.each(['Markdown', 'Canvas'])('pans a selected group in %s without saving', async (host) => {
+    const strokes = [0, 20].map((x) => ({
+      id: `stroke-${x}`, groupId: 'group', tool: 'pen' as const, color: '#ffffff', size: 4,
+      opacity: 1, points: [[x, 0, 0.5], [x + 1, 1, 0.5]] as [number, number, number][],
+      hasPressure: false, timestamp: 1,
+    }));
+    repo = makeRepo(makeFile({ strokes }));
+    const leaf = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+    const content = leaf.createDiv({ cls: 'view-content' });
+    (host === 'Canvas' ? content.createDiv({ cls: 'canvas-node' }) : content).appendChild(embedEl);
+    const manager = new SurfaceManager();
+    const unmount = await mountBlackboardEmbed(repo, embedEl, filePath, settings, manager);
+    cleanup = () => { unmount(); leaf.remove(); };
+    const surface = manager.getActive()!;
+    const target = manager.conversionTargetForSurface(surface)!;
+    surface.setTool('selection');
+    const drawing = embedEl.querySelector<HTMLElement>('.blackboard-drawing-container')!;
+    const engine = engineInstances.at(-1)!;
+    const pointer = (type: string, x: number, y: number) => drawing.dispatchEvent(
+      new PointerEvent(type, {
+        pointerId: 18, pointerType: 'mouse', clientX: x, clientY: y,
+        bubbles: true, cancelable: true,
+      }),
+    );
+    const space = (target: HTMLElement, type: string) => target.dispatchEvent(
+      new KeyboardEvent(type, { code: 'Space', bubbles: true, cancelable: true }),
+    );
+    pointer('pointerdown', -3, -3);
+    pointer('pointermove', 4, 4);
+    pointer('pointerup', 4, 4);
+    expect(target.getSelectionFile?.()?.strokes).toEqual(strokes);
+    if (host === 'Canvas') {
+      Object.defineProperties(drawing, { clientWidth: { value: 400 }, clientHeight: { value: 300 } });
+      vi.spyOn(drawing, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 150));
+    }
+    const editor = content.createDiv({ cls: 'cm-editor' }).createDiv({ cls: 'cm-content' });
+    expect(space(editor, 'keydown')).toBe(true);
+    expect(space(drawing, 'keydown')).toBe(false);
+    pointer('pointerdown', 40, 40);
+    pointer('pointermove', 55, 30);
+    pointer('pointerup', 55, 30);
+    space(drawing, 'keyup');
+    expect(engine.panBy).toHaveBeenCalledExactlyOnceWith(host === 'Canvas' ? 30 : 15, host === 'Canvas' ? -20 : -10);
+    expect(target.getSelectionFile?.()?.strokes).toEqual(strokes);
+    expect(engine.strokeManager.strokes).toEqual(strokes);
+    expect(repo.save).not.toHaveBeenCalled();
   });
 
   it('saves a v3 file with no viewport after a stroke', async () => {

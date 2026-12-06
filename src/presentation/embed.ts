@@ -13,6 +13,7 @@ import type { SurfaceManager } from './surface-manager';
 import type { DocumentStore, SharedDocumentHandle } from '../application/document-store';
 import { engineSurface } from './drawing-surface';
 import { ScrubbyZoom } from './scrubby-zoom';
+import { SpacePan } from './space-pan';
 import { SelectionController } from './selection-controller';
 import { notifyReadonlyDocument } from './recovery-notice';
 import { performanceDiagnostics } from '../application/performance-diagnostics';
@@ -362,6 +363,13 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   );
 
   let strokeActive = false;
+  const spacePan = new SpacePan(drawingContainer, engine,
+    () => engine.toolManager.activeTool === 'selection' &&
+      (surfaceManager?.visibleSurfaceForDocument?.(doc) ?? surfaceManager?.surfaceForDocument(doc))?.surface === surface,
+    (event) => event.pointerType === 'mouse' && !strokeActive && !selectionController.hasPointerGesture(),
+    () => surfaceManager?.setActive(surface),
+    surfaceManager,
+  );
 
   function isInsideDrawing(e: PointerEvent): boolean {
     const target = e.target as HTMLElement;
@@ -418,8 +426,10 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     }
     if (!inside) return;
     if (scrubbyZoom.pointerDown(e)) return;
+    if (spacePan.pointerDown(e)) return;
     if (engine.toolManager.activeTool === 'selection') {
       if (selectionController.pointerDown(e)) {
+        suppressEditorFocus(doc);
         e.stopPropagation();
         e.preventDefault();
       }
@@ -450,6 +460,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
 
   const onDocPointerMove = (e: PointerEvent) => {
     if (scrubbyZoom.pointerMove(e)) return;
+    if (spacePan.pointerMove(e)) return;
     if (selectionController.pointerMove(e)) {
       e.stopPropagation();
       e.preventDefault();
@@ -464,6 +475,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
 
   const onDocPointerUp = (e: PointerEvent) => {
     if (scrubbyZoom.pointerEnd(e)) return;
+    if (spacePan.pointerEnd(e)) return;
     if (selectionController.pointerEnd(e)) {
       e.stopPropagation();
       return;
@@ -571,6 +583,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     embedEl.removeEventListener('touchstart', blockScribble);
     embedEl.removeEventListener('touchmove', blockScribble);
     scrubbyZoom.destroy();
+    spacePan.destroy();
     selectionController.destroy();
     surfaceManager?.unregister(surface);
     engine.destroy();
