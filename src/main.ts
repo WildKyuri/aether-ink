@@ -65,6 +65,7 @@ export default class BlackboardPlugin extends Plugin {
   // necessarily committed its new content/view type. Keep one deferred verification per
   // window so Markdown's disabled-toolbar state cannot remain stuck after returning to a board.
   private toolbarRouteTimers = new Map<Window, number>();
+  private readonly pendingToolbarMarkdown = new Map<Window, TFile>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -140,6 +141,10 @@ export default class BlackboardPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on('window-close', (_win, win) => {
       this.toolbars.get(win)?.destroy();
       this.toolbars.delete(win);
+      this.pendingToolbarMarkdown.delete(win);
+      const routeTimer = this.toolbarRouteTimers.get(win);
+      if (routeTimer !== undefined) win.clearTimeout(routeTimer);
+      this.toolbarRouteTimers.delete(win);
       this.routeToolbar();
     }));
     // Flush pending debounced saves before the app is suspended (iPad lock screen / tab
@@ -172,6 +177,7 @@ export default class BlackboardPlugin extends Plugin {
     this.register(() => {
       for (const [win, timer] of this.toolbarRouteTimers) win.clearTimeout(timer);
       this.toolbarRouteTimers.clear();
+      this.pendingToolbarMarkdown.clear();
     });
     try {
       this.registerExtensions([FILE_EXTENSION], VIEW_TYPE);
@@ -610,7 +616,7 @@ export default class BlackboardPlugin extends Plugin {
     workspace.iterateAllLeaves((leaf) => {
       if (this.leafWindow(leaf) !== win) return;
       const container = (leaf.view as unknown as { containerEl?: HTMLElement } | undefined)?.containerEl;
-      if (!container) return;
+      if (!container?.isConnected || container.closest('[hidden]')) return;
       if (focusedEl && container.contains(focusedEl)) byFocus = leaf;
       const leafEl = container.closest<HTMLElement>('.workspace-leaf') ?? container;
       if (leafEl.classList.contains('mod-active')) byClass = leaf;
@@ -619,34 +625,18 @@ export default class BlackboardPlugin extends Plugin {
   }
 
   /** Content element and view type of the active leaf inside a given window. */
-  private activeViewInWindow(win: Window): { contentEl: HTMLElement; viewType: string } | null {
-    const preferred = this.activeLeafInWindow(win);
-    const read = (leaf: WorkspaceLeaf | null): { contentEl: HTMLElement; viewType: string } | null => {
-      if (!leaf) return null;
-      const view = leaf.view as unknown as
-        | { contentEl?: HTMLElement; getViewType?: () => string }
-        | undefined;
-      const contentEl = view?.contentEl;
-      if (!contentEl || !contentEl.isConnected) return null;
-      if (contentEl.ownerDocument?.defaultView !== win) return null;
-      return { contentEl, viewType: view?.getViewType?.() ?? '' };
-    };
-    const direct = read(preferred);
-    if (direct) return direct;
-
-    let found: { contentEl: HTMLElement; viewType: string } | null = null;
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      if (found) return;
-      const view = leaf.view as unknown as
-        | { contentEl?: HTMLElement; containerEl?: HTMLElement; getViewType?: () => string }
-        | undefined;
-      const contentEl = view?.contentEl;
-      if (!contentEl || contentEl.ownerDocument?.defaultView !== win) return;
-      const leafEl = view?.containerEl?.closest('.workspace-leaf') ?? view?.containerEl;
-      if (!leafEl?.classList.contains('mod-active')) return;
-      found = { contentEl, viewType: view?.getViewType?.() ?? '' };
-    });
-    return found;
+  private activeViewInWindow(win: Window, leafHint?: WorkspaceLeaf | null): { contentEl: HTMLElement; viewType: string } | null {
+    const leaf = leafHint && this.leafWindow(leafHint) === win ? leafHint : this.activeLeafInWindow(win);
+    const view = leaf?.view as { contentEl?: HTMLElement; getViewType?: () => string; file?: TFile | null } | undefined;
+    const contentEl = view?.contentEl;
+    if (!contentEl?.isConnected || contentEl.ownerDocument.defaultView !== win || contentEl.closest('[hidden]')) return null;
+    const viewType = view?.getViewType?.() ?? '';
+    const pending = this.pendingToolbarMarkdown.get(win);
+    if (pending !== undefined) {
+      if (viewType !== 'markdown' || view?.file?.path !== pending.path) return null;
+      this.pendingToolbarMarkdown.delete(win);
+    }
+    return { contentEl, viewType };
   }
 
   private repositionToolbars(): void {
@@ -668,19 +658,14 @@ export default class BlackboardPlugin extends Plugin {
   /**
    * `file-open` can run before a same-leaf replacement exposes its new view type. When the
    * incoming file is Markdown, hide that window's controls from the event intent instead of
-   * briefly re-routing to the outgoing Blackboard view. The deferred verification remains the
-   * authority after Obsidian commits the replacement (and restores binding on the return trip).
+   * briefly re-routing to the outgoing Blackboard view. Keep the intent across layout and
+   * deferred events until that Markdown file is visible or a different file opens.
    */
   private routeToolbarAfterFileOpen(file: TFile | null): void {
     const win = activeWindow ?? this.mainWindow();
-    if (file?.extension === 'md') {
-      const toolbar = this.toolbars.get(win);
-      toolbar?.setSurfaceBindingEnabled(false);
-      toolbar?.setHost(null);
-      toolbar?.refreshBinding();
-    } else {
-      this.routeToolbar();
-    }
+    if (file?.extension === 'md') this.pendingToolbarMarkdown.set(win, file);
+    else this.pendingToolbarMarkdown.delete(win);
+    this.routeToolbar();
     this.scheduleToolbarRoute(win);
   }
 
@@ -700,9 +685,8 @@ export default class BlackboardPlugin extends Plugin {
 
   /**
    * Route each window's toolbar to that window's active view. A popout keeps its own
-   * toolbar even when the main window opens a note, because `activateForView` is only
-   * driven by the focused window; every other toolbar falls back to the drawing in its
-   * own document (SurfaceManager.surfaceForDocument).
+   * toolbar even when the main window opens a note. Each toolbar uses the same explicit
+   * view routing as the focused window, rather than re-reading stale active DOM classes.
    */
   private routeToolbar(leaf?: WorkspaceLeaf | null): void {
     const started = performanceDiagnostics.begin();
@@ -711,15 +695,16 @@ export default class BlackboardPlugin extends Plugin {
       ?? activeWindow
       ?? this.mainWindow();
 
+    const focused = this.activeViewInWindow(focusWin, leaf);
     for (const [win, toolbar] of this.toolbars) {
-      const info = this.activeViewInWindow(win);
-      toolbar.setSurfaceBindingEnabled(info?.viewType !== 'markdown');
+      const info = win === focusWin ? focused : this.activeViewInWindow(win);
       // Persistent pill: only Canvas hosts the collapsed no-surface pill (issue #9). Set the
       // host before activating so the no-surface fallback anchors correctly.
       toolbar.setHost(info && isPillHostViewType(info.viewType) ? info.contentEl : null);
+      if (info && info.viewType !== 'markdown') toolbar.setSurfaceBindingEnabled(true, info.contentEl);
+      else toolbar.setSurfaceBindingEnabled(false);
     }
 
-    const focused = this.activeViewInWindow(focusWin);
     this.surfaceManager.activateForView(focused?.contentEl ?? null);
     // The active surface can stay the same while the visible view changes (a drawing tab left
     // open behind a note, a same-leaf view replacement). Re-resolve every toolbar so none

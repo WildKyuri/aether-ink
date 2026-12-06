@@ -39,7 +39,7 @@ describe('SurfaceManager', () => {
   it('register + activateForView routes to that surface', () => {
     const mgr = new SurfaceManager();
     const surface = fakeSurface('a');
-    const view = document.createElement('div');
+    const view = document.body.createDiv({ cls: 'workspace-leaf' });
     const el = document.createElement('div');
     view.appendChild(el);
 
@@ -175,7 +175,7 @@ describe('SurfaceManager', () => {
       const mgr = new SurfaceManager();
       const a = fakeSurface('a');
       const b = fakeSurface('b');
-      const view = document.createElement('div');
+      const view = document.body.createDiv({ cls: 'workspace-leaf' });
       const elA = document.createElement('div');
       const elB = document.createElement('div');
       view.appendChild(elA);
@@ -202,7 +202,7 @@ describe('SurfaceManager', () => {
       const elsewhere = document.createElement('div');
       const elA = document.createElement('div');
       elsewhere.appendChild(elA); // a's element lives outside the target view
-      const view = document.createElement('div');
+      const view = document.body.createDiv({ cls: 'workspace-leaf' });
       const elB = document.createElement('div');
       view.appendChild(elB);
       mgr.register(a, elA);

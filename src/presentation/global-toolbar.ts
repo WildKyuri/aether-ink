@@ -64,6 +64,7 @@ export class GlobalToolbar {
   // Markdown notes may contain drawing embeds, but their floating Blackboard controls must
   // not cover the note. Routing disables surface binding without modifying the embed itself.
   private surfaceBindingEnabled = true;
+  private routedView?: HTMLElement;
   private unsub: () => void;
   private unsubStroke: () => void;
   private unsubStrokeEnd: () => void;
@@ -473,6 +474,7 @@ export class GlobalToolbar {
     el: HTMLElement | null,
   ): { surface: DrawingSurface; el: HTMLElement } | null {
     if (!this.surfaceBindingEnabled) return null;
+    if (this.routedView) return this.manager.surfaceForView(this.routedView);
     if (s && el && el.ownerDocument === this.doc) {
       const activeView = this.manager.resolveActiveView(this.doc);
       // No workspace DOM yet (startup/tests): trust the manager's active surface.
@@ -500,10 +502,11 @@ export class GlobalToolbar {
     performanceDiagnostics.end('toolbar.refreshBinding.duration', started);
   }
 
-  /** Allow drawing controls only in view types that intentionally host the global toolbar. */
-  setSurfaceBindingEnabled(enabled: boolean): void {
-    if (this.surfaceBindingEnabled === enabled) return;
+  /** Bind drawing controls to the eligible workspace view in this window. */
+  setSurfaceBindingEnabled(enabled: boolean, view?: HTMLElement): void {
+    if (this.surfaceBindingEnabled === enabled && this.routedView === view) return;
     this.surfaceBindingEnabled = enabled;
+    this.routedView = view;
     this.closePopovers();
     this.onSurfaceChange(this.manager.getActive(), this.manager.getActiveElement());
   }

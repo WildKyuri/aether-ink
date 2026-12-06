@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DEFAULT_PLUGIN_SETTINGS, validateSettings } from '../src/domain/entities';
+import { installObsidianDom } from './setup';
 
 vi.mock('../src/presentation/canvas-integration');
 vi.mock('../src/presentation/embed');
@@ -143,6 +144,188 @@ describe('BlackboardPlugin', () => {
   });
 
   describe('onload', () => {
+    function toolbarWorkspace() {
+      const plugin = createPlugin();
+      const workspace = plugin.app.workspace;
+      const host = document.body.createDiv();
+      const leaves: { view: ReturnType<typeof makeView> }[] = [];
+      workspace.containerEl = host;
+      workspace.iterateAllLeaves = (callback: (leaf: (typeof leaves)[number]) => void) => leaves.forEach(callback);
+      workspace.onLayoutReady = (ready: () => void) => ready();
+
+      function makeView(containerEl: HTMLElement, type: string, path: string) {
+        const file = Object.assign(new TFile(), { path, extension: path.split('.').at(-1) });
+        return { containerEl, contentEl: containerEl.createDiv({ cls: 'view-content' }), getViewType: () => type, file };
+      }
+      function createLeaf(type: string, path: string, parent = host) {
+        const container = parent.createDiv({ cls: 'workspace-leaf' });
+        const leaf = { view: makeView(container, type, path) };
+        leaves.push(leaf);
+        return leaf;
+      }
+      function mount(view: ReturnType<typeof makeView>) {
+        const element = view.contentEl.createDiv();
+        const surface = {
+          activeTool: 'pen' as const, activeSize: 2, activeColor: '#ffffff', penColor: '#ffffff',
+          highlighterColor: '#ffff00', canUndo: () => false, canRedo: () => false,
+          setTool: vi.fn(), setColor: vi.fn(), setSize: vi.fn(), undo: vi.fn(), redo: vi.fn(), clearAll: vi.fn(),
+        };
+        plugin.surfaceManager.register(surface, element);
+        return { surface, element };
+      }
+      function emit(name: string, ...args: unknown[]) {
+        for (const [event, callback] of vi.mocked(workspace.on).mock.calls) {
+          if (event === name) (callback as (...args: unknown[]) => void)(...args);
+        }
+      }
+      function dispose() {
+        for (const callback of vi.mocked(plugin.register).mock.calls) callback[0]();
+        host.remove();
+      }
+      return { plugin, workspace, host, makeView, createLeaf, mount, emit, dispose };
+    }
+
+    it.each(['new note in the same tab', 'new note in an extra tab'])(
+      'keeps the native file-open transition hidden through layout and deferred routing (%s)',
+      async (placement) => {
+        vi.useFakeTimers();
+        const app = toolbarWorkspace();
+        try {
+          const leaf = app.createLeaf('blackboard-view', 'A.blackboard');
+          leaf.view.containerEl.addClass('mod-active');
+          app.workspace.activeLeaf = leaf;
+          const original = app.mount(leaf.view);
+          await app.plugin.onload();
+          const root = app.host.querySelector<HTMLElement>('.blackboard-global-toolbar')!;
+          const pen = root.querySelector<HTMLButtonElement>('[data-tool="pen"]')!;
+          expect(root.style.display).toBe('');
+          expect(pen.disabled).toBe(false);
+
+          // Obsidian has announced the native button's new file but the outgoing view is still live.
+          const plain = Object.assign(new TFile(), { path: 'Untitled.md', extension: 'md' });
+          app.emit('file-open', plain);
+          expect(root.style.display).toBe('none');
+          app.emit('layout-change');
+          expect(root.style.display).toBe('none');
+          await vi.runAllTimersAsync();
+          expect(root.style.display).toBe('none');
+          expect(pen.disabled).toBe(true);
+          app.plugin.surfaceManager.setActive(original.surface);
+          expect(root.style.display).toBe('none');
+
+          const nextLeaf = placement === 'new note in the same tab' ? leaf : app.createLeaf('markdown', plain.path);
+          const previousView = leaf.view;
+          if (nextLeaf === leaf) nextLeaf.view = app.makeView(leaf.view.containerEl, 'markdown', plain.path);
+          app.workspace.activeLeaf = nextLeaf;
+          app.emit('active-leaf-change', nextLeaf);
+          app.emit('layout-change');
+          // The outgoing drawing is still connected and its DOM active flag deliberately stale.
+          expect(original.element.isConnected).toBe(true);
+          expect(root.style.display).toBe('none');
+          expect(pen.disabled).toBe(true);
+
+          const existing = app.createLeaf('markdown', 'Existing.md');
+          app.workspace.activeLeaf = existing;
+          app.emit('file-open', existing.view.file);
+          app.emit('active-leaf-change', existing);
+          expect(root.style.display).toBe('none');
+
+          leaf.view = previousView;
+          app.workspace.activeLeaf = leaf;
+          app.emit('file-open', leaf.view.file);
+          app.emit('active-leaf-change', leaf);
+          app.emit('file-open', plain);
+          app.emit('file-open', leaf.view.file); // The last open intent wins without draining timers.
+          await vi.runAllTimersAsync();
+          expect(root.style.display).toBe('');
+          pen.click();
+          expect(original.surface.setTool).toHaveBeenCalledExactlyOnceWith('pen');
+        } finally {
+          app.dispose();
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it('routes controls to the actual pane and window, dropping hidden, detached and destroyed surfaces', async () => {
+      vi.useFakeTimers();
+      const app = toolbarWorkspace();
+      const frame = document.body.createEl('iframe');
+      const popout = frame.contentWindow!;
+      installObsidianDom(popout as Window & typeof globalThis);
+      try {
+        const outgoing = app.createLeaf('blackboard-view', 'Outgoing.blackboard');
+        outgoing.view.containerEl.addClass('mod-active');
+        const old = app.mount(outgoing.view);
+        const created = app.createLeaf('blackboard-view', 'New.blackboard');
+        const board = app.mount(created.view);
+        const other = app.createLeaf('canvas', 'Other.canvas', popout.document.body);
+        other.view.containerEl.addClass('mod-active');
+        const canvas = app.mount(other.view);
+        app.workspace.activeLeaf = outgoing;
+        await app.plugin.onload();
+        const root = app.host.querySelector<HTMLElement>('.blackboard-global-toolbar')!;
+        const tool = root.querySelector<HTMLButtonElement>('[data-tool="pen"]')!;
+        const popTool = popout.document.querySelector<HTMLButtonElement>('[data-tool="pen"]')!;
+        app.workspace.activeLeaf = created;
+        app.emit('file-open', created.view.file);
+        app.emit('active-leaf-change', created);
+        expect(root.style.display).toBe('');
+        tool.click();
+        expect(board.surface.setTool).toHaveBeenCalledExactlyOnceWith('pen');
+        expect(old.surface.setTool).not.toHaveBeenCalled();
+        popTool.click();
+        expect(canvas.surface.setTool).toHaveBeenCalledExactlyOnceWith('pen');
+
+        const modal = document.body.createDiv({ cls: 'modal-container' });
+        modal.createEl('input').focus();
+        app.emit('layout-change');
+        modal.remove();
+        app.emit('layout-change');
+        expect(tool.disabled).toBe(false);
+
+        board.element.hidden = true;
+        app.emit('layout-change');
+        expect(tool.disabled).toBe(true);
+        expect(root.style.display).toBe('none');
+        board.element.hidden = false;
+        app.emit('layout-change');
+        expect(tool.disabled).toBe(false);
+        board.element.remove();
+        app.emit('layout-change');
+        expect(tool.disabled).toBe(true);
+        app.plugin.surfaceManager.unregister(board.surface);
+        created.view.containerEl.remove(); // Active split closes while workspace still reports it.
+        app.emit('layout-change');
+        expect(root.style.display).toBe('none');
+        expect(popTool.disabled).toBe(false);
+
+        const markdown = app.createLeaf('markdown', 'Embed.md');
+        const embed = app.mount(markdown.view);
+        app.workspace.activeLeaf = markdown;
+        app.emit('file-open', markdown.view.file);
+        app.emit('active-leaf-change', markdown);
+        app.plugin.surfaceManager.setActive(embed.surface);
+        expect(root.style.display).toBe('none'); // Cornell's Markdown embed policy remains in effect.
+        expect(app.plugin.surfaceManager.getActive()).toBe(embed.surface);
+        expect(popTool.disabled).toBe(false);
+
+        // Creating Markdown in the popout must not change another window's binding.
+        outgoing.view.containerEl.addClass('mod-active');
+        app.workspace.activeLeaf = other;
+        vi.stubGlobal('activeWindow', popout);
+        app.emit('file-open', Object.assign(new TFile(), { path: 'Popout.md', extension: 'md' }));
+        app.emit('layout-change');
+        expect(popTool.disabled).toBe(true);
+        expect(tool.disabled).toBe(false);
+      } finally {
+        vi.unstubAllGlobals();
+        app.dispose();
+        frame.remove();
+        vi.useRealTimers();
+      }
+    });
+
     it('re-routes after a same-leaf Markdown transition commits', async () => {
       vi.useFakeTimers();
       try {
@@ -184,7 +367,7 @@ describe('BlackboardPlugin', () => {
 
         await vi.runAllTimersAsync();
 
-        expect(toolbar.setSurfaceBindingEnabled).toHaveBeenLastCalledWith(true);
+        expect(toolbar.setSurfaceBindingEnabled).toHaveBeenLastCalledWith(true, boardContent);
         expect(plugin.surfaceManager.getActive()).toBe(surface);
         expect(toolbar.refreshBinding).toHaveBeenCalled();
         leafContainer.remove();

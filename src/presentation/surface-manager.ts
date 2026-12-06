@@ -39,15 +39,21 @@ export class SurfaceManager {
    * picks any registered surface within the view; otherwise hides (null).
    */
   activateForView(viewContainer: HTMLElement | null): void {
-    if (!viewContainer) { this.setActive(null); return; }
+    this.setActive(viewContainer ? this.surfaceForView(viewContainer)?.surface ?? null : null);
+  }
+
+  surfaceForView(viewContainer: HTMLElement): { surface: DrawingSurface; el: HTMLElement } | null {
+    if (!viewContainer.isConnected) return null;
+    const belongsToVisibleView = (el: HTMLElement) => viewContainer.contains(el) &&
+      !el.closest('[hidden]') && el.checkVisibility?.({ visibilityProperty: true }) !== false;
     if (this.active) {
       const el = this.registry.get(this.active);
-      if (el && viewContainer.contains(el)) return;
+      if (el && belongsToVisibleView(el)) return { surface: this.active, el };
     }
     for (const [surface, el] of this.registry) {
-      if (viewContainer.contains(el)) { this.setActive(surface); return; }
+      if (belongsToVisibleView(el)) return { surface, el };
     }
-    this.setActive(null);
+    return null;
   }
 
   setActive(surface: DrawingSurface | null): void {
