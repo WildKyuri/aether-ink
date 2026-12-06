@@ -881,7 +881,10 @@ export class BlackboardView extends TextFileView {
       if (__DEV_BUILD__ && inputDebugEnabled()) {
         inputDebugLog(`DOWN ${e.pointerType} in=${inside ? 'Y' : 'N'} draw=${drawInput ? 'Y' : 'N'} tgt=${dbgTarget(e.target)}${inside && drawInput ? ' OK' : ' REJECT'}`);
       }
-      if (!inside) return;
+      if (!inside) {
+        if (this.isEmbedded) this.spacePan?.pointerDownOnCanvasMover(e);
+        return;
+      }
       if (this.scrubbyZoom?.pointerDown(e)) return;
       if (this.spacePan?.pointerDown(e)) return;
 

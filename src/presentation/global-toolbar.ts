@@ -843,9 +843,18 @@ export class GlobalToolbar {
           ? 'eraser'
           : null;
     if (!tool) return;
+    if (tool === 'selection' && (target?.isContentEditable || target?.closest?.('.cm-editor, .modal-container'))) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     this.selectTool(tool);
+    if (tool === 'selection') {
+      // V hands keyboard focus to the drawing instead of leaving Space on a button or link.
+      const local = this.localSurface(this.manager.getActive(), this.manager.getActiveElement());
+      if (local?.surface === this.surface && local.el.isConnected) {
+        if (!local.el.hasAttribute('tabindex')) local.el.tabIndex = -1;
+        local.el.focus({ preventScroll: true });
+      }
+    }
   }
 
   private positionPopover(p: HTMLElement): void {

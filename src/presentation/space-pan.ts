@@ -57,6 +57,16 @@ export class SpacePan {
     if (this.drag?.id === event.pointerId) this.reset();
   };
 
+  pointerDownOnCanvasMover(event: PointerEvent): void {
+    const mover = event.target as HTMLElement | null;
+    if (!this.held || !mover?.classList?.contains('canvas-mover') ||
+        mover.parentElement !== this.element.closest('.canvas-wrapper')) return;
+    // Obsidian covers Canvas with its own Space-drag layer. Keep its native pan unless
+    // the topmost element beneath that layer belongs to this drawing.
+    const hit = this.doc.elementsFromPoint?.(event.clientX, event.clientY).find((el) => el !== mover);
+    if (hit && this.element.contains(hit)) this.pointerDown(event);
+  }
+
   pointerDown(event: PointerEvent): boolean {
     if (!this.held || this.drag || event.button !== 0 || !this.element.isConnected ||
         !this.isActive() || !this.canStart(event)) return false;

@@ -2,7 +2,7 @@ import { JSDOM } from 'jsdom';
 import { installInstanceOf, installObsidianDom } from './setup';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TFile, WorkspaceLeaf } from 'obsidian';
-import { DEFAULT_PLUGIN_SETTINGS } from '../src/domain/entities';
+import { DEFAULT_PLUGIN_SETTINGS, DEFAULT_TOOL_STATE } from '../src/domain/entities';
 import type { BlackboardFile } from '../src/domain/entities';
 
 vi.mock('../src/infrastructure/canvas-renderer', () => {
@@ -93,6 +93,8 @@ import { DrawingEngine } from '../src/infrastructure/canvas-renderer';
 import { DocumentStore } from '../src/application/document-store';
 import { serialize, deserialize } from '../src/application/file-format';
 import { SurfaceManager } from '../src/presentation/surface-manager';
+import { ToolManager } from '../src/domain/tool-manager';
+import { GlobalToolbar } from '../src/presentation/global-toolbar';
 
 function createView(settings = DEFAULT_PLUGIN_SETTINGS): BlackboardView {
   const leaf = new WorkspaceLeaf();
@@ -1631,6 +1633,90 @@ describe('BlackboardView', () => {
       document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
       await view.onClose();
       view.contentEl.remove();
+    });
+
+    it('pans with Space after pressing and releasing V from a focused workspace control', async () => {
+      const host = document.body.createDiv();
+      const control = host.createEl('button', { text: 'Workspace tab' });
+      const content = host.createDiv({ cls: 'workspace-leaf mod-active' }).createDiv({ cls: 'view-content' });
+      const manager = new SurfaceManager();
+      const tools = new ToolManager({ ...DEFAULT_TOOL_STATE });
+      const view = createViewWith(manager, tools);
+      Object.assign(view, { app: { workspace: { getActiveViewOfType: () => view } } });
+      content.appendChild(view.contentEl);
+      await view.onOpen();
+      const toolbar = new GlobalToolbar(host, manager);
+      const engine = (view as any).engine;
+      const drawing = (view as any).drawingContainer as HTMLElement;
+      const selection = (view as any).selectionController;
+      const persist = vi.spyOn(view as any, 'persist');
+      const key = (type: string, code: string, value: string) => document.activeElement!.dispatchEvent(
+        new KeyboardEvent(type, { code, key: value, bubbles: true, cancelable: true }),
+      );
+      const mouse = (target: HTMLElement, type: string, x: number, y: number) => target.dispatchEvent(
+        new PointerEvent(type, { pointerType: 'mouse', pointerId: 41, button: 0, clientX: x, clientY: y,
+          bubbles: true, cancelable: true }),
+      );
+      const drag = () => {
+        mouse(drawing, 'pointerdown', 45, 45);
+        mouse(drawing, 'pointermove', 85, 65);
+        mouse(drawing, 'pointerup', 85, 65);
+      };
+      try {
+        for (const [code, value, tool] of [['Digit1', '1', 'pen'], ['Digit2', '2', 'highlighter'], ['Digit3', '3', 'eraser']]) {
+          key('keydown', code, value);
+          key('keyup', code, value);
+          expect(tools.activeTool).toBe(tool);
+          key('keydown', 'Space', ' ');
+          drag();
+          key('keyup', 'Space', ' ');
+        }
+        expect(engine.panBy.mock.calls).toEqual([[40, 20], [40, 20], [40, 20]]);
+        engine.panBy.mockClear();
+
+        control.focus();
+        expect(document.activeElement).toBe(control);
+        key('keydown', 'KeyV', 'v');
+        key('keyup', 'KeyV', 'v');
+        expect(tools.activeTool).toBe('selection');
+        const pageMayScroll = key('keydown', 'Space', ' ');
+        drag();
+        key('keyup', 'Space', ' ');
+        expect(engine.panBy).toHaveBeenCalledExactlyOnceWith(40, 20);
+        expect(pageMayScroll).toBe(false);
+        engine.panBy.mockClear();
+        const strokes = [{
+          id: 'selected', tool: 'pen', color: '#ffffff', opacity: 1, size: 2,
+          points: [[40, 40, 0.5], [60, 60, 0.5]], timestamp: 1, hasPressure: false,
+        }];
+        engine.strokeManager.setStrokes(structuredClone(strokes));
+        mouse(drawing, 'pointerdown', 25, 25);
+        mouse(drawing, 'pointermove', 75, 75);
+        mouse(drawing, 'pointerup', 75, 75);
+        expect(selection.getSelectedIds()).toEqual(new Set(['selected']));
+
+        key('keydown', 'Space', ' ');
+        drag();
+        key('keyup', 'Space', ' ');
+        expect(engine.panBy).toHaveBeenCalledExactlyOnceWith(40, 20);
+        expect(selection.getSelectedIds()).toEqual(new Set(['selected']));
+        expect(engine.strokeManager.strokes).toEqual(strokes);
+        expect(engine.strokeManager.commitReplace).not.toHaveBeenCalled();
+        expect(persist).not.toHaveBeenCalled();
+        mouse(drawing, 'pointerdown', 140, 140);
+        mouse(drawing, 'pointerup', 140, 140);
+        expect(selection.getSelectedIds().size).toBe(0);
+        expect(tools.activeTool).toBe('selection');
+        const editor = host.createDiv({ cls: 'cm-editor' }).createEl('div', { tabIndex: 0 });
+        editor.focus();
+        expect(key('keydown', 'KeyV', 'v')).toBe(true);
+        key('keyup', 'KeyV', 'v');
+        expect(document.activeElement).toBe(editor);
+      } finally {
+        toolbar.destroy();
+        await view.onClose();
+        host.remove();
+      }
     });
 
     it.each(['key first', 'pointer first', 'blur', 'modal focus', 'tab switch', 'pointer cancel', 'lost capture'])(

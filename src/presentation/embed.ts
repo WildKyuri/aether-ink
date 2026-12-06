@@ -424,7 +424,10 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     if (__DEV_BUILD__ && inputDebugEnabled()) {
       inputDebugLog(`DOWN ${e.pointerType} in=${inside ? 'Y' : 'N'} draw=${drawInput ? 'Y' : 'N'} tgt=${dbgTarget(e.target)}${inside && drawInput ? ' OK' : ' REJECT'}`);
     }
-    if (!inside) return;
+    if (!inside) {
+      if (canvasNode) spacePan.pointerDownOnCanvasMover(e);
+      return;
+    }
     if (scrubbyZoom.pointerDown(e)) return;
     if (spacePan.pointerDown(e)) return;
     if (engine.toolManager.activeTool === 'selection') {

@@ -833,6 +833,57 @@ describe('host-driven sizing (no file-mutating resize handle)', () => {
     expect(repo.save).not.toHaveBeenCalled();
   });
 
+  it('uses Space over a selected Blackboard node through the native Canvas mover, preserving native pan outside', async () => {
+    const leaf = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+    const wrapper = leaf.createDiv({ cls: 'view-content' }).createDiv({ cls: 'canvas-wrapper' });
+    wrapper.createDiv({ cls: 'canvas-node' }).appendChild(embedEl);
+    const mover = document.createElement('div');
+    mover.className = 'canvas-mover';
+    const showMover = (event: KeyboardEvent) => { if (event.key === ' ') wrapper.appendChild(mover); };
+    const hideMover = (event: KeyboardEvent) => { if (event.key === ' ') mover.remove(); };
+    const nativePan = vi.fn();
+    mover.addEventListener('pointerdown', nativePan);
+    window.addEventListener('keydown', showMover);
+    window.addEventListener('keyup', hideMover);
+    const manager = new SurfaceManager();
+    const unmount = await mountBlackboardEmbed(repo, embedEl, filePath, settings, manager);
+    cleanup = () => {
+      window.removeEventListener('keydown', showMover);
+      window.removeEventListener('keyup', hideMover);
+      unmount();
+      leaf.remove();
+    };
+    const drawing = embedEl.querySelector<HTMLElement>('.blackboard-drawing-container')!;
+    manager.getActive()!.setTool('selection');
+    const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true, value: (x: number) => [mover, x < 100 ? drawing : wrapper],
+    });
+    const pointer = (type: string, x: number) => mover.dispatchEvent(
+      new PointerEvent(type, { pointerType: 'mouse', pointerId: 42, button: 0, clientX: x,
+        bubbles: true, cancelable: true }),
+    );
+    try {
+      drawing.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+      expect(mover.isConnected).toBe(true);
+      pointer('pointerdown', 40);
+      pointer('pointermove', 55);
+      pointer('pointerup', 55);
+      expect(engineInstances.at(-1)!.panBy).toHaveBeenCalledExactlyOnceWith(15, 0);
+      expect(nativePan).not.toHaveBeenCalled();
+
+      pointer('pointerdown', 120);
+      pointer('pointerup', 120);
+      drawing.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true }));
+      expect(nativePan).toHaveBeenCalledOnce();
+      expect(mover.isConnected).toBe(false);
+      expect(repo.save).not.toHaveBeenCalled();
+    } finally {
+      if (originalHitTest) Object.defineProperty(document, 'elementsFromPoint', originalHitTest);
+      else Reflect.deleteProperty(document, 'elementsFromPoint');
+    }
+  });
+
   it('saves a v3 file with no viewport after a stroke', async () => {
     cleanup = await mountBlackboardEmbed(repo, embedEl, filePath, settings);
     const engineInstance = engineInstances.at(-1)!;
