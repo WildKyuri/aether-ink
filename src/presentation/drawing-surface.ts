@@ -36,6 +36,8 @@ export interface DrawingSurface {
   readonly highlighterColor: string;
   canUndo(): boolean;
   canRedo(): boolean;
+  /** Settle transient pointer state when the workspace routes away from this surface. */
+  interruptInput?(): void;
 }
 
 /** Build a DrawingSurface backed by a DrawingEngine + a save callback. */

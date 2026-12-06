@@ -134,10 +134,7 @@ export class DrawingEngine {
     performanceDiagnostics.count('render.calls');
     // A synchronous initial render supersedes any RAF requested while sizing the canvases.
     // Cancel it so one mount cannot paint the same document again on the next frame.
-    if (this.rafId !== 0) {
-      this.renderWindow.cancelAnimationFrame(this.rafId);
-      this.rafId = 0;
-    }
+    this.cancelPendingRender();
     if (this.staticDirty) {
       this.renderStatic();
       this.staticDirty = false;
@@ -161,9 +158,16 @@ export class DrawingEngine {
   }
 
   requestRender(): void {
-    if (this.rafId !== 0) return;
+    if (this.rafId !== 0 || this.container.ownerDocument.hidden) return;
     performanceDiagnostics.count('render.framesScheduled');
     this.rafId = this.renderWindow.requestAnimationFrame(() => this.render());
+  }
+
+  resumeRender(): void {
+    if (this.displayWidth && this.displayHeight) this.resizeBox(this.displayWidth, this.displayHeight);
+    if (!this.staticDirty && !this.activeDirty) return;
+    this.cancelPendingRender();
+    this.requestRender();
   }
 
   exportThumbnail(): Promise<Blob | null> {
@@ -466,19 +470,27 @@ export class DrawingEngine {
    * inverting the view transform to compensate for any CSS zoom applied by
    * Obsidian Canvas (pointer offsets are in rendered px, not layout px).
    */
-  screenToDrawing(clientX: number, clientY: number, el: HTMLElement): [number, number] {
-    const rect = el.getBoundingClientRect();
+  screenToDrawing(
+    clientX: number,
+    clientY: number,
+    el: HTMLElement,
+    rect = el.getBoundingClientRect(),
+  ): [number, number] {
     const sx = rect.width ? el.clientWidth / rect.width : 1;
     const sy = rect.height ? el.clientHeight / rect.height : 1;
     const p = screenToContent((clientX - rect.left) * sx, (clientY - rect.top) * sy, this.view);
     return [p.x, p.y];
   }
 
-  destroy(): void {
+  private cancelPendingRender(): void {
     if (this.rafId !== 0) {
       this.renderWindow.cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+  }
+
+  destroy(): void {
+    this.cancelPendingRender();
     this.staticCanvas.remove();
     this.activeCanvas.remove();
   }

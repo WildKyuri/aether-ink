@@ -1618,6 +1618,7 @@ describe('BlackboardView', () => {
     it('space+drag pans on desktop (mouse) via engine.panBy', async () => {
       const view = createView();
       await view.onOpen();
+      (view as any).app = { workspace: { getActiveViewOfType: () => view } };
       const engine = (view as any).engine;
       const dc = (view as any).drawingContainer as HTMLElement;
 
@@ -1628,6 +1629,54 @@ describe('BlackboardView', () => {
       expect(engine.panBy).toHaveBeenCalledWith(30, -10);
       expect(engine.beginStroke).not.toHaveBeenCalled();
       document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+      await view.onClose();
+    });
+
+    it.each(['space', 'pointer', 'blur'])('keeps selection and history untouched when pan ends by %s', async (end) => {
+      const view = createView();
+      await view.onOpen();
+      (view as any).app = { workspace: { getActiveViewOfType: () => view } };
+      const { engine, drawingContainer, selectionController } = view as any;
+      engine.toolManager.activeTool = 'selection';
+      const selectionDown = vi.spyOn(selectionController, 'pointerDown');
+      const before = selectionController.getSelectedIds();
+      const key = (type: string) => document.dispatchEvent(new KeyboardEvent(type, { code: 'Space' }));
+      key('keydown');
+      downAt(drawingContainer, 100, 100, 'mouse', 7);
+      moveAt(125, 112, 'mouse', 7);
+      expect(engine.panBy).toHaveBeenCalledExactlyOnceWith(25, 12);
+      if (end === 'blur') window.dispatchEvent(new Event('blur'));
+      else if (end === 'space') key('keyup');
+      else upAt(125, 112, 'mouse', 7);
+      moveAt(155, 149, 'mouse', 7);
+      upAt(155, 149, 'mouse', 7);
+      key('keyup');
+      expect(engine.panBy).toHaveBeenCalledTimes(1);
+      expect(engine.beginStroke).not.toHaveBeenCalled();
+      expect(engine.strokeManager.commitReplace).not.toHaveBeenCalled();
+      expect(selectionDown).not.toHaveBeenCalled();
+      expect(selectionController.getSelectedIds()).toEqual(before);
+      expect(engine.toolManager.activeTool).toBe('selection');
+      downAt(drawingContainer, 100, 100, 'mouse', 8);
+      expect(selectionDown).toHaveBeenCalledOnce();
+      await view.onClose();
+    });
+
+    it('finishes an interrupted stroke once and starts a fresh gesture after refocus', async () => {
+      const view = createView();
+      await view.onOpen();
+      const { engine, drawingContainer } = view as any;
+      downAt(drawingContainer, 100, 100, 'mouse', 1);
+      moveAt(130, 90, 'mouse', 1);
+      window.dispatchEvent(new Event('blur'));
+      expect(engine.endStroke).toHaveBeenCalledOnce();
+      window.dispatchEvent(new Event('focus'));
+      upAt(130, 90, 'mouse', 1);
+      expect(engine.endStroke).toHaveBeenCalledOnce();
+      downAt(drawingContainer, 140, 100, 'mouse', 2);
+      upAt(140, 100, 'mouse', 2);
+      expect(engine.endStroke).toHaveBeenCalledTimes(2);
+      await view.onClose();
     });
 
     it('Space does not page-scroll the pane while this view is active (it is the pan modifier)', async () => {
@@ -1637,7 +1686,6 @@ describe('BlackboardView', () => {
       const ev = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true });
       document.dispatchEvent(ev);
       expect(ev.defaultPrevented).toBe(true);
-      expect((view as any).spaceDown).toBe(true);
       document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
       await view.onClose();
     });
@@ -1883,6 +1931,34 @@ describe('BlackboardView shared-document sync (one source of truth)', () => {
     await view.onClose();
 
     expect(modify).not.toHaveBeenCalled();
+  });
+
+  it('reattaches the same board after a clear and focus without writing through Obsidian', async () => {
+    const store = new DocumentStore({ saveDelayMs: 10_000 });
+    const canonical = fileWith([strokeOf('already-saved')]);
+    const repo = mkRepo(canonical);
+    const view = mountView(store, repo, 'Restored.blackboard');
+    document.body.appendChild(view.contentEl);
+    const modify = vi.fn();
+    (view as any).app = { vault: { modify } };
+    try {
+      await view.onOpen();
+      await tick();
+      const { engine, drawingContainer } = view as any;
+      Object.defineProperty(drawingContainer, 'clientWidth', { value: 800 });
+      view.clear();
+      expect((view as any).handle).toBeNull();
+
+      window.dispatchEvent(new Event('focus'));
+      await tick();
+      expect(engine.loadStrokes).toHaveBeenLastCalledWith(canonical.strokes);
+      expect((view as any).contentLoaded).toBe(true);
+      expect(modify).not.toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
+    } finally {
+      await view.onClose();
+      view.contentEl.remove();
+    }
   });
 
   describe('popout document binding', () => {

@@ -87,6 +87,7 @@ vi.mock('../src/domain/geometry', () => ({
 }));
 
 import { mountBlackboardEmbed } from '../src/presentation/embed';
+import { SurfaceManager } from '../src/presentation/surface-manager';
 import { DocumentStore } from '../src/application/document-store';
 import { deserialize, serialize } from '../src/application/file-format';
 import { exportSvg } from '../src/application/export-service';
@@ -1103,7 +1104,7 @@ describe('surface activation and pen pointer handling', () => {
   it('registers a drawing surface and activates it on pointerdown (global toolbar)', async () => {
     const register = vi.fn();
     const setActive = vi.fn();
-    const sm = { register, setActive, unregister: vi.fn(), notifyStrokeStart: vi.fn() } as any;
+    const sm = { register, setActive, unregister: vi.fn(), notifyStrokeStart: vi.fn(), notifyStrokeEnd: vi.fn() } as any;
     cleanup = await mountBlackboardEmbed(repo, embedEl, filePath, settings, sm);
     expect(register).toHaveBeenCalled();
 
@@ -1115,6 +1116,45 @@ describe('surface activation and pen pointer handling', () => {
     document.dispatchEvent(downEvent);
 
     expect(setActive).toHaveBeenCalled();
+  });
+
+  it.each(['markdown', 'canvas'])('pans in selection mode and resumes drawing on a %s embed', async (kind) => {
+    const leaf = document.body.createDiv({ cls: 'workspace-leaf mod-active' });
+    const view = leaf.createDiv({ cls: 'view-content' });
+    (kind === 'canvas' ? view.createDiv({ cls: 'canvas-node' }) : view).appendChild(embedEl);
+    const manager = new SurfaceManager();
+    try {
+      cleanup = await mountBlackboardEmbed(repo, embedEl, filePath, settings, manager);
+      const surface = manager.getActive()!;
+      surface.setTool('selection');
+      const engine = engineInstances.at(-1)!;
+      const dc = embedEl.querySelector('.blackboard-drawing-container')!;
+      const down = () => dc.dispatchEvent(new PointerEvent('pointerdown', {
+        pointerType: 'mouse', pointerId: 1, clientX: 10, clientY: 10, bubbles: true,
+      }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+      down();
+      document.dispatchEvent(new PointerEvent('pointermove', {
+        pointerType: 'mouse', pointerId: 1, clientX: 30, clientY: 20,
+      }));
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+      expect(engine.panBy).toHaveBeenCalledExactlyOnceWith(20, 10);
+      expect(surface.activeTool).toBe('selection');
+      expect(engine.beginStroke).not.toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
+
+      surface.setTool('pen');
+      down();
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+      expect(engine.beginStroke).toHaveBeenCalledOnce();
+      expect(engine.endStroke).toHaveBeenCalledOnce();
+      expect(repo.save).toHaveBeenCalledOnce();
+    } finally {
+      cleanup?.();
+      leaf.remove();
+    }
   });
 
   // iPad regressions where Pencil strokes dropped mid-word (issues #17-22).
@@ -1747,9 +1787,13 @@ describe('markdown embed re-fits on host resize with the maxScale cap', () => {
     engine.fitReferenceSize.mockClear();
     engine.setDisplaySize.mockClear();
 
+    const dc = embedEl.querySelector('.blackboard-drawing-container')!;
+    for (const cb of roCallbacks) cb([], {} as ResizeObserver);
+    expect(engine.setDisplaySize).not.toHaveBeenCalled();
+    Object.defineProperties(dc, { clientWidth: { value: 320 }, clientHeight: { value: 240 } });
     for (const cb of roCallbacks) cb([], {} as ResizeObserver);
 
-    expect(engine.setDisplaySize).toHaveBeenCalled();
+    expect(engine.setDisplaySize).toHaveBeenCalledExactlyOnceWith(320, 240);
     expect(engine.fitReferenceSize).toHaveBeenCalled();
     expect(engine.fitReferenceSize.mock.calls.at(-1)![3]).toBe(1);
     expect(engine.resizeBox).not.toHaveBeenCalled();

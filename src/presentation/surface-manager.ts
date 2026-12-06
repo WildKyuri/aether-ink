@@ -39,15 +39,25 @@ export class SurfaceManager {
    * picks any registered surface within the view; otherwise hides (null).
    */
   activateForView(viewContainer: HTMLElement | null): void {
-    if (!viewContainer) { this.setActive(null); return; }
+    const next = viewContainer ? this.surfaceForView(viewContainer)?.surface ?? null : null;
+    if (this.active !== next) this.active?.interruptInput?.();
+    this.setActive(next);
+  }
+
+  surfaceForView(viewContainer: HTMLElement): { surface: DrawingSurface; el: HTMLElement } | null {
+    if (!viewContainer.isConnected || viewContainer.closest('[hidden]')) return null;
     if (this.active) {
       const el = this.registry.get(this.active);
-      if (el && viewContainer.contains(el)) return;
+      if (el && viewContainer.contains(el) && this.isSurfaceVisible(el)) return { surface: this.active, el };
     }
     for (const [surface, el] of this.registry) {
-      if (viewContainer.contains(el)) { this.setActive(surface); return; }
+      if (viewContainer.contains(el) && this.isSurfaceVisible(el)) return { surface, el };
     }
-    this.setActive(null);
+    return null;
+  }
+
+  private isSurfaceVisible(el: HTMLElement): boolean {
+    return !el.closest('[hidden]') && (el.checkVisibility?.({ visibilityProperty: true }) ?? true);
   }
 
   setActive(surface: DrawingSurface | null): void {
@@ -118,17 +128,8 @@ export class SurfaceManager {
    */
   surfaceForDocument(doc: Document): { surface: DrawingSurface; el: HTMLElement } | null {
     const activeView = this.resolveActiveView(doc);
-    if (activeView) {
-      // A view can host several surfaces (embeds, canvas nodes); the focused one keeps control.
-      const activeEl = this.active ? this.registry.get(this.active) ?? null : null;
-      if (activeEl && activeEl.ownerDocument === doc && activeView.contains(activeEl)) {
-        return { surface: this.active as DrawingSurface, el: activeEl };
-      }
-      for (const [surface, el] of this.registry) {
-        if (el.ownerDocument === doc && activeView.contains(el)) return { surface, el };
-      }
-      return null;
-    }
+    if (activeView) return this.surfaceForView(activeView);
+    if (doc.querySelector('.workspace-leaf')) return null;
     for (const [surface, el] of this.registry) {
       if (el.ownerDocument === doc) return { surface, el };
     }
@@ -141,15 +142,7 @@ export class SurfaceManager {
    */
   visibleSurfaceForDocument(doc: Document): { surface: DrawingSurface; el: HTMLElement } | null {
     const activeView = this.resolveActiveView(doc);
-    if (!activeView) return null;
-    const activeEl = this.active ? this.registry.get(this.active) ?? null : null;
-    if (activeEl && activeEl.ownerDocument === doc && activeView.contains(activeEl)) {
-      return { surface: this.active as DrawingSurface, el: activeEl };
-    }
-    for (const [surface, el] of this.registry) {
-      if (el.ownerDocument === doc && activeView.contains(el)) return { surface, el };
-    }
-    return null;
+    return activeView ? this.surfaceForView(activeView) : null;
   }
 
   /** Active, visible surface eligible for a command-palette operation. */

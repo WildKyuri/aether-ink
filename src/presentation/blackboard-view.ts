@@ -115,9 +115,6 @@ export class BlackboardView extends TextFileView {
   private navPointers: Map<number, { x: number; y: number }> = new Map();
   private pinchPrev: { dist: number; x: number; y: number } | null = null;
   // Desktop space+drag pan state.
-  private spaceDown: boolean = false;
-  private spacePanActive: boolean = false;
-  private spacePanPrev: { x: number; y: number } | null = null;
   // Eraser drag batch: the stroke list before the drag (one undo step per drag) and the
   // previous pointer position in drawing space (so the rubber sweeps a segment, not dots).
   private eraseBefore: Stroke[] | null = null;
@@ -333,12 +330,26 @@ export class BlackboardView extends TextFileView {
       this.drawingContainer.ownerDocument,
       this.drawingContainer,
       this.engine,
-      () => this.surfaceManager?.surfaceForDocument(this.drawingContainer!.ownerDocument)?.surface === this.surface,
+      () => this.surfaceManager
+        ? this.activeSurfaceForDocument() === this.surface
+        : (this.app?.workspace?.getActiveViewOfType?.(BlackboardView) ?? null) === this,
       () => {
         this.userInteracted = true;
         if (this.surface) this.surfaceManager?.setActive(this.surface);
       },
+      {
+        canPan: () => !this.strokeActive && !this.selectionController?.isDragging,
+        pan: (dx, dy) => this.engine?.panBy(dx, dy),
+        suspend: () => this.interruptInput(),
+        resume: () => {
+          if (!this.drawingContainer?.isConnected || !this.drawingContainer.clientWidth) return;
+          if (!this.contentLoaded && !this.handle) void this.attachToStore();
+          this.layoutStandalone();
+          this.engine?.resumeRender?.();
+        },
+      },
     );
+    this.surface.interruptInput = () => this.interruptInput();
     this.setupDocumentListeners();
     this.diagnosticListenerCount = this.docListeners
       .filter((listener) => listener.type !== '__observer__').length;
@@ -361,7 +372,8 @@ export class BlackboardView extends TextFileView {
    * more than once and safe if the view closes while it waits.
    */
   private async attachToStore(): Promise<void> {
-    if (!this.store || !this.repo || !this.file || this.handle || this.attaching || !this.engine) return;
+    if (!this.editing || !this.store || !this.repo || !this.file || this.handle || this.attaching || !this.engine) return;
+    const engine = this.engine;
     const path = this.file.path;
     this.attaching = true;
     try {
@@ -369,10 +381,8 @@ export class BlackboardView extends TextFileView {
       // Obsidian reuses a leaf's view for another file in the same tab. The handle is bound to
       // a document entry, so attaching the wrong one would write this file's strokes into the
       // previous document. Verify the path after the await and re-attach to the real one.
-      if (!this.engine || this.file?.path !== path) {
+      if (!this.editing || this.engine !== engine || this.file?.path !== path) {
         handle.release();
-        this.attaching = false;
-        if (this.engine) void this.attachToStore();
         return;
       }
       this.handle = handle;
@@ -402,21 +412,22 @@ export class BlackboardView extends TextFileView {
         this.engine.requestRender();
       });
     } catch (error) {
+      if (!this.editing || this.engine !== engine || this.file?.path !== path) return;
       // A document that cannot be read must never be treated as an empty drawing.
       this.contentLoaded = false;
       this.documentReadonly = true;
       this.notifyDocumentProblem(path, error);
     } finally {
       this.attaching = false;
+      if (this.editing && (this.engine !== engine || this.file?.path !== path)) void this.attachToStore();
     }
   }
 
   /** Adopt the store's read-only/recovered state for this view. */
   private applyHandleState(handle: SharedDocumentHandle): void {
-    if (!handle.isReadonly?.()) return;
-    this.documentReadonly = true;
-    this.contentLoaded = false;
-    this.notifyRecovery(handle);
+    this.documentReadonly = handle.isReadonly?.() ?? false;
+    this.contentLoaded = !this.documentReadonly;
+    if (this.documentReadonly) this.notifyRecovery(handle);
   }
 
   private notifyRecovery(handle: SharedDocumentHandle): void {
@@ -502,7 +513,7 @@ export class BlackboardView extends TextFileView {
     }
     if (this.documentReadonly) return;
     if (this.handle) this.handle.commit(this.buildFile());
-    else this.requestSave();
+    else if (!this.store) this.requestSave();
   }
 
   /**
@@ -614,6 +625,7 @@ export class BlackboardView extends TextFileView {
   }
 
   clear(): void {
+    this.interruptInput();
     if (this.engine) this.engine.strokeManager.reset();
     // The engine no longer holds the file's strokes; getViewData() must fall back to the last
     // loaded bytes rather than serialize this empty engine over a real drawing (data loss).
@@ -628,6 +640,8 @@ export class BlackboardView extends TextFileView {
   }
 
   async onClose(): Promise<void> {
+    this.editing = false;
+    this.interruptInput();
     this.contentEl.classList.remove('blackboard-standalone-host');
     if (this.scope) {
       for (const h of this.keyHandlers) this.scope.unregister(h);
@@ -640,7 +654,7 @@ export class BlackboardView extends TextFileView {
     // Flush any unsaved strokes before tearing down. With the store attached it is the only
     // writer and flushes its own pending save on release(), so only the no-store path writes
     // through Obsidian here (this avoids a double write).
-    if (this.engine && this.file && !this.handle) {
+    if (this.engine && this.file && !this.store) {
       try {
         await this.app.vault.modify(this.file, this.getViewData());
       } catch {
@@ -689,10 +703,25 @@ export class BlackboardView extends TextFileView {
     this.lastStandaloneSize = null;
     this.navPointers.clear();
     this.pinchPrev = null;
-    this.spaceDown = false;
-    this.spacePanActive = false;
-    this.spacePanPrev = null;
-    this.editing = false;
+  }
+
+  private finishStroke(): void {
+    if (!this.strokeActive || !this.engine) return;
+    this.strokeActive = false;
+    if (this.eraseBefore) this.finishEraseDrag();
+    else {
+      this.engine.endStroke();
+      this.persist();
+    }
+    this.surfaceManager?.notifyStrokeEnd();
+  }
+
+  private interruptInput(): void {
+    this.scrubbyZoom?.reset();
+    this.navPointers.clear();
+    this.pinchPrev = null;
+    this.selectionController?.interrupt();
+    this.finishStroke();
   }
 
   /**
@@ -891,17 +920,8 @@ export class BlackboardView extends TextFileView {
         return;
       }
 
-      // Standalone desktop space+drag pan (mouse held with the space bar down).
-      if (!this.isEmbedded && this.spaceDown && e.pointerType !== 'touch') {
-        e.stopPropagation();
-        e.preventDefault();
-        this.userInteracted = true;
-        this.spacePanActive = true;
-        this.spacePanPrev = { x: e.clientX, y: e.clientY };
-        return;
-      }
-
       if (!drawInput) return;
+      if (this.store && !this.handle) return;
       // A finger gesture is in progress. The Pencil wins over it: on iPad the palm usually rests
       // on the screen before the Pencil touches down, and that touch must not swallow the stroke.
       // Drop the navigation pointers (the resting palm's later moves and lift are then ignored as
@@ -968,17 +988,6 @@ export class BlackboardView extends TextFileView {
         return;
       }
 
-      // Standalone desktop space+drag pan.
-      if (!this.isEmbedded && this.spacePanActive && this.spacePanPrev) {
-        e.stopPropagation();
-        e.preventDefault();
-        const dx = e.clientX - this.spacePanPrev.x;
-        const dy = e.clientY - this.spacePanPrev.y;
-        this.spacePanPrev = { x: e.clientX, y: e.clientY };
-        if (dx || dy) engine.panBy(dx, dy);
-        return;
-      }
-
       if (!this.strokeActive) return;
       if (!isDrawingInput(e)) return;
       e.stopPropagation();
@@ -998,26 +1007,10 @@ export class BlackboardView extends TextFileView {
         e.stopPropagation();
         return;
       }
-      if (!this.isEmbedded && this.spacePanActive) {
-        this.spacePanActive = false;
-        this.spacePanPrev = null;
-        e.stopPropagation();
-        return;
-      }
       if (!this.strokeActive) return;
       if (!isDrawingInput(e)) return;
-      this.strokeActive = false;
       e.stopPropagation();
-      const tool = engine.toolManager.activeTool;
-      if (tool !== 'eraser') {
-        engine.endStroke();
-        this.persist();
-      } else {
-        this.finishEraseDrag();
-      }
-      // Update the toolbar's undo/redo as soon as a stroke or erase commits, so the undo
-      // arrow lights up right away rather than on the next tap.
-      this.surfaceManager?.notifyStrokeEnd();
+      this.finishStroke();
       if (__DEV_BUILD__ && inputDebugEnabled()) inputDebugLog(`UP committed total=${engine.strokeManager.strokes.length}`);
     };
 
@@ -1077,26 +1070,9 @@ export class BlackboardView extends TextFileView {
             }
           }
         }
-        if (e.code !== 'Space') return;
-        this.spaceDown = true;
-        // Space is the pan modifier here, so it must not also do the browser's page-scroll: that
-        // smooth-scrolls the pane and slides the surface under the pointer mid-stroke. Only when
-        // this view is the active one and focus is not in a text field (typing a space elsewhere
-        // keeps working).
-        // instanceOf, not instanceof: in a popout window the target belongs to that window's
-        // HTMLElement class, which a plain instanceof against this window's class rejects.
-        const t = e.target as Node | null;
-        if (t?.instanceOf?.(HTMLElement) && (t.isContentEditable || t.closest('input, textarea, select'))) return;
-        if (this.app?.workspace?.getActiveViewOfType?.(BlackboardView) !== this) return;
-        e.preventDefault();
-      };
-      const onKeyUp = (e: KeyboardEvent) => {
-        if (e.code === 'Space') { this.spaceDown = false; this.spacePanActive = false; this.spacePanPrev = null; }
       };
       doc.addEventListener('keydown', onKeyDown, true);
-      doc.addEventListener('keyup', onKeyUp, true);
       this.docListeners.push({ type: 'keydown', fn: onKeyDown, capture: true });
-      this.docListeners.push({ type: 'keyup', fn: onKeyUp, capture: true });
     }
   }
 

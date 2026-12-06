@@ -16,6 +16,7 @@ function fakeSurface(label: string): DrawingSurface {
 afterEach(() => {
   document.querySelectorAll('.workspace-leaf').forEach((leaf) => leaf.remove());
   document.querySelectorAll('iframe').forEach((frame) => frame.remove());
+  document.querySelectorAll('.routing-fixture').forEach((view) => view.remove());
   (document.activeElement as HTMLElement | null)?.blur?.();
 });
 
@@ -39,7 +40,7 @@ describe('SurfaceManager', () => {
   it('register + activateForView routes to that surface', () => {
     const mgr = new SurfaceManager();
     const surface = fakeSurface('a');
-    const view = document.createElement('div');
+    const view = document.body.createDiv({ cls: 'routing-fixture' });
     const el = document.createElement('div');
     view.appendChild(el);
 
@@ -175,7 +176,7 @@ describe('SurfaceManager', () => {
       const mgr = new SurfaceManager();
       const a = fakeSurface('a');
       const b = fakeSurface('b');
-      const view = document.createElement('div');
+      const view = document.body.createDiv({ cls: 'routing-fixture' });
       const elA = document.createElement('div');
       const elB = document.createElement('div');
       view.appendChild(elA);
@@ -202,7 +203,7 @@ describe('SurfaceManager', () => {
       const elsewhere = document.createElement('div');
       const elA = document.createElement('div');
       elsewhere.appendChild(elA); // a's element lives outside the target view
-      const view = document.createElement('div');
+      const view = document.body.createDiv({ cls: 'routing-fixture' });
       const elB = document.createElement('div');
       view.appendChild(elB);
       mgr.register(a, elA);
@@ -212,6 +213,26 @@ describe('SurfaceManager', () => {
       mgr.activateForView(view);
 
       expect(mgr.getActive()).toBe(b);
+    });
+
+    it('interrupts the outgoing surface and never binds a hidden or detached board', () => {
+      const manager = new SurfaceManager();
+      const surface = { ...fakeSurface('board'), interruptInput: vi.fn() };
+      const view = document.body.createDiv({ cls: 'routing-fixture' });
+      const drawing = view.createDiv();
+      manager.register(surface, drawing);
+      manager.activateForView(view);
+      expect(manager.getActive()).toBe(surface);
+
+      drawing.hidden = true;
+      manager.activateForView(view);
+      expect(manager.getActive()).toBeNull();
+      expect(surface.interruptInput).toHaveBeenCalledOnce();
+
+      drawing.hidden = false;
+      view.remove();
+      manager.activateForView(view);
+      expect(manager.getActive()).toBeNull();
     });
 
     it('clears to null when no registered surface element is inside the view', () => {

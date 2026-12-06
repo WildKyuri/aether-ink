@@ -46,6 +46,29 @@ function pressZ(target: HTMLElement): void {
 }
 
 describe('ScrubbyZoom', () => {
+  it('shares visibility listeners per window and removes them after the last surface closes', () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const doc = frame.contentDocument!;
+    const win = frame.contentWindow!;
+    const listen = vi.spyOn(doc, 'addEventListener');
+    const unlisten = vi.spyOn(doc, 'removeEventListener');
+    const suspend = vi.fn();
+    const resume = vi.fn();
+    const engine = { zoomAt: vi.fn() };
+    const attach = () => new ScrubbyZoom(doc, doc.body, engine, () => true, undefined, { suspend, resume });
+    const a = attach();
+    const b = attach();
+    expect(listen.mock.calls.filter(([type]) => type === 'visibilitychange')).toHaveLength(1);
+    win.dispatchEvent(new Event('blur'));
+    expect(suspend).toHaveBeenCalledTimes(2);
+    a.destroy();
+    b.destroy();
+    expect(unlisten.mock.calls.filter(([type]) => type === 'visibilitychange')).toHaveLength(1);
+    win.dispatchEvent(new Event('focus'));
+    expect(resume).not.toHaveBeenCalled();
+    frame.remove();
+  });
+
   it('activates with Z and zooms continuously right and left without changing tools', () => {
     const { element, engine, zoom } = setup();
     const activeTool = 'pen';
