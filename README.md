@@ -66,16 +66,19 @@ los scripts ya lo pasan.
 - **Biblioteca**: clic para abrir. El menú de tres puntos o el clic derecho
   permiten renombrar, mostrar en el explorador o mover a la papelera de la
   biblioteca. El botón superior o `Ctrl+B` contrae y expande el panel.
-- **Herramientas**: selección, lápiz, resaltador y borrador. La barra indica la
+- **Herramientas**: selección, lápiz, borrador y marcatextos. La barra indica la
   herramienta activa y muestra su color y grosor cuando corresponde. Flota
   sobre el lienzo: arrastra el agarre con el ratón o la punta del lápiz, o
   enfócalo y usa las flechas. El botón de chevrón contrae la barra. La posición
   y el estado se recuerdan al volver a abrir la aplicación.
-- **Navegación**: botón de mano o `Espacio` + arrastrar para paneo; rueda para
-  desplazar; `Ctrl` + rueda, `Z` + arrastrar o pinza táctil para zoom. Los
+- **Navegación**: botón de mano o `Espacio` + arrastrar con ratón o lápiz.
+  Soltar `Espacio` restaura la herramienta anterior; los trazos seleccionados
+  se conservan. Rueda para desplazar; `Ctrl` + rueda, `Z` + arrastrar o pinza táctil para zoom. Los
   controles inferiores muestran el zoom y permiten ajustar la vista o
   cambiar de plantilla, incluidas las Cornell.
-- **Atajos**: `V/P/H/E` o `1-4` herramientas, `Ctrl+Z` deshacer,
+- **Atajos**: `V` selección, `1` lápiz, `2` borrador, `3` marcatextos.
+  `Esc` cancela el gesto en curso y deselecciona sin borrar lo guardado.
+  `Ctrl+Z` deshacer,
   `Ctrl+Shift+Z` rehacer, `Ctrl+S` forzar guardado,
   `Ctrl+Shift+O` OCR, `Ctrl+N` nueva.
 - **OCR y exportación**: sus botones están junto al nombre de la pizarra.

@@ -24,6 +24,10 @@ export function isInContact(event: PointerSampleLike): boolean {
   return isDrawingPointer(event.pointerType) && ((event.buttons & 1) !== 0 || event.pressure > 0);
 }
 
+export function isPrimaryContact(event: PointerSampleLike & { readonly button: number }): boolean {
+  return (event.button === 0 || (event.pointerType === 'pen' && event.button === -1)) && isInContact(event);
+}
+
 /** Real pressure when the device reports it; a neutral value when it does not. */
 export function pressureOf(event: PointerSampleLike): number {
   const pressure = event.pressure;

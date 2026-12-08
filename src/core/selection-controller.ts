@@ -16,6 +16,7 @@ import {
 import type { DrawingEngine } from './drawing-engine';
 import { sharedVectorClipboard, type VectorClipboard } from './vector-clipboard';
 import { performanceDiagnostics } from './performance-diagnostics';
+import { isPrimaryContact } from './pointer-samples';
 
 type Point2 = { x: number; y: number };
 let liveSelectionControllers = 0;
@@ -70,6 +71,9 @@ export class SelectionController {
   private destroyed = false;
   private readonly onKeyDown = (event: KeyboardEvent) => this.keyDown(event);
   private readonly onContextMenu = (event: MouseEvent) => this.showContextMenu(event);
+  private readonly onLostCapture = (event: PointerEvent) => {
+    if (this.gesture?.pointerId === event.pointerId) this.interrupt();
+  };
   private readonly onDocumentPointerDown = (event: PointerEvent) => {
     if (this.contextMenu && !this.contextMenu.contains(event.target as Node | null)) {
       this.closeContextMenu();
@@ -85,6 +89,7 @@ export class SelectionController {
   ) {
     doc.addEventListener('keydown', this.onKeyDown, true);
     container.addEventListener('contextmenu', this.onContextMenu);
+    container.addEventListener('lostpointercapture', this.onLostCapture);
     doc.addEventListener('pointerdown', this.onDocumentPointerDown, true);
     liveSelectionControllers++;
     performanceDiagnostics.gauge('listeners.selectionControllers', liveSelectionControllers);
@@ -98,20 +103,13 @@ export class SelectionController {
     return this.selected.size > 0;
   }
 
-  hasPointerGesture(): boolean {
-    return this.gesture !== null;
-  }
-
   /** Detached vector snapshot. Group expansion happens before cloning. */
   snapshotSelectedStrokes(): Stroke[] {
     return this.selectedStrokes();
   }
 
   pointerDown(event: PointerEvent): boolean {
-    if (!this.options.isActive() || (event.pointerType !== 'pen' && event.pointerType !== 'mouse')) {
-      return false;
-    }
-    if (event.button !== 0 && event.pointerType === 'mouse') return false;
+    if (!this.options.isActive() || this.gesture || !isPrimaryContact(event)) return false;
     this.options.activate();
     const point = this.point(event);
     const bounds = this.bounds();
@@ -145,6 +143,11 @@ export class SelectionController {
         current: point,
         additive: event.shiftKey,
       };
+    }
+    try {
+      this.container.setPointerCapture(event.pointerId);
+    } catch {
+      // Document listeners remain available when the pointer cannot be captured.
     }
     this.refreshOverlay();
     return true;
@@ -184,6 +187,10 @@ export class SelectionController {
   pointerEnd(event: PointerEvent): boolean {
     const gesture = this.gesture;
     if (!gesture || gesture.pointerId !== event.pointerId) return false;
+    if (event.type === 'pointercancel') {
+      this.interrupt();
+      return true;
+    }
     if (gesture.kind === 'marquee') {
       const area = normalizedBounds(
         gesture.start.x,
@@ -201,7 +208,7 @@ export class SelectionController {
     } else if (gesture.changed && this.engine.strokeManager.commitReplace(gesture.before)) {
       this.options.commit();
     }
-    this.gesture = null;
+    this.releaseGesture();
     this.refreshOverlay();
     this.options.selectionChanged?.();
     return true;
@@ -219,21 +226,21 @@ export class SelectionController {
       this.engine.strokeManager.setStrokes(cloneStrokes(gesture.before));
       this.repaint();
     }
-    this.gesture = null;
+    this.releaseGesture();
     this.refreshOverlay();
   }
 
-  cancel(): void {
-    this.interrupt();
-    this.selected.clear();
-    this.refreshOverlay();
-    this.options.selectionChanged?.();
+  private releaseGesture(): void {
+    const gesture = this.gesture;
+    this.gesture = null;
+    if (gesture && this.container.hasPointerCapture(gesture.pointerId)) {
+      this.container.releasePointerCapture(gesture.pointerId);
+    }
   }
 
   clearSelection(): void {
-    this.gesture = null;
+    this.interrupt();
     this.selected.clear();
-    this.closeContextMenu();
     this.refreshOverlay();
     this.options.selectionChanged?.();
   }
@@ -313,10 +320,10 @@ export class SelectionController {
     this.destroyed = true;
     this.doc.removeEventListener('keydown', this.onKeyDown, true);
     this.container.removeEventListener('contextmenu', this.onContextMenu);
+    this.container.removeEventListener('lostpointercapture', this.onLostCapture);
     this.doc.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
-    this.closeContextMenu();
+    this.interrupt();
     this.engine.setSelectionOverlay?.(null);
-    this.gesture = null;
     this.selected.clear();
     liveSelectionControllers--;
     performanceDiagnostics.gauge('listeners.selectionControllers', liveSelectionControllers);
@@ -359,18 +366,6 @@ export class SelectionController {
         operation();
         return;
       }
-    }
-    if (event.key === 'Escape') {
-      if (this.contextMenu) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        this.closeContextMenu();
-      } else if (this.gesture || this.selected.size > 0) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        this.cancel();
-      }
-      return;
     }
     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
     if (this.selected.size === 0 || this.gesture) return;
@@ -506,6 +501,7 @@ export class SelectionController {
     const element = target as HTMLElement | null;
     return !!element && (
       element.isContentEditable ||
-      !!element.closest?.('input, textarea, select, [contenteditable="true"]')
+      !!element.closest?.('dialog, input, textarea, select, [contenteditable="true"]')
     );
-  }}
+  }
+}

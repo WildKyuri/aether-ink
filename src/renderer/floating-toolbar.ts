@@ -1,4 +1,4 @@
-import { isInContact } from '../core/pointer-samples';
+import { isPrimaryContact } from '../core/pointer-samples';
 
 type Position = { x: number; y: number };
 type ToolbarState = Position & { collapsed: boolean };
@@ -27,7 +27,9 @@ function restoreState(): ToolbarState {
   }
 }
 
-export function bindFloatingToolbar(area: HTMLElement, toolbar: HTMLElement, view: HTMLElement): void {
+export function bindFloatingToolbar(
+  area: HTMLElement, toolbar: HTMLElement, view: HTMLElement, surface: HTMLElement,
+): void {
   const grip = toolbar.querySelector<HTMLButtonElement>('#toolbar-grip')!;
   const toggle = toolbar.querySelector<HTMLButtonElement>('#toolbar-toggle')!;
   const tools = toolbar.querySelector<HTMLElement>('#toolbar-tools')!;
@@ -85,8 +87,8 @@ export function bindFloatingToolbar(area: HTMLElement, toolbar: HTMLElement, vie
   }
 
   grip.addEventListener('pointerdown', (event) => {
-    const penTip = event.pointerType === 'pen' && event.button === -1 && isInContact(event);
-    if (drag || (event.button !== 0 && !penTip)) return;
+    const touch = event.pointerType === 'touch' && event.button === 0;
+    if (drag || (!touch && !isPrimaryContact(event))) return;
     const box = toolbar.getBoundingClientRect();
     drag = {
       id: event.pointerId,
@@ -118,6 +120,26 @@ export function bindFloatingToolbar(area: HTMLElement, toolbar: HTMLElement, vie
     if (drag?.id === event.pointerId) finishDrag(false);
   });
   window.addEventListener('blur', () => finishDrag(false));
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') finishDrag(false);
+  }, true);
+
+  for (const bar of [toolbar, view]) {
+    bar.addEventListener('pointerdown', (event) => {
+      const target = event.target;
+      if (event.pointerType !== 'pen' || !isPrimaryContact(event) || !(target instanceof Element)) return;
+      const button = target.closest('button');
+      if (!button || button === grip) return;
+      // Pen buttons follow hit-testing all the way to release; only the grip owns a drag.
+      if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    bar.addEventListener('click', (event) => {
+      const button = event.target instanceof Element ? event.target.closest('button') : null;
+      const pointerClick = event.detail > 0 || (event instanceof PointerEvent && event.pointerType !== '');
+      if (pointerClick && button && button !== grip) surface.focus({ preventScroll: true });
+    });
+  }
 
   grip.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;

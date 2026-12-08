@@ -118,7 +118,7 @@ async function flush(): Promise<void> {
 
 function syncToolbar(): void {
   const tool = tools.activeTool;
-  const pan = editor.panMode;
+  const pan = editor.handActive;
   let activeButton: HTMLElement = panButton;
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
     const pressed = !pan && button.dataset.tool === tool;
@@ -399,11 +399,10 @@ async function checkOcr(): Promise<void> {
 }
 
 function bindUi(): void {
-  bindFloatingToolbar(el('drawing-area'), el('writing-toolbar'), el('view-toolbar'));
+  bindFloatingToolbar(el('drawing-area'), el('writing-toolbar'), el('view-toolbar'), surface);
   sidebarToggle.addEventListener('click', toggleSidebar);
   panButton.addEventListener('click', () => {
     editor.setPanMode(!editor.panMode);
-    syncToolbar();
   });
 
   el('new-doc').addEventListener('click', () => {
@@ -427,7 +426,6 @@ function bindUi(): void {
     button.addEventListener('click', () => {
       const tool = button.dataset.tool as 'selection' | 'pen' | 'highlighter' | 'eraser';
       editor.setTool(tool);
-      syncToolbar();
     });
   }
 
@@ -502,9 +500,10 @@ function bindUi(): void {
 
   document.addEventListener('keydown', (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.defaultPrevented || document.querySelector('dialog[open]') ||
+        target?.closest('input, textarea, select, [contenteditable="true"]')) return;
     const mod = event.ctrlKey || event.metaKey;
-    if (mod && event.key.toLowerCase() === 'b' && !target?.closest('dialog')) {
+    if (mod && event.key.toLowerCase() === 'b') {
       event.preventDefault();
       if (!event.repeat) toggleSidebar();
       return;
@@ -535,13 +534,14 @@ function bindUi(): void {
       editor.redo();
       return;
     }
-    if (!mod) {
+    if (!mod && !event.altKey && !event.shiftKey) {
       const key = event.key.toLowerCase();
-      const mapped = { v: 'selection', p: 'pen', h: 'highlighter', e: 'eraser', 1: 'selection', 2: 'pen', 3: 'highlighter', 4: 'eraser' } as const;
+      const mapped = { v: 'selection', 1: 'pen', 2: 'eraser', 3: 'highlighter' } as const;
       const tool = mapped[key as keyof typeof mapped];
       if (tool) {
+        event.preventDefault();
         editor.setTool(tool);
-        syncToolbar();
+        surface.focus({ preventScroll: true });
       }
     }
   });

@@ -487,6 +487,10 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const zoomOk = Math.abs(Number.parseInt(zoomLevel.textContent, 10) - initialZoom * 1.25) < 1.5;
     document.getElementById('zoom-reset').click();
     const resetOk = Number.parseInt(zoomLevel.textContent, 10) === initialZoom;
+    const penButton = document.querySelector('[data-tool="pen"]');
+    penButton.focus();
+    penButton.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'pen' }));
+    const penFocusOk = document.activeElement === canvas.parentElement;
     const rect = canvas.getBoundingClientRect();
     const fire = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
       bubbles: true, cancelable: true, pointerId: 7, pointerType: 'pen', isPrimary: true,
@@ -537,10 +541,15 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     fire('pointerup', 265, 215);
     await new Promise((resolve) => requestAnimationFrame(resolve));
     const panMoved = beforePan !== ink.toDataURL();
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
-    const penActive = document.querySelector('[data-tool="pen"]').getAttribute('aria-pressed') === 'true';
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+    const penActive = penButton.getAttribute('aria-pressed') === 'true';
+    surface.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+    const handHeld = surface.classList.contains('pan-mode') && pan.getAttribute('aria-pressed') === 'true';
+    surface.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }));
+    const handRestored = !surface.classList.contains('pan-mode') && penButton.getAttribute('aria-pressed') === 'true';
     const toolbarOk = centered && cancelOk && dragOk && collapsed && gapOk && buttonHit;
-    const uiOk = sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved && penActive && toolbarOk;
+    const uiOk = sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved &&
+      penActive && penFocusOk && handHeld && handRestored && toolbarOk;
     await sleep(900);
     await api.documents.flush(target.id);
     const reopened = await api.documents.open(target.id);
@@ -584,6 +593,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
       penOk,
       debugOk,
       ui: { sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
+      interaction: { penFocusOk, handHeld, handRestored },
       toolbar: { centered, cancelOk, dragOk, collapsed, gapOk, buttonHit },
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,

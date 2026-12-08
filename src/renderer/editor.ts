@@ -6,7 +6,7 @@ import { SelectionController } from '../core/selection-controller';
 import { SpacePan } from '../core/space-pan';
 import { ScrubbyZoom } from '../core/scrubby-zoom';
 import { eraseStrokesAlongSegment } from '../core/eraser-service';
-import { isInContact, pressureOf, strokeSamples } from '../core/pointer-samples';
+import { isInContact, isPrimaryContact, pressureOf, strokeSamples } from '../core/pointer-samples';
 import { enableInputDebug, logInput, toggleInputDebug } from './input-diagnostics';
 
 /** Screen-px margin kept around the drawing when fitting it into the pane. */
@@ -59,7 +59,7 @@ export class Editor {
     this.engine.setDisplaySize(host.clientWidth || 800, host.clientHeight || 600);
 
     this.selection = new SelectionController(this.doc, host, this.engine, {
-      isActive: () => this.tools.activeTool === 'selection',
+      isActive: () => this.tools.activeTool === 'selection' && !this.handActive,
       isSurfaceActive: () => true,
       activate: () => {},
       commit: () => this.commit(),
@@ -72,11 +72,17 @@ export class Editor {
     this.spacePan = new SpacePan(
       host,
       this.engine,
-      () => true,
-      (event) => !this.selection.hasPointerGesture() &&
-        (event.pointerType !== 'touch' &&
-          (event.pointerType !== 'pen' || this.panMode || this.tools.activeTool !== 'selection')),
+      () => !this.doc.querySelector('dialog[open], .doc-menu:popover-open, .aether-selection-menu'),
       () => { this.userInteracted = true; },
+      (active) => {
+        if (active) {
+          this.selection.interrupt();
+          this.scrubbyZoom.reset();
+          this.finishStroke();
+        }
+        this.host.classList.toggle('pan-mode', active);
+        this.options.onToolChange(this.tools.getState());
+      },
     );
     this.scrubbyZoom = new ScrubbyZoom(
       this.doc,
@@ -94,7 +100,7 @@ export class Editor {
     this.addDocListener('pointerup', (e) => this.onPointerUp(e as PointerEvent), true);
     this.addDocListener('pointercancel', (e) => this.onPointerUp(e as PointerEvent), true);
     this.addDocListener('visibilitychange', this.onVisibility, false);
-    this.addDocListener('keydown', (e) => this.onDebugKey(e as KeyboardEvent), true);
+    this.addDocListener('keydown', (e) => this.onKeyDown(e as KeyboardEvent), true);
 
     this.resizeObserver = new ResizeObserver(() => this.layout());
     this.resizeObserver.observe(host);
@@ -151,17 +157,19 @@ export class Editor {
     this.tools.setTool(tool);
     if (tool !== 'selection') this.selection.clearSelection();
     this.engine.requestRender();
+    this.options.onToolChange(this.tools.getState());
   }
 
   get panMode(): boolean {
     return this.spacePan.enabled;
   }
 
+  get handActive(): boolean {
+    return this.spacePan.active;
+  }
+
   setPanMode(enabled: boolean): void {
-    this.finishStroke();
-    this.spacePan.reset();
-    this.spacePan.enabled = enabled;
-    this.host.classList.toggle('pan-mode', enabled);
+    this.spacePan.setEnabled(enabled);
   }
 
   setHighFidelityInput(enabled: boolean): void {
@@ -312,7 +320,8 @@ export class Editor {
       logInput(`down ignorado: el trazo es de #${this.strokePointerId}`);
       return;
     }
-    if (this.scrubbyZoom.pointerDown(event) || this.spacePan.pointerDown(event)) {
+    if (isPrimaryContact(event)) this.host.focus({ preventScroll: true });
+    if (this.spacePan.pointerDown(event) || (!this.handActive && this.scrubbyZoom.pointerDown(event))) {
       logInput('down consumido: navegación');
       return;
     }
@@ -326,7 +335,7 @@ export class Editor {
       return;
     }
 
-    if (this.panMode) return;
+    if (this.handActive) return;
 
     if (this.tools.activeTool === 'selection') {
       if (this.selection.pointerDown(event)) {
@@ -435,13 +444,15 @@ export class Editor {
   }
 
   /** Close the active stroke, release capture and report why it produced nothing, if it did. */
-  private finishStroke(): void {
+  private finishStroke(cancel = false): void {
     const pointerId = this.strokePointerId;
     if (pointerId === null) return;
     this.strokePointerId = null;
     this.releaseStrokePointer(pointerId);
     if (this.eraseBefore) {
-      this.finishEraseDrag();
+      this.finishEraseDrag(cancel);
+    } else if (cancel) {
+      this.engine.cancelStroke();
     } else if (this.engine.endStroke()) {
       logInput('trazo confirmado');
       this.commit();
@@ -479,16 +490,28 @@ export class Editor {
   };
 
   private readonly interruptInput = (): void => {
-    this.navPointers.clear();
-    this.pinchPrev = null;
-    this.finishStroke();
+    this.endGestures(false);
   };
 
-  private readonly onDebugKey = (event: KeyboardEvent): void => {
+  private endGestures(cancel: boolean): void {
+    this.spacePan.reset();
+    this.scrubbyZoom.reset();
+    this.navPointers.clear();
+    this.pinchPrev = null;
+    if (cancel) this.selection.clearSelection();
+    else this.selection.interrupt();
+    this.finishStroke(cancel);
+  }
+
+  private onKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && !this.doc.querySelector('dialog[open]')) {
+      this.endGestures(true);
+      return;
+    }
     if (event.repeat || !event.ctrlKey || !event.shiftKey || event.code !== 'KeyD') return;
     event.preventDefault();
     toggleInputDebug(this.host);
-  };
+  }
 
   /** Rubber-eraser sweep: remove only the part of each stroke under the segment. */
   private eraseSegment(x: number, y: number): void {
@@ -506,11 +529,15 @@ export class Editor {
     this.engine.requestRender();
   }
 
-  private finishEraseDrag(): void {
+  private finishEraseDrag(cancel: boolean): void {
     const before = this.eraseBefore;
     this.eraseBefore = null;
     this.eraseLast = null;
     if (!before) return;
-    if (this.engine.strokeManager.commitReplace(before)) this.commit();
+    if (cancel) {
+      this.engine.strokeManager.setStrokes(before);
+      this.engine.staticDirty = true;
+      this.engine.requestRender();
+    } else if (this.engine.strokeManager.commitReplace(before)) this.commit();
   }
 }

@@ -70,24 +70,24 @@
         </header>
 
         <div id="drawing-area" class="drawing-area">
-          <div id="surface" class="surface" aria-label="Área de dibujo"></div>
+          <div id="surface" class="surface" tabindex="-1" aria-label="Área de dibujo"></div>
           <div id="writing-toolbar" class="floating-bar writing-toolbar" role="group" aria-label="Escritura y edición">
             <button id="toolbar-grip" type="button" class="icon" title="Mover la barra (arrastrar o usar las flechas)" aria-label="Mover la barra de escritura con las flechas">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/></svg>
             </button>
             <div id="toolbar-tools" class="toolbar-tools">
               <div class="group" role="group" aria-label="Herramientas">
-                <button type="button" class="icon" data-tool="selection" title="Selección (V / 1)" aria-label="Selección">
+                <button type="button" class="icon" data-tool="selection" title="Selección (V; Escape para deseleccionar)" aria-label="Selección">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>
                 </button>
-                <button type="button" class="icon" data-tool="pen" title="Lápiz (P / 2)" aria-label="Lápiz">
+                <button type="button" class="icon" data-tool="pen" title="Lápiz (1)" aria-label="Lápiz">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
                 </button>
-                <button type="button" class="icon" data-tool="highlighter" title="Resaltador (H / 3)" aria-label="Resaltador">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
-                </button>
-                <button type="button" class="icon" data-tool="eraser" title="Borrador (E / 4)" aria-label="Borrador">
+                <button type="button" class="icon" data-tool="eraser" title="Borrador (2)" aria-label="Borrador">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+                </button>
+                <button type="button" class="icon" data-tool="highlighter" title="Marcatextos (3)" aria-label="Marcatextos">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
                 </button>
                 <button id="pan" type="button" class="icon" title="Paneo (Espacio + arrastrar)" aria-label="Paneo">
                   <svg viewBox="0 0 24 24" aria-hidden="true">

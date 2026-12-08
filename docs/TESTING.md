@@ -5,7 +5,7 @@
 | Prueba | Comando | Resultado |
 | --- | --- | --- |
 | TypeScript estricto | `npm run typecheck` | Sin errores |
-| Unidades | `npm test` | 33 pruebas en 4 archivos, todas pasan |
+| Unidades | `npm test` | 36 pruebas en 5 archivos, todas pasan |
 | Build | `npm run build` | `dist/main`, `dist/preload`, `dist/renderer` generados |
 | Humo en Electron | `AETHER_SMOKE=1` con binario del proyecto y binario local de Obsidian | `ok:true`, `strokesDrawn:2`, código 0 en Electron 33 y 43, en ambos backends |
 | Electron fijado a 43.8.9 | `dev:wayland`, `dev:x11` con `AETHER_SMOKE=1` | Ambos humos pasan con el binario npm; también pasa `smoke:reopen` |
@@ -19,6 +19,12 @@
 | Toolbar Fase 1.2 | Humo en Wayland y XWayland | Centro inicial, arrastre y cancelación, plegado, botones alcanzables y dibujo desde un hueco de la barra; `smoke:reopen` restaura posición y plegado |
 | Tamaño y escala Fase 1.2 | Emulación de Chromium en Electron 43 | 1280×800 a DPR 1, 900×600 a 1.25 y 600×400 a 1.5; ambas fuentes cargadas y barras dentro del área de dibujo |
 | Eventos de puntero Fase 1.2 | Inyección de ratón y lápiz por DevTools | El agarre captura ambos tipos. Un trazo iniciado en el borde transparente conserva los dos valores de presión inyectados (`0.27`, `0.65`). Se comprobó `Ctrl+Shift+O` y se guardó `letter-cornell` desde el selector |
+| Interacción Fase 1.3 | Electron 43.8.9, humo e inyección vía DevTools en Wayland y XWayland | Toque y escritura inmediata con presión `0.27` y `0.63`, activación con teclado, selección/movimiento/escalado de dos trazos, paneo sin cambiar coordenadas, vuelta a la herramienta anterior, Escape en gestos y menús, y pérdida de foco |
+
+En la Fase 1.3, la reproducción inicial mediante DevTools mostró el botón
+enfocado después del toque de lápiz, con `:active` ya liberado. El arrastre
+con Espacio desde Selección cambiaba las coordenadas de los trazos. No se
+observó captura retenida en el botón en esa reproducción sintética.
 
 La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
 
@@ -34,6 +40,8 @@ La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
   restaura la escala de partida, incluida la de una plantilla Cornell;
 - el fondo de la toolbar deja pasar el puntero al lienzo, sus controles
   siguen siendo alcanzables y la posición se restaura en un proceso nuevo;
+- un clic de lápiz devuelve el foco al lienzo; Espacio cambia el cursor y
+  el estado de la mano hasta soltar la tecla, cuando vuelve el lápiz activo;
 - `ocr.status` detecta `glm-ocr:q8_0` y `ocr.run` devuelve Markdown no vacío
   para una imagen con `x = 2 + 3` (transporte real; el ensamblado desde trazos
   se prueba con motor simulado, no con una página manuscrita real);
@@ -53,6 +61,8 @@ Unidades cubiertas:
   hover sin contacto descartado, orden de las muestras;
 - borrador de goma con corte y conservación de extremos;
 - mover/escalar selección y límites de trazo;
+- paneo temporal con lápiz, espacio reservado a campos y botones, y
+  liberación del paneo al perder el foco;
 - tamaños A4/Carta y modo libre;
 - cola de escritura, solo lectura, conflicto externo y recuperación con
   confirmación (con dobles en memoria);
@@ -86,9 +96,11 @@ pruebas detalladas de regresión que siguen aún no se han completado:
    SVG.
 10. Cornell: clasificación de encabezado, pistas, notas y resumen; qué pasa con
     trazos que cruzan divisorias.
-11. Repetir físicamente el arrastre de la toolbar y la escritura junto a
-    ella con XP-Pen después del rediseño. Comparar el lápiz en XWayland y en
-    una salida configurada físicamente a 125 % o 150 %.
+11. Repetir con la XP-Pen física: tocar un botón y escribir de inmediato,
+    seleccionar dos trazos con `V`, mantener Espacio y arrastrar sobre los
+    trazos, soltar Espacio y mover la misma selección. Comprobar presión
+    variable y que `Esc` cancela un gesto y quita la selección sin borrar
+    trazos. Comparar con XWayland y con una salida a 125 % o 150 %.
 12. Rendimiento con muchas páginas/trazos y uso de memoria del renderer.
 13. Mostrar el archivo en el explorador y mover a la papelera desde el menú;
     revisar la presentación en el tamaño mínimo de ventana y en HiDPI.

@@ -1,20 +1,19 @@
 import type { DrawingEngine } from './drawing-engine';
+import { isPrimaryContact } from './pointer-samples';
 
 /** Space-drag pan, routed through the surface's own pointer pipeline before any tool. */
 export class SpacePan {
-  enabled = false;
+  private manual = false;
   private held = false;
   private drag: { id: number; x: number; y: number; scaleX: number; scaleY: number; moving: boolean } | null = null;
   private readonly doc: Document;
-  private readonly stopWatchingSurface?: () => void;
 
   constructor(
     private element: HTMLElement,
     private engine: Pick<DrawingEngine, 'panBy'>,
-    private isActive: () => boolean,
-    private canStart: (event: PointerEvent) => boolean,
+    private isAvailable: () => boolean,
     private onStart: () => void,
-    watchSurface?: (callback: () => void) => () => void,
+    private onModeChange: (active: boolean) => void,
   ) {
     this.doc = element.ownerDocument;
     this.doc.addEventListener('keydown', this.keyDown, true);
@@ -23,9 +22,28 @@ export class SpacePan {
     this.doc.addEventListener('visibilitychange', this.visibilityChange);
     this.doc.defaultView?.addEventListener('blur', this.reset);
     element.addEventListener('lostpointercapture', this.lostCapture);
-    this.stopWatchingSurface = watchSurface?.(() => {
-      if ((this.held || this.drag) && !this.isActive()) this.reset();
-    });
+  }
+
+  get enabled(): boolean {
+    return this.manual;
+  }
+
+  get active(): boolean {
+    return this.manual || this.held;
+  }
+
+  setEnabled(enabled: boolean): void {
+    const wasActive = this.active;
+    this.manual = enabled;
+    this.held = false;
+    this.releasePointer();
+    if (wasActive !== this.active) this.onModeChange(this.active);
+  }
+
+  private setHeld(held: boolean): void {
+    const wasActive = this.active;
+    this.held = held;
+    if (wasActive !== this.active) this.onModeChange(this.active);
   }
 
   private readonly keyDown = (event: KeyboardEvent): void => {
@@ -33,14 +51,14 @@ export class SpacePan {
     const target = event.target as HTMLElement | null;
     if (target?.isContentEditable ||
         target?.closest?.('input, textarea, select, button, a, [contenteditable="true"]')) return;
-    if (!this.element.isConnected || !this.isActive()) return;
-    if (!event.repeat) this.held = true;
+    if (!this.element.isConnected || !this.isAvailable()) return;
+    if (!event.repeat) this.setHeld(true);
     if (this.held) event.preventDefault();
   };
 
   private readonly keyUp = (event: KeyboardEvent): void => {
     if (event.code !== 'Space') return;
-    this.held = false;
+    this.setHeld(false);
     // The same pointer stays ours until it lifts, even if Space is pressed again.
     if (this.drag && !this.enabled) this.drag.moving = false;
   };
@@ -58,8 +76,8 @@ export class SpacePan {
   };
 
   pointerDown(event: PointerEvent): boolean {
-    if ((!this.held && !this.enabled) || this.drag || event.button !== 0 || !this.element.isConnected ||
-        !this.isActive() || !this.canStart(event)) return false;
+    if (!this.active || this.drag || !isPrimaryContact(event) ||
+        !this.element.isConnected || !this.isAvailable()) return false;
     const rect = this.element.getBoundingClientRect();
     this.drag = {
       id: event.pointerId, x: event.clientX, y: event.clientY, moving: true,
@@ -80,7 +98,7 @@ export class SpacePan {
   pointerMove(event: PointerEvent): boolean {
     const drag = this.drag;
     if (drag?.id !== event.pointerId) return false;
-    if (!this.element.isConnected || !this.isActive()) this.reset();
+    if (!this.element.isConnected || !this.isAvailable()) this.reset();
     else if (drag.moving) {
       const dx = (event.clientX - drag.x) * drag.scaleX;
       const dy = (event.clientY - drag.y) * drag.scaleY;
@@ -95,7 +113,7 @@ export class SpacePan {
 
   pointerEnd(event: PointerEvent): boolean {
     if (this.drag?.id !== event.pointerId) return false;
-    if (event.type === 'pointercancel') this.held = false;
+    if (event.type === 'pointercancel') this.setHeld(false);
     this.releasePointer();
     event.preventDefault();
     event.stopPropagation();
@@ -109,13 +127,12 @@ export class SpacePan {
   }
 
   readonly reset = (): void => {
-    this.held = false;
+    this.setHeld(false);
     this.releasePointer();
   };
 
   destroy(): void {
     this.reset();
-    this.stopWatchingSurface?.();
     this.doc.removeEventListener('keydown', this.keyDown, true);
     this.doc.removeEventListener('keyup', this.keyUp, true);
     this.doc.removeEventListener('focusin', this.focusIn, true);

@@ -76,6 +76,24 @@ motivos de descarte; ver [INPUT-PEN.md](INPUT-PEN.md).
   dejan pasar el puntero y solo los controles reciben eventos. No se
   introduce otro canal de persistencia de documentos ni se cambia el motor.
 
+## Interacción de escritura (Fase 1.3)
+
+- Al pulsar un botón de las barras con lápiz, se deja que el clic siga el
+  hit-test hasta soltar y se libera cualquier captura implícita. Después de
+  un clic de puntero, el lienzo recibe el foco. La activación por teclado
+  conserva el foco en el botón; `aria-pressed` sigue representando la
+  herramienta activa. Solo el agarre inicia el arrastre de la toolbar.
+- `SpacePan` toma el gesto antes de la selección. Espacio activa la mano y
+  cambia el cursor sin conmutar la herramienta de dibujo. El paneo cambia
+  solo la vista: los identificadores seleccionados y sus puntos se
+  conservan. Si se suelta Espacio antes que la punta, ese gesto se detiene
+  hasta levantarla y no se convierte en dibujo o transformación. Los
+  campos, botones enfocados y diálogos conservan su uso de Espacio.
+- `SelectionController` mantiene el dueño de cada gesto y revierte
+  movimientos o escalados provisionales si pierde la captura o recibe una
+  cancelación. `Esc` descarta el gesto y limpia la selección; perder el
+  foco finaliza la tinta en curso y revierte transformaciones no confirmadas.
+
 ## Persistencia
 
 - **Identidad**: `library/index.json` asigna un `id` estable a cada archivo.

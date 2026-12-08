@@ -113,7 +113,6 @@ export class DrawingEngine {
 
   endStroke(): boolean {
     if (!this.isDrawing) return false;
-    this.isDrawing = false;
 
     const hasPoints = this.activePoints.length > 0;
     if (hasPoints) {
@@ -132,10 +131,15 @@ export class DrawingEngine {
       this.staticDirty = true;
     }
 
+    this.cancelStroke();
+    return hasPoints;
+  }
+
+  cancelStroke(): void {
+    this.isDrawing = false;
     this.activePoints = [];
     this.activeDirty = true;
     this.requestRender();
-    return hasPoints;
   }
 
   render(): void {
