@@ -7,10 +7,11 @@
 | TypeScript estricto | `npm run typecheck` | Sin errores |
 | Unidades | `npm test` | 33 pruebas en 4 archivos, todas pasan |
 | Build | `npm run build` | `dist/main`, `dist/preload`, `dist/renderer` generados |
-| Humo real | `npm run smoke` | `ok:true`, `strokesDrawn:2`, código 0 |
+| Humo en Electron | `AETHER_SMOKE=1` con binario del proyecto y binario local de Obsidian | `ok:true`, `strokesDrawn:2`, código 0 en Electron 33 y 43, en ambos backends |
 | Reapertura en otro proceso | `npm run smoke:reopen` | `docs:2, withStrokes:1, empty:1`, código 0 |
 | Backend efectivo | `AETHER_OZONE_PLATFORM=wayland` y `x11`, cada uno con `npm run smoke` | Argumentos recibidos; `hyprctl -j clients`: `xwayland:false` y `true`, respectivamente |
-| Traza Wayland | `WAYLAND_DEBUG=1` en ambos humos | La ventana X11 no crea `xdg_toplevel`; la conexión de la ventana nativa anuncia `zwp_tablet_manager_v2` sin `bind` |
+| Traza Wayland | `WAYLAND_DEBUG=1` en la sonda | Chromium 130 no se suscribe en la conexión de la ventana; Chromium 150 registra contacto, liberación y presión |
+| Sonda aislada | `AETHER_PROBE_SMOKE=1` con `--input-probe` o el punto de entrada `.cjs` | Electron 33 y 43, ambos backends: un clic inyectado y transiciones conservadas tras 100 movimientos DOM |
 | Diagnóstico de entrada | `AETHER_INPUT_DEBUG=1 npm run smoke` | `debugOk:true`, `penOk:true` en los dos backends |
 | Interfaz Fase 1.1 | `npm run smoke` con `AETHER_OZONE_PLATFORM=wayland` y `x11` | Panel lateral, menú anclado, clic derecho, renombrado, zoom, ajuste, paneo y vuelta al lápiz comprobados |
 
@@ -58,7 +59,9 @@ conversión completa desde una página real.
 
 ## Pendiente de prueba manual
 
-Sin verificar; no se afirma que funcionen:
+El usuario confirmó que la XP-Pen mueve el cursor pero no dibuja ni activa
+botones en su prueba anterior. Sigue pendiente verificar estas funciones en
+cada combinación de backend y runtime:
 
 1. Escritura real con la XP-Pen Star 06: trazos lentos y rápidos, puntos
    individuales, presión variable, contacto y levantamiento, hover sin contacto,
@@ -77,9 +80,8 @@ Sin verificar; no se afirma que funcionen:
    SVG.
 10. Cornell: clasificación de encabezado, pistas, notas y resumen; qué pasa con
     trazos que cruzan divisorias.
-11. Wayland nativo frente a XWayland con la tableta conectada (el resto de la
-    comparación ya está hecha: ver `INPUT-PEN.md`), y escalado HiDPI (125 %,
-    150 %).
+11. Comparar el contacto en el DOM de la sonda y validar escritura y
+    controles desde la tableta en Aether Ink; probar escalado HiDPI (125 % y 150 %).
 12. Rendimiento con muchas páginas/trazos y uso de memoria del renderer.
 13. Mostrar el archivo en el explorador y mover a la papelera desde el menú;
     revisar la presentación en el tamaño mínimo de ventana y en HiDPI.

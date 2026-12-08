@@ -34,8 +34,8 @@ const targets = [
   },
   {
     ...common,
-    entryPoints: ['src/renderer/main.ts'],
-    outfile: 'dist/renderer/main.js',
+    entryPoints: ['src/renderer/main.ts', 'src/renderer/input-probe.ts'],
+    outdir: 'dist/renderer',
     platform: 'browser',
     format: 'iife',
     target: 'chrome120',
@@ -45,6 +45,7 @@ const targets = [
 async function copyStatic() {
   await mkdir(resolve(out, 'renderer'), { recursive: true });
   await copyFile(resolve(root, 'src/renderer/index.html'), resolve(out, 'renderer/index.html'));
+  await copyFile(resolve(root, 'src/renderer/input-probe.html'), resolve(out, 'renderer/input-probe.html'));
   await copyFile(resolve(root, 'src/renderer/styles.css'), resolve(out, 'renderer/styles.css'));
 }
 

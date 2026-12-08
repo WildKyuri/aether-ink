@@ -12,7 +12,7 @@ Node) y solo habla por un puente IPC tipado.
 
 - Node 22 o superior, npm.
 - Linux con X11 o Wayland. Ambos modos se probaron con eventos sintéticos en
-  Hyprland; el ensayo físico de la XP-Pen sigue pendiente.
+  Hyprland. La compatibilidad física con la XP-Pen Star 06 no está validada.
 - Ollama local en `http://127.0.0.1:11434` con el modelo `glm-ocr:q8_0`:
 
 ```bash
@@ -40,6 +40,7 @@ npm run dev          # backend automático de Electron
 npm run dev:x11      # fuerza XWayland (AETHER_OZONE_PLATFORM=x11)
 npm run dev:wayland  # fuerza Wayland nativo (AETHER_OZONE_PLATFORM=wayland)
 npm run debug:input  # panel de diagnóstico de entrada (AETHER_INPUT_DEBUG=1)
+npm run dev:wayland -- --input-probe  # sonda HTML sin editor; también con dev:x11
 ```
 
 `npm run smoke` abre Electron con un directorio de datos temporal, dibuja con

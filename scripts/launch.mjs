@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
+const probe = args.includes('--input-probe');
 const hasPlatformArg = args.some(
   (arg) => arg === '--ozone-platform' || arg.startsWith('--ozone-platform='),
 );
@@ -27,7 +28,12 @@ if (hasPlatformArg) {
 console.log(`[launch] ${reason}`);
 const child = spawn(
   process.execPath,
-  [join(root, 'node_modules/electron/cli.js'), root, ...args, ...extra],
+  [
+    join(root, 'node_modules/electron/cli.js'),
+    probe ? join(root, 'scripts/input-probe.cjs') : root,
+    ...args.filter((arg) => arg !== '--input-probe'),
+    ...extra,
+  ],
   { stdio: 'inherit', env: process.env },
 );
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));

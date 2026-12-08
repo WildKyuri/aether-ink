@@ -1,61 +1,110 @@
-/**
- * Temporary input diagnostics overlay (AETHER_INPUT_DEBUG=1 or Ctrl+Shift+D). It logs every
- * pointer event the window receives, and every reason the stroke pipeline rejects one, so a
- * stylus that does not write can be classified as "the event never arrived", "it arrived but a
- * filter dropped it" or "the engine got it and produced no stroke". Not loaded by behaviour:
- * with the flag off, all it costs is an empty listener list and one boolean check per log call.
- */
-
 const EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'gotpointercapture',
-  'lostpointercapture'] as const;
-const MAX_LINES = 16;
+  'lostpointercapture', 'mousedown', 'mousemove', 'mouseup', 'click', 'auxclick'] as const;
 
-let enabled = false;
 let overlay: HTMLElement | null = null;
-let output: HTMLElement | null = null;
-const lines: string[] = [];
-let host: HTMLElement | null = null;
+let overlayTrace: ReturnType<typeof observeInput> | null = null;
 
 function targetDesc(target: EventTarget | null): string {
-  const el = target as HTMLElement | null;
-  if (!el || !el.tagName) return '?';
-  const cls = typeof el.className === 'string' && el.className.trim()
-    ? '.' + el.className.trim().split(/\s+/)[0]
-    : '';
-  return el.tagName.toLowerCase() + cls;
+  if (!(target instanceof Element)) return '?';
+  const name = target.id ? `#${target.id}` : target.classList[0] ? `.${target.classList[0]}` : '';
+  return target.localName + name;
 }
 
-function add(text: string): void {
+function remember(lines: string[], text: string, limit: number): void {
   lines.push(text);
-  if (lines.length > MAX_LINES) lines.shift();
-  if (output) output.textContent = lines.join('\n');
+  if (lines.length > limit) lines.shift();
 }
 
-/** Append a decision line from inside the real handlers. Never collapsed, so it stays visible. */
 export function logInput(text: string): void {
-  if (enabled) add('>> ' + text);
+  overlayTrace?.decision(text);
 }
 
-/** Raw pointer event, with every field the stroke pipeline uses. */
-function logPointer(event: PointerEvent): void {
-  let coalesced = '?';
-  try {
-    coalesced = String(event.getCoalescedEvents?.().length ?? 'n/a');
-  } catch (error) {
-    coalesced = 'throw';
-    logInput(`getCoalescedEvents lanzó ${String(error)}`);
+/** Global within this window. Moves and editor decisions cannot displace contact transitions. */
+export function observeInput(
+  output: HTMLElement,
+  { surface, onTransition }: { surface?: HTMLElement; onTransition?: (text: string) => void } = {},
+) {
+  const transitions: string[] = [];
+  const decisions: string[] = [];
+  let pointerMove = '';
+  let mouseMove = '';
+  let minPressure = Infinity;
+  let maxPressure = 0;
+  let frame: number | null = null;
+
+  function render(): void {
+    frame = null;
+    output.textContent = [
+      'Último movimiento de puntero y ratón:',
+      pointerMove || '—',
+      mouseMove || '—',
+      `Presión positiva observada: ${maxPressure ? `${minPressure.toFixed(3)}–${maxPressure.toFixed(3)}` : '—'}`,
+      'Contacto, liberación, cancelación, captura y clic:',
+      ...(transitions.length ? transitions : ['—']),
+      ...decisions,
+    ].join('\n');
   }
-  const captured = host?.hasPointerCapture?.(event.pointerId) ? 'Y' : 'N';
-  const text = `${event.type} ${event.pointerType || '(sin tipo)'} #${event.pointerId} ` +
-    `b${event.button}/${event.buttons} p${event.pressure.toFixed(2)} ` +
-    `(${Math.round(event.clientX)},${Math.round(event.clientY)}) ` +
-    `co=${coalesced} cap=${captured} tgt=${targetDesc(event.target)}`;
-  if (event.type !== 'pointermove' || lines.at(-1) !== text) add(text);
+
+  function refresh(): void {
+    frame ??= window.requestAnimationFrame(render);
+  }
+
+  const listener: EventListener = (input) => {
+    const event = input as MouseEvent;
+    const pointer = event instanceof PointerEvent ? event : null;
+    let details = '';
+    if (pointer) {
+      if (pointer.pressure > 0) {
+        minPressure = Math.min(minPressure, pointer.pressure);
+        maxPressure = Math.max(maxPressure, pointer.pressure);
+      }
+      let coalesced = 'n/a';
+      try {
+        coalesced = String(pointer.getCoalescedEvents?.().length ?? 'n/a');
+      } catch {
+        coalesced = 'throw';
+      }
+      const captured = surface?.hasPointerCapture(pointer.pointerId) ? 'Y' : 'N';
+      details = ` ${pointer.pointerType || '(sin tipo)'} #${pointer.pointerId}` +
+        ` p${pointer.pressure.toFixed(3)} co=${coalesced} cap=${captured}`;
+    }
+    const text = `${Math.round(event.timeStamp)}ms ${event.type}${details}` +
+      ` b${event.button}/${event.buttons} (${Math.round(event.clientX)},${Math.round(event.clientY)})` +
+      ` trusted=${event.isTrusted ? 'Y' : 'N'} tgt=${targetDesc(event.target)}`;
+
+    if (event.type === 'pointermove') pointerMove = text;
+    else if (event.type === 'mousemove') mouseMove = text;
+    else {
+      remember(transitions, text, 20);
+      onTransition?.(text);
+    }
+    refresh();
+  };
+
+  // Read before the editor can consume the event; never alter dispatch or capture.
+  for (const type of EVENTS) window.addEventListener(type, listener, { capture: true, passive: true });
+  render();
+  return {
+    decision(text: string) {
+      remember(decisions, `>> ${text}`, 4);
+      refresh();
+    },
+    clear() {
+      transitions.length = decisions.length = 0;
+      pointerMove = mouseMove = '';
+      minPressure = Infinity;
+      maxPressure = 0;
+      refresh();
+    },
+    stop() {
+      for (const type of EVENTS) window.removeEventListener(type, listener, true);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+    },
+  };
 }
 
-const listener: EventListener = (event) => logPointer(event as PointerEvent);
-
-function frame(): HTMLElement {
+export function enableInputDebug(surface: HTMLElement): void {
+  if (overlayTrace) return;
   const box = document.createElement('div');
   box.className = 'input-debug';
   const title = document.createElement('div');
@@ -64,31 +113,18 @@ function frame(): HTMLElement {
   box.appendChild(title);
   const body = document.createElement('pre');
   body.className = 'input-debug-body';
-  output = body;
   box.appendChild(body);
   document.body.appendChild(box);
-  return box;
-}
-
-/** Attach the raw listener and show the overlay. `surface` is the element that captures strokes. */
-export function enableInputDebug(surface: HTMLElement): void {
-  if (enabled) return;
-  host = surface;
-  overlay = frame();
-  enabled = true;
-  // Window capture runs before the editor's document listeners can consume a gesture.
-  for (const type of EVENTS) window.addEventListener(type, listener, true);
-  add('esperando eventos de puntero…');
+  overlay = box;
+  overlayTrace = observeInput(body, { surface });
 }
 
 export function toggleInputDebug(surface: HTMLElement): void {
-  if (!enabled) {
+  if (!overlayTrace) {
     enableInputDebug(surface);
     return;
   }
-  for (const type of EVENTS) window.removeEventListener(type, listener, true);
+  overlayTrace.stop();
   overlay?.remove();
-  overlay = output = host = null;
-  lines.length = 0;
-  enabled = false;
+  overlay = overlayTrace = null;
 }

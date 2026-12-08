@@ -478,8 +478,12 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     rootFire('pointercancel', 120, 80, { pointerType: '', buttons: 0, pressure: 0 });
     rootFire('pointerdown', 60, 200, { button: 2, buttons: 2, pressure: 0 });
     rootFire('pointerup', 60, 200, { button: 2, buttons: 0, pressure: 0 });
-    const debug = document.querySelector('.input-debug-body')?.textContent;
-    const debugOk = !debug || (debug.includes('pointerdown pen #9') &&
+    for (let x = 0; x < 100; x++) {
+      rootFire('pointermove', 30 + x, 200, { buttons: 0, pressure: 0 });
+    }
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const debug = document.querySelector('.input-debug-body')?.textContent ?? '';
+    const debugOk = !${INPUT_DEBUG} || (debug.includes('pointerdown pen #9') &&
       debug.includes('pointercancel (sin tipo) #9') && debug.includes('trazo confirmado'));
     const pan = document.getElementById('pan');
     const ink = document.querySelector('.aether-canvas-static');
