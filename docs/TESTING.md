@@ -5,7 +5,7 @@
 | Prueba | Comando | Resultado |
 | --- | --- | --- |
 | TypeScript estricto | `npm run typecheck` | Sin errores |
-| Unidades | `npm test` | 36 pruebas en 5 archivos, todas pasan |
+| Unidades | `npm test` | 39 pruebas en 6 archivos, incluidas las regresiones del borrador indexado |
 | Build | `npm run build` | `dist/main`, `dist/preload`, `dist/renderer` generados |
 | Humo en Electron | `AETHER_SMOKE=1` con binario del proyecto y binario local de Obsidian | `ok:true`, `strokesDrawn:2`, código 0 en Electron 33 y 43, en ambos backends |
 | Electron fijado a 43.8.9 | `dev:wayland`, `dev:x11` con `AETHER_SMOKE=1` | Ambos humos pasan con el binario npm; también pasa `smoke:reopen` |
@@ -101,7 +101,8 @@ pruebas detalladas de regresión que siguen aún no se han completado:
     trazos, soltar Espacio y mover la misma selección. Comprobar presión
     variable y que `Esc` cancela un gesto y quita la selección sin borrar
     trazos. Comparar con XWayland y con una salida a 125 % o 150 %.
-12. Rendimiento con muchas páginas/trazos y uso de memoria del renderer.
+12. Rendimiento en otros equipos y con lápiz físico; ver la comparación
+    automatizada de documentos extensos en [Rendimiento](PERFORMANCE.md).
 13. Mostrar el archivo en el explorador y mover a la papelera desde el menú;
     revisar la presentación en el tamaño mínimo de ventana y en HiDPI.
 

@@ -119,6 +119,7 @@ src/shared/    contrato IPC compartido
   de entrada, modo de diagnóstico y decisión Wayland/XWayland.
 - [docs/TESTING.md](docs/TESTING.md): lo comprobado y lo que queda por probar a
   mano.
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md): diagnóstico, mediciones y banco reproducible.
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): atribuciones y licencias.
 
 ## Límites conocidos

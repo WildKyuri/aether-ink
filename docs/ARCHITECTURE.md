@@ -101,6 +101,8 @@ motivos de descarte; ver [INPUT-PEN.md](INPUT-PEN.md).
   entrada se adopta, nunca se reescribe.
 - **Sesión**: al abrir se crea un `token` aleatorio. Cada `save` debe llevarlo;
   un guardado tardío de otra sesión se rechaza.
+- **Transporte**: el renderer envía el documento confirmado como JSON
+  compacto. Main valida el JSON y aplica el flujo de escritura habitual.
 - **Cola**: `DocumentStore` agrupa commits por ruta, mantiene una revisión y
   escribe en serie. `flushPath` espera a que la cola de esa ruta termine.
 - **Escritura atómica**: `atomicWrite` escribe en un temporal, hace `fsync` y
