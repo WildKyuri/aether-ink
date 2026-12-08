@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 const RESERVED = /[\u0000-\u001f<>:"/\\|?*]/g;
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 /** Turn a user-supplied title into a safe file name without inventing content. */
 export function sanitizeName(input: string, fallback = 'Pizarra'): string {
@@ -12,7 +13,8 @@ export function sanitizeName(input: string, fallback = 'Pizarra'): string {
     .replace(/^[.\s]+|[.\s]+$/g, '')
     .slice(0, 120)
     .trim();
-  return cleaned || fallback;
+  if (!cleaned) return fallback;
+  return WINDOWS_DEVICE.test(cleaned) ? `${cleaned}_` : cleaned;
 }
 
 /** First free `<base>.<ext>`, `<base> 2.<ext>`, ... inside `folder`. */

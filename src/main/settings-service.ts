@@ -1,6 +1,5 @@
 import { readFile } from 'node:fs/promises';
 import type { AppSettings } from '../shared/api';
-import { PAGE_UNITS_PER_MM } from '../core/page-guide';
 import { atomicWrite } from './fs-repository';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -105,5 +104,3 @@ export class SettingsService {
     return this.get();
   }
 }
-
-export const pageUnitsPerMm = PAGE_UNITS_PER_MM;

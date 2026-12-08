@@ -14,7 +14,8 @@
     "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
     "test": "node node_modules/vitest/vitest.mjs run",
     "check": "npm run typecheck && npm run test && npm run build",
-    "smoke": "node scripts/build.mjs && AETHER_SMOKE=1 node node_modules/electron/cli.js . --no-sandbox"
+    "smoke": "node scripts/build.mjs && AETHER_SMOKE=1 node node_modules/electron/cli.js . --no-sandbox",
+    "smoke:reopen": "AETHER_SMOKE=1 AETHER_SMOKE_REOPEN=1 node node_modules/electron/cli.js . --no-sandbox"
   },
   "dependencies": {
     "perfect-freehand": "^1.2.3"

@@ -5,9 +5,10 @@
 | Prueba | Comando | Resultado |
 | --- | --- | --- |
 | TypeScript estricto | `npm run typecheck` | Sin errores |
-| Unidades | `npm test` | 15 pruebas en 2 archivos, todas pasan |
+| Unidades | `npm test` | 18 pruebas en 3 archivos, todas pasan |
 | Build | `npm run build` | `dist/main`, `dist/preload`, `dist/renderer` generados |
 | Humo real | `npm run smoke` | `ok:true`, código 0 |
+| Reapertura en otro proceso | `npm run smoke:reopen` | `docs:2, withStrokes:1, empty:1`, código 0 |
 
 La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
 
@@ -17,8 +18,14 @@ La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
   recupera al reabrir (1 trazo);
 - un segundo documento permanece vacío (sin sobrescritura cruzada);
 - `ocr.status` detecta `glm-ocr:q8_0` y `ocr.run` devuelve Markdown no vacío
-  para una imagen con `x = 2 + 3`;
+  para una imagen con `x = 2 + 3` (transporte real; el ensamblado desde trazos
+  se prueba con motor simulado, no con una página manuscrita real);
 - `export.markdown` crea la nota en la carpeta indicada.
+
+La segunda ejecución (`smoke:reopen`) usa el mismo `AETHER_USER_DATA` y
+comprueba, en un proceso nuevo, que el trazo dibujado sigue en disco y que el
+segundo documento continúa vacío. Con `AETHER_SMOKE_SHOT=/ruta/foto.png` el
+primer humo guarda además una captura de la ventana.
 
 Unidades cubiertas:
 
@@ -28,7 +35,14 @@ Unidades cubiertas:
 - mover/escalar selección y límites de trazo;
 - tamaños A4/Carta y modo libre;
 - cola de escritura, solo lectura, conflicto externo y recuperación con
-  confirmación (con dobles en memoria).
+  confirmación (con dobles en memoria);
+- pipeline de conversión con motor simulado: Markdown plano con LaTeX, SVG
+  solo para regiones gráficas y estructura Cornell.
+
+El humo no dibuja texto legible: un trazo suelto produce una imagen casi vacía y
+Ollama puede devolver una respuesta vacía, que la aplicación muestra como error.
+Por eso el humo valida el transporte OCR con una imagen de texto, no la
+conversión completa desde una página real.
 
 ## Pendiente de prueba manual
 
@@ -57,6 +71,7 @@ Sin verificar; no se afirma que funcionen:
 npm install
 npm run check
 npm run smoke
+npm run smoke:reopen      # tras el primer humo, mismo AETHER_USER_DATA
 AETHER_USER_DATA=/tmp/aether-ink-dev npm run dev
 ```
 

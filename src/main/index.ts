@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { unwatchFile, watchFile } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppInfo, DocumentSummary, OpenDocument, SaveResult } from '../shared/api';
 import { deserialize } from '../core/file-format';
@@ -18,6 +18,10 @@ import { SettingsService } from './settings-service';
 
 const SMOKE = process.env.AETHER_SMOKE === '1';
 if (process.env.AETHER_USER_DATA) app.setPath('userData', process.env.AETHER_USER_DATA);
+// Two instances sharing a library would fight over the same files. Smoke runs skip the lock
+// so a dev window can stay open while the automated check uses its own data directory.
+const singleInstance = SMOKE || app.requestSingleInstanceLock();
+if (!singleInstance) app.quit();
 // Wayland native by default, X11 still works; Windows ignores the switch.
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
 
@@ -276,6 +280,7 @@ function registerIpc(): void {
 
   ipcMain.handle('export:pickFolder', async (event) => {
     guard(event);
+    if (SMOKE) return exportsDir;
     const result = await dialog.showOpenDialog(win!, {
       title: 'Carpeta de exportación',
       properties: ['openDirectory', 'createDirectory'],
@@ -445,16 +450,51 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     };
   })()`);
   const ok = !!(result && result.ok && result.canvas && result.toolButtons > 0 && result.ocrOk);
+  if (process.env.AETHER_SMOKE_SHOT) {
+    const image = await window.webContents.capturePage();
+    await writeFile(process.env.AETHER_SMOKE_SHOT, image.toPNG());
+  }
   console.log('SMOKE', JSON.stringify(result));
   flushed = true;
   app.exit(ok ? 0 : 1);
 }
 
-app.whenReady().then(async () => {
+async function runReopenSmoke(window: BrowserWindow): Promise<void> {
+  const result = await window.webContents.executeJavaScript(`(async () => {
+    const api = window.aether;
+    const docs = await api.documents.list();
+    let withStrokes = 0;
+    let empty = 0;
+    let canvas = false;
+    for (const doc of docs) {
+      const opened = await api.documents.open(doc.id);
+      if (opened.file.strokes.length > 0) withStrokes++;
+      else empty++;
+      canvas = canvas || !!document.querySelector('.aether-canvas-static');
+    }
+    return { docs: docs.length, withStrokes, empty, canvas };
+  })()`);
+  const ok = !!(result && result.docs >= 2 && result.withStrokes >= 1 && result.empty >= 1 && result.canvas);
+  console.log('SMOKE-REOPEN', JSON.stringify(result));
+  flushed = true;
+  app.exit(ok ? 0 : 1);
+}
+
+if (singleInstance) app.on('second-instance', () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
+if (singleInstance) app.whenReady().then(async () => {
   await bootstrap();
   if (SMOKE && win) {
     win.show();
-    void runSmoke(win).catch((error) => {
+    const smoke = process.env.AETHER_SMOKE_REOPEN === '1'
+      ? runReopenSmoke(win)
+      : runSmoke(win);
+    void smoke.catch((error) => {
       console.error('SMOKE FAIL', error);
       flushed = true;
       app.exit(1);

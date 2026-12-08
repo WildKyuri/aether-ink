@@ -339,10 +339,14 @@ function fillSettings(): void {
 
 async function checkOcr(): Promise<void> {
   ocrStatus.textContent = 'Comprobando Ollama…';
-  const status = await window.aether.ocr.status();
-  ocrStatus.textContent = status.available
-    ? `Ollama disponible. Modelo: ${status.model}.`
-    : `OCR no disponible: ${status.error ?? 'modelo ausente'}`;
+  try {
+    const status = await window.aether.ocr.status();
+    ocrStatus.textContent = status.available
+      ? `Ollama disponible. Modelo: ${status.model}.`
+      : `OCR no disponible: ${status.error ?? 'modelo ausente'}`;
+  } catch (error) {
+    ocrStatus.textContent = `No se pudo comprobar Ollama: ${String(error)}`;
+  }
 }
 
 function bindUi(): void {
@@ -434,6 +438,7 @@ function bindUi(): void {
     })().catch((error) => { ocrStatus.textContent = `Error: ${String(error)}`; });
   });
 
+  ocrDialog.addEventListener('close', () => ocrAbort?.abort());
   ocrRun.addEventListener('click', () => { void runOcr(); });
   ocrCancel.addEventListener('click', () => ocrAbort?.abort());
   ocrExport.addEventListener('click', () => { void exportDraft(); });

@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(root, 'dist');
-const watch = process.argv.includes('--watch');
 
 const common = {
   bundle: true,
@@ -49,12 +48,8 @@ async function copyStatic() {
   await copyFile(resolve(root, 'src/renderer/styles.css'), resolve(out, 'renderer/styles.css'));
 }
 
-if (!watch) await rm(out, { recursive: true, force: true });
+await rm(out, { recursive: true, force: true });
 await copyStatic();
 await Promise.all(targets.map((options) => build(options)));
 
-if (watch) {
-  console.log('[build] modo watch: los cambios del renderer requieren F5; main/preload, reiniciar.');
-} else {
-  console.log('[build] listo en dist/');
-}
+console.log('[build] listo en dist/');

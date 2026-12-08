@@ -29,7 +29,7 @@ export class Editor {
   readonly tools: ToolManager;
   readonly selection: SelectionController;
   /** Captures every coalesced pointer sample instead of the rAF-aligned subset. */
-  highFidelityInput = false;
+  highFidelityInput = true;
 
   private readonly host: HTMLElement;
   private readonly options: EditorOptions;
@@ -261,9 +261,9 @@ export class Editor {
    * so a fast stroke keeps the small geometry (numbers, symbols) that rAF alignment drops.
    */
   private handlePoint(event: PointerEvent): void {
-    const samples = this.highFidelityInput
-      ? (event.getCoalescedEvents?.() ?? [event])
-      : [event];
+    const coalesced = this.highFidelityInput ? event.getCoalescedEvents?.() ?? [] : [];
+    // pointerdown and some devices report no coalesced samples; the event itself is the point.
+    const samples = coalesced.length > 0 ? coalesced : [event];
     const tool = this.tools.activeTool;
     for (const sample of samples) {
       const [x, y] = this.engine.screenToDrawing(sample.clientX, sample.clientY, this.host);

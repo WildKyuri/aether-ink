@@ -32,8 +32,9 @@ npm run check      # typecheck + tests + build
 
 `npm run smoke` abre Electron con un directorio de datos temporal, dibuja con
 eventos de puntero sintéticos, comprueba autoguardado, reapertura, separación
-entre documentos, OCR real y exportación. Termina con código 0 o 1. En este
-equipo hace falta `--no-sandbox`; el script ya lo pasa.
+entre documentos, OCR real y exportación. `npm run smoke:reopen` repite la
+reapertura en un proceso nuevo sobre los mismos datos. Ambos terminan con
+código 0 o 1. En este equipo hace falta `--no-sandbox`; los scripts ya lo pasan.
 
 > Nota: `/mnt/Files` está en NTFS y no admite enlaces simbólicos, así que el
 > repo usa un `.npmrc` con `bin-links=false`. Por eso los scripts invocan
