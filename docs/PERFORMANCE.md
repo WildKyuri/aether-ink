@@ -179,3 +179,91 @@ El script registra las cifras por fase y proceso.
 - **Pendiente:** prueba física de la XP-Pen Star 06 y medición en
   otras máquinas. La comparación no es una garantía de 60 Hz para una
   selección masiva ni para el repintado completo posterior al historial.
+
+## Portabilidad gráfica (auditoría de `953f825`)
+
+- `scripts/launch.mjs` deja el backend en automático por defecto.
+  Los modos explícitos de Ozone seleccionan el protocolo de ventana
+  (Wayland o XWayland). La configuración del proyecto no fija un
+  adaptador, fabricante, API gráfica ni controlador: Electron/Chromium
+  decide si y cómo acelera el renderizado.
+- El índice, las operaciones vectoriales, el historial y el guardado
+  se ejecutan en CPU. El dibujo usa Canvas 2D y `Path2D`; la opción
+  `desynchronized` es una preferencia de latencia, no un requisito de
+  aceleración. El benchmark consulta estado y dispositivos para informar,
+  sin usarlos para decidir cómo se dibuja.
+- NVIDIA, CUDA, Vulkan y una cantidad concreta de VRAM no son
+  requisitos del editor. En Linux siguen haciendo falta una sesión
+  gráfica operativa y las bibliotecas del binario de Electron, entre
+  ellas `libgbm.so.1`, GTK y bibliotecas X11. Que Chromium pueda
+  rasterizar por software no elimina los requisitos del compositor.
+  El OCR opcional tiene su propio servicio Ollama; es Ollama quien
+  elige los recursos para inferencia.
+- La caché está acotada por cantidad de paths y puntos, no por VRAM
+  disponible. Los dos canvas se dimensionan por el área visible y
+  el DPR, no por el tamaño completo del documento. La escala de
+  pantalla, el controlador, la CPU y la memoria disponible pueden
+  cambiar la fluidez aunque el documento resultante sea el mismo.
+
+### Diagnóstico sin aceleración
+
+El PC de la prueba mantiene Hyprland activo. Solo se desactiva la
+aceleración de esta instancia de Chromium, con argumentos que no se
+guardan ni se necesitan para el arranque normal:
+
+```bash
+root=/mnt/LinuxData/Dev/aether-ink
+env -u AETHER_OZONE_PLATFORM -u AETHER_NATIVE_WAYLAND -u ELECTRON_OZONE_PLATFORM_HINT \
+  BENCH_BOARD=large TMPDIR=/tmp/opencode \
+  "$root/node_modules/electron/dist/electron" "$root/scripts/benchmark.cjs" \
+  --ozone-platform=wayland --disable-gpu --disable-gpu-compositing --disable-accelerated-2d-canvas
+```
+
+Para XWayland, usar `--ozone-platform=x11`. Para el control automático,
+omitir los cuatro argumentos de Electron. En `SETUP`, el estado de
+`2d_canvas`, `gpu_compositing` y `rasterization` distingue aceleración
+de rasterización por software. Electron puede rechazar la consulta
+de dispositivos si la GPU no es accesible; el banco registra el
+motivo y sigue midiendo.
+
+El primer humo por software guardó y recuperó los trazos, pero
+detectó una diferencia en 25 píxeles de borde al comparar un
+repintado regional con uno completo: máxima diferencia de alfa de
+34/255 en esa muestra. La diferencia desapareció al dejar el
+contorno de la tinta superpuesta dentro del recorte. El humo usa
+esa escena para seguir comparando píxel a píxel la composición de
+tinta y marcatextos y la restauración del borrado. El motor y los
+ajustes de aceleración conservan el comportamiento de la Fase 1.4.
+
+### Resultado en el PC con RTX 2060
+
+Electron 43.8.9 sobre Arch Linux/Hyprland. El arranque automático
+eligió Wayland y reportó Canvas 2D, composición y rasterización
+acelerados. En ambas pasadas forzadas, las tres capacidades
+reportaron `disabled_software`; Vulkan, WebGL y WebGPU también
+figuraron desactivados.
+
+Se repitió la secuencia con la pizarra sintética de 6.000 trazos y
+las mismas coordenadas en los tres modos. La selección automática
+del recorrido por píxeles de tinta puede variar con el antialias;
+por eso se reutilizaron las coordenadas del control acelerado.
+Los tres resultados tuvieron la misma huella vectorial: 5.985
+trazos y 235.144 puntos con igual geometría, presión, estilo y orden.
+
+| Medición | Automático (Wayland) | Software (Wayland) | Software (XWayland) |
+| --- | ---: | ---: | ---: |
+| Evento p95 de borrado al 25 % | 0,6 ms | 0,6 ms | 0,6 ms |
+| Intervalo p95 de borrado al 25 % | 16,8 ms | 16,8 ms | 16,8 ms |
+| Intervalo p95 al mover la selección | 33,4 ms | 50,0 ms | 50,1 ms |
+| RSS inicial del renderer | 307 MiB | 324 MiB | 323 MiB |
+
+Pasaron `npm run check` (39 pruebas, tipos y compilación), el humo
+y la reapertura con perfiles temporales en los tres modos. El
+humo verificó presión inyectada, composición, deshacer/rehacer y
+que un borrado cancelado no se guardara; la reapertura confirmó el
+contenido persistido y la restauración de la barra.
+
+**Pendiente:** validar el controlador y medir la fluidez en la laptop
+con gráficos integrados. Estas cifras corresponden al PC incluso
+cuando Chromium rasteriza por software; no estiman el rendimiento
+de la laptop ni prueban una caída del controlador en caliente.

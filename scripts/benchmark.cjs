@@ -60,11 +60,18 @@ async function measure(win) {
   });
   await sleep(1000);
   const renderer = contents.getOSProcessId();
+  let gpuDevice, gpuInfoError;
+  try {
+    ({ gpuDevice } = await app.getGPUInfo('complete'));
+  } catch (error) {
+    // Device details can be unavailable when Chromium falls back to software.
+    gpuInfoError = error instanceof Error ? error.message : String(error);
+  }
   const gpu = app.getGPUFeatureStatus();
-  const { gpuDevice } = await app.getGPUInfo('complete');
   console.log('SETUP', JSON.stringify({
     sample: summarizeBoard(), electron: process.versions.electron, chrome: process.versions.chrome,
-    ozone: app.commandLine.getSwitchValue('ozone-platform'), gpu, gpuDevice, display: [1440, 900], profile,
+    ozone: app.commandLine.getSwitchValue('ozone-platform'), gpu, gpuDevice, gpuInfoError,
+    display: [1440, 900], profile,
   }));
   const round = (n) => Number((n ?? 0).toFixed(2));
   function metrics() {

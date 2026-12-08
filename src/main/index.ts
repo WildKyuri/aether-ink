@@ -563,9 +563,10 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const samePixels = (a, b) => a.every((value, index) => value === b[index]);
     const beforeMarker = await frameImage();
     document.querySelector('[data-tool="highlighter"]').click();
-    fire('pointerdown', 140, 150);
-    for (let x = 155; x <= 230; x += 15) fire('pointermove', x, 150);
-    fire('pointerup', 230, 150);
+    // Keep the overlapping pen outline inside the clip: software AA can differ at a clipped edge.
+    fire('pointerdown', 135, 119);
+    for (let x = 150; x <= 240; x += 15) fire('pointermove', x, 119 + (x - 135) * 0.7);
+    fire('pointerup', 240, 192.5);
     const withMarker = await frameImage();
     document.querySelector('[data-tool="eraser"]').click();
     // A fast lift with no intermediate move still erases across the whole sweep.
