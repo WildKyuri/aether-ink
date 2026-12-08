@@ -16,6 +16,9 @@
 | Sonda aislada | `AETHER_PROBE_SMOKE=1` con `--input-probe` o el punto de entrada `.cjs` | Electron 33 y 43, ambos backends: un clic inyectado y transiciones conservadas tras 100 movimientos DOM |
 | Diagnóstico de entrada | `AETHER_INPUT_DEBUG=1 npm run smoke` | `debugOk:true`, `penOk:true` en los dos backends |
 | Interfaz Fase 1.1 | `npm run smoke` con `AETHER_OZONE_PLATFORM=wayland` y `x11` | Panel lateral, menú anclado, clic derecho, renombrado, zoom, ajuste, paneo y vuelta al lápiz comprobados |
+| Toolbar Fase 1.2 | Humo en Wayland y XWayland | Centro inicial, arrastre y cancelación, plegado, botones alcanzables y dibujo desde un hueco de la barra; `smoke:reopen` restaura posición y plegado |
+| Tamaño y escala Fase 1.2 | Emulación de Chromium en Electron 43 | 1280×800 a DPR 1, 900×600 a 1.25 y 600×400 a 1.5; ambas fuentes cargadas y barras dentro del área de dibujo |
+| Eventos de puntero Fase 1.2 | Inyección de ratón y lápiz por DevTools | El agarre captura ambos tipos. Un trazo iniciado en el borde transparente conserva los dos valores de presión inyectados (`0.27`, `0.65`). Se comprobó `Ctrl+Shift+O` y se guardó `letter-cornell` desde el selector |
 
 La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
 
@@ -29,6 +32,8 @@ La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
 - un segundo documento permanece vacío (sin sobrescritura cruzada);
 - el botón de mano desplaza la vista sin añadir otro trazo; el ajuste
   restaura la escala de partida, incluida la de una plantilla Cornell;
+- el fondo de la toolbar deja pasar el puntero al lienzo, sus controles
+  siguen siendo alcanzables y la posición se restaura en un proceso nuevo;
 - `ocr.status` detecta `glm-ocr:q8_0` y `ocr.run` devuelve Markdown no vacío
   para una imagen con `x = 2 + 3` (transporte real; el ensamblado desde trazos
   se prueba con motor simulado, no con una página manuscrita real);
@@ -81,8 +86,9 @@ pruebas detalladas de regresión que siguen aún no se han completado:
    SVG.
 10. Cornell: clasificación de encabezado, pistas, notas y resumen; qué pasa con
     trazos que cruzan divisorias.
-11. Comparar el contacto en el DOM de la sonda y validar escritura y
-    controles desde la tableta en Aether Ink; probar escalado HiDPI (125 % y 150 %).
+11. Repetir físicamente el arrastre de la toolbar y la escritura junto a
+    ella con XP-Pen después del rediseño. Comparar el lápiz en XWayland y en
+    una salida configurada físicamente a 125 % o 150 %.
 12. Rendimiento con muchas páginas/trazos y uso de memoria del renderer.
 13. Mostrar el archivo en el explorador y mover a la papelera desde el menú;
     revisar la presentación en el tamaño mínimo de ventana y en HiDPI.

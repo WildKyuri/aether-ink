@@ -47,6 +47,12 @@ async function copyStatic() {
   await copyFile(resolve(root, 'src/renderer/index.html'), resolve(out, 'renderer/index.html'));
   await copyFile(resolve(root, 'src/renderer/input-probe.html'), resolve(out, 'renderer/input-probe.html'));
   await copyFile(resolve(root, 'src/renderer/styles.css'), resolve(out, 'renderer/styles.css'));
+  for (const font of ['inter', 'plus-jakarta-sans']) {
+    const source = resolve(root, 'node_modules', '@fontsource-variable', font);
+    await copyFile(resolve(source, 'files', `${font}-latin-wght-normal.woff2`),
+      resolve(out, 'renderer', `${font}.woff2`));
+    await copyFile(resolve(source, 'LICENSE'), resolve(out, 'renderer', `${font}-LICENSE`));
+  }
 }
 
 await rm(out, { recursive: true, force: true });

@@ -25,6 +25,12 @@ proyecto MIT.
 - `perfect-freehand` — MIT.
 - `electron`, `esbuild`, `typescript`, `vitest`, `jsdom` — MIT.
 
+## Tipografías
+
+- **Inter Variable** y **Plus Jakarta Sans Variable** — SIL Open Font License
+  1.1. Se distribuye el subconjunto latino de Fontsource 5.3.0. La compilación
+  incluye los textos de licencia junto a ambos archivos WOFF2.
+
 ## Lucide
 
 Iconos SVG adaptados de [Lucide 0.469.0](https://github.com/lucide-icons/lucide/tree/0.469.0).

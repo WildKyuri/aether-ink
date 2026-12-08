@@ -53,6 +53,29 @@ motivos de descarte; ver [INPUT-PEN.md](INPUT-PEN.md).
 - Los SVG se sirven junto con el HTML. El diseño usa fondos sólidos y
   estados de foco y herramienta activa por CSS, sin animaciones.
 
+## Identidad y distribución de controles (Fase 1.2)
+
+- La copia local de [Aether](https://github.com/WildKyuri/aether) sirvió de
+  referencia: `src/index.css` define Inter, Plus Jakarta Sans, el acento
+  `#f2b596` y las superficies oscuras; `Header.jsx` y `Dock.jsx` aportan las
+  agrupaciones, los iconos Lucide, los separadores y los estados activos.
+  Ink empaqueta las fuentes y conserva paneles sólidos, bordes redondeados
+  y sombras estáticas.
+- La cabecera conserva a la vista el documento, el guardado y las acciones
+  OCR, exportación y limpieza. La barra inferior agrupa zoom, ajuste y
+  plantilla. La biblioteca plegable señala el documento actual con un
+  borde cálido y conserva los menús por fila.
+- `src/renderer/floating-toolbar.ts` adapta el agarre y la posición relativa
+  de `src/presentation/global-toolbar.ts` de Caelestia-Ink. La barra empieza
+  centrada arriba. Restringe el arrastre al puntero dueño del gesto, admite
+  lápiz en contacto y restaura la posición previa cuando el gesto se cancela.
+  `ResizeObserver` reaplica la posición al redimensionar el lienzo, abrir la
+  biblioteca o plegar la barra; el rango vertical reserva la barra inferior.
+- La posición y el plegado se guardan en `localStorage` del renderer por
+  perfil. Las barras son hermanas de `#surface`; sus fondos y separadores
+  dejan pasar el puntero y solo los controles reciben eventos. No se
+  introduce otro canal de persistencia de documentos ni se cambia el motor.
+
 ## Persistencia
 
 - **Identidad**: `library/index.json` asigna un `id` estable a cada archivo.

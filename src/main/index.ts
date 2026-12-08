@@ -423,6 +423,40 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
       sidebarToggle.getAttribute('aria-expanded') === 'false';
     sidebarToggle.click();
 
+    await document.fonts.ready;
+    const area = document.getElementById('drawing-area');
+    const bar = document.getElementById('writing-toolbar');
+    const view = document.getElementById('view-toolbar');
+    const grip = document.getElementById('toolbar-grip');
+    const toggleTools = document.getElementById('toolbar-toggle');
+    const pad = Number.parseFloat(getComputedStyle(area).getPropertyValue('--floating-inset'));
+    const areaBox = area.getBoundingClientRect();
+    const barStart = bar.getBoundingClientRect();
+    const centered = Math.abs((barStart.left + barStart.right) / 2 - (areaBox.left + areaBox.right) / 2) < 2 &&
+      Math.abs(barStart.top - areaBox.top - pad) < 2;
+    const gripBox = grip.getBoundingClientRect();
+    const drag = (end) => {
+      const pointer = { bubbles: true, cancelable: true, pointerId: 22, pointerType: 'pen' };
+      grip.dispatchEvent(new PointerEvent('pointerdown', {
+        ...pointer, button: -1, buttons: 1, pressure: 0.5,
+        clientX: gripBox.left + 8, clientY: gripBox.top + 8,
+      }));
+      window.dispatchEvent(new PointerEvent('pointermove', {
+        ...pointer, clientX: areaBox.left - 50, clientY: areaBox.bottom + 50, buttons: 1,
+      }));
+      window.dispatchEvent(new PointerEvent(end, pointer));
+    };
+    drag('pointercancel');
+    const cancelOk = bar.getBoundingClientRect().left === barStart.left;
+    drag('pointerup');
+    const barMoved = bar.getBoundingClientRect();
+    const dragOk = Math.abs(barMoved.left - areaBox.left - pad) < 2 &&
+      Math.abs(barMoved.bottom + pad - view.getBoundingClientRect().top) < 2;
+    toggleTools.click();
+    const collapsed = document.getElementById('toolbar-tools').hidden &&
+      toggleTools.getAttribute('aria-expanded') === 'false';
+    toggleTools.click();
+
     const row = document.querySelector('.doc-item.selected');
     const more = row.querySelector('.doc-more');
     const menu = row.querySelector('.doc-menu');
@@ -465,12 +499,19 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     // Exercise a generic event target, concurrent pointers, unpressed hover, and barrel clicks.
     const surface = document.getElementById('surface');
     const surfaceRect = surface.getBoundingClientRect();
+    const barBox = bar.getBoundingClientRect();
+    const gapX = barBox.left + 2;
+    const gapY = barBox.top + 2;
+    const gapOk = surface.contains(document.elementFromPoint(gapX, gapY));
+    const penControl = document.querySelector('[data-tool="pen"]').getBoundingClientRect();
+    const buttonHit = !!document.elementFromPoint(penControl.left + 8, penControl.top + 8)
+      ?.closest('[data-tool="pen"]');
     const rootFire = (type, x, y, overrides = {}) => document.body.dispatchEvent(new PointerEvent(type, {
       bubbles: true, cancelable: true, pointerId: 9, pointerType: 'pen',
       clientX: surfaceRect.left + x, clientY: surfaceRect.top + y,
       pressure: 0.42, buttons: 1, ...overrides,
     }));
-    rootFire('pointerdown', 60, 60, { button: -1 });
+    rootFire('pointerdown', gapX - surfaceRect.left, gapY - surfaceRect.top, { button: -1 });
     rootFire('pointerdown', 60, 180, { pointerId: 10, pointerType: 'mouse' });
     rootFire('pointerup', 60, 180, { pointerId: 10, buttons: 0, pressure: 0 });
     rootFire('pointermove', 80, 60, { buttons: 0, pressure: 0 });
@@ -498,7 +539,8 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const panMoved = beforePan !== ink.toDataURL();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
     const penActive = document.querySelector('[data-tool="pen"]').getAttribute('aria-pressed') === 'true';
-    const uiOk = sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved && penActive;
+    const toolbarOk = centered && cancelOk && dragOk && collapsed && gapOk && buttonHit;
+    const uiOk = sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved && penActive && toolbarOk;
     await sleep(900);
     await api.documents.flush(target.id);
     const reopened = await api.documents.open(target.id);
@@ -542,6 +584,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
       penOk,
       debugOk,
       ui: { sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
+      toolbar: { centered, cancelOk, dragOk, collapsed, gapOk, buttonHit },
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,
       canvas: !!document.querySelector('.aether-canvas-static'),
@@ -560,6 +603,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const image = await window.webContents.capturePage();
     await writeFile(process.env.AETHER_SMOKE_SHOT, image.toPNG());
   }
+  if (ok) await window.webContents.executeJavaScript("document.getElementById('toolbar-toggle').click()");
   console.log('SMOKE', JSON.stringify(result));
   flushed = true;
   app.exit(ok ? 0 : 1);
@@ -578,9 +622,18 @@ async function runReopenSmoke(window: BrowserWindow): Promise<void> {
       else empty++;
       canvas = canvas || !!document.querySelector('.aether-canvas-static');
     }
-    return { docs: docs.length, withStrokes, empty, canvas };
+    await document.fonts.ready;
+    const area = document.getElementById('drawing-area');
+    const writing = document.getElementById('writing-toolbar').getBoundingClientRect();
+    const view = document.getElementById('view-toolbar').getBoundingClientRect();
+    const pad = Number.parseFloat(getComputedStyle(area).getPropertyValue('--floating-inset'));
+    const toolbarRestored = document.getElementById('toolbar-tools').hidden &&
+      Math.abs(writing.left - area.getBoundingClientRect().left - pad) < 2 &&
+      Math.abs(writing.bottom + pad - view.top) < 2;
+    return { docs: docs.length, withStrokes, empty, canvas, toolbarRestored };
   })()`);
-  const ok = !!(result && result.docs >= 2 && result.withStrokes >= 1 && result.empty >= 1 && result.canvas);
+  const ok = !!(result && result.docs >= 2 && result.withStrokes >= 1 && result.empty >= 1 &&
+    result.canvas && result.toolbarRestored);
   console.log('SMOKE-REOPEN', JSON.stringify(result));
   flushed = true;
   app.exit(ok ? 0 : 1);

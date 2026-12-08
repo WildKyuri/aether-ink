@@ -4,6 +4,7 @@ import { DEFAULT_CORNELL_PROPORTIONS, type PageGuide, type PageGuideMode } from 
 import { ToolManager } from '../core/tool-manager';
 import { Editor } from './editor';
 import { convertToMarkdown } from './conversion';
+import { bindFloatingToolbar } from './floating-toolbar';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -19,6 +20,7 @@ const sidebarToggle = el('sidebar-toggle');
 const titleLabel = el('doc-title');
 const saveState = el('save-state');
 const panButton = el('pan');
+const toolbarCurrentTool = el('toolbar-current-tool');
 const colorInput = el<HTMLInputElement>('color');
 const sizeInput = el<HTMLInputElement>('size');
 const sizeDot = el('size-dot');
@@ -76,7 +78,8 @@ editor.engine.onScaleChange = (scale) => {
 
 function setStatus(status: SaveStatus | 'idle', detail?: string): void {
   saveState.dataset.state = status;
-  saveState.textContent = detail ?? (status === 'idle' ? '—' : STATUS_LABEL[status]);
+  const label = detail ?? (status === 'idle' ? '—' : STATUS_LABEL[status]);
+  saveState.title = saveState.textContent = label;
 }
 
 function scheduleSave(): void {
@@ -116,10 +119,14 @@ async function flush(): Promise<void> {
 function syncToolbar(): void {
   const tool = tools.activeTool;
   const pan = editor.panMode;
+  let activeButton: HTMLElement = panButton;
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
-    button.setAttribute('aria-pressed', String(!pan && button.dataset.tool === tool));
+    const pressed = !pan && button.dataset.tool === tool;
+    button.setAttribute('aria-pressed', String(pressed));
+    if (pressed) activeButton = button;
   }
   panButton.setAttribute('aria-pressed', String(pan));
+  toolbarCurrentTool.textContent = activeButton.getAttribute('aria-label');
   colorInput.disabled = pan || (tool !== 'pen' && tool !== 'highlighter');
   sizeInput.disabled = pan || tool === 'selection';
   colorInput.value = tools.activeColor;
@@ -152,7 +159,7 @@ async function applyDocument(doc: OpenDocument): Promise<void> {
   editor.selection.clearSelection();
   editor.open(doc.file);
   guideSelect.value = doc.file.pageGuide?.mode ?? 'free';
-  titleLabel.textContent = doc.name;
+  titleLabel.title = titleLabel.textContent = doc.name;
   document.title = `${doc.name} — Aether Ink`;
   if (doc.readonly && doc.recovery) {
     const accepted = window.confirm(
@@ -259,7 +266,7 @@ function listItem(doc: DocumentSummary): HTMLLIElement {
         const next = (await window.aether.documents.list())[0];
         if (next) await openDocument(next.id);
         else {
-          titleLabel.textContent = 'Sin documento';
+          titleLabel.title = titleLabel.textContent = 'Sin documento';
           document.title = 'Aether Ink';
           surface.style.visibility = 'hidden';
           setStatus('idle');
@@ -392,6 +399,7 @@ async function checkOcr(): Promise<void> {
 }
 
 function bindUi(): void {
+  bindFloatingToolbar(el('drawing-area'), el('writing-toolbar'), el('view-toolbar'));
   sidebarToggle.addEventListener('click', toggleSidebar);
   panButton.addEventListener('click', () => {
     editor.setPanMode(!editor.panMode);
