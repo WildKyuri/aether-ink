@@ -18,12 +18,10 @@ export function isDrawingPointer(pointerType: string): boolean {
 }
 
 /**
- * A pen with no buttons pressed and no pressure is hovering above the tablet, not writing.
- * Mice and touch devices always count as in contact.
+ * Accept the primary button or reported pressure, including tablets identified as mice.
  */
 export function isInContact(event: PointerSampleLike): boolean {
-  if (event.pointerType !== 'pen') return true;
-  return event.buttons !== 0 || event.pressure > 0;
+  return isDrawingPointer(event.pointerType) && ((event.buttons & 1) !== 0 || event.pressure > 0);
 }
 
 /** Real pressure when the device reports it; a neutral value when it does not. */

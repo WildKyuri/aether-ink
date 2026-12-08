@@ -39,8 +39,15 @@ describe('contact detection', () => {
     expect(isInContact(sample({ buttons: 1, pressure: 0 }))).toBe(true);
   });
 
-  it('never drops mouse samples for missing pressure', () => {
-    expect(isInContact(sample({ pointerType: 'mouse', buttons: 0, pressure: 0 }))).toBe(true);
+  it('accepts mouse-classified tablets in contact, including those without pressure', () => {
+    expect(isInContact(sample({ pointerType: 'mouse', buttons: 1, pressure: 0 }))).toBe(true);
+    expect(isInContact(sample({ pointerType: 'mouse', buttons: 0, pressure: 0.42 }))).toBe(true);
+    expect(isInContact(sample({ pointerType: 'mouse', buttons: 0, pressure: 0 }))).toBe(false);
+  });
+
+  it('rejects hover with the barrel button held and excludes touch samples', () => {
+    expect(isInContact(sample({ buttons: 2, pressure: 0 }))).toBe(false);
+    expect(isInContact(sample({ pointerType: 'touch' }))).toBe(false);
   });
 });
 

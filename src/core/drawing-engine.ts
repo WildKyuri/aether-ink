@@ -110,11 +110,12 @@ export class DrawingEngine {
     this.requestRender();
   }
 
-  endStroke(): void {
-    if (!this.isDrawing) return;
+  endStroke(): boolean {
+    if (!this.isDrawing) return false;
     this.isDrawing = false;
 
-    if (this.activePoints.length >= 1) {
+    const hasPoints = this.activePoints.length > 0;
+    if (hasPoints) {
       const tool = this.toolManager.activeTool === 'highlighter' ? 'highlighter' : 'pen';
       const stroke: Stroke = {
         id: crypto.randomUUID(),
@@ -133,6 +134,7 @@ export class DrawingEngine {
     this.activePoints = [];
     this.activeDirty = true;
     this.requestRender();
+    return hasPoints;
   }
 
   render(): void {

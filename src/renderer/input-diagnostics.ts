@@ -12,14 +12,9 @@ const MAX_LINES = 16;
 
 let enabled = false;
 let overlay: HTMLElement | null = null;
-let lines: string[] = [];
+let output: HTMLElement | null = null;
+const lines: string[] = [];
 let host: HTMLElement | null = null;
-let listener: ((event: Event) => void) | null = null;
-const seen = new Set<string>();
-
-export function inputDebugEnabled(): boolean {
-  return enabled;
-}
 
 function targetDesc(target: EventTarget | null): string {
   const el = target as HTMLElement | null;
@@ -30,14 +25,10 @@ function targetDesc(target: EventTarget | null): string {
   return el.tagName.toLowerCase() + cls;
 }
 
-function flush(): void {
-  if (overlay) overlay.textContent = lines.join('\n');
-}
-
 function add(text: string): void {
   lines.push(text);
   if (lines.length > MAX_LINES) lines.shift();
-  flush();
+  if (output) output.textContent = lines.join('\n');
 }
 
 /** Append a decision line from inside the real handlers. Never collapsed, so it stays visible. */
@@ -46,8 +37,7 @@ export function logInput(text: string): void {
 }
 
 /** Raw pointer event, with every field the stroke pipeline uses. */
-export function logPointer(kind: string, event: PointerEvent): void {
-  if (!enabled) return;
+function logPointer(event: PointerEvent): void {
   let coalesced = '?';
   try {
     coalesced = String(event.getCoalescedEvents?.().length ?? 'n/a');
@@ -56,20 +46,14 @@ export function logPointer(kind: string, event: PointerEvent): void {
     logInput(`getCoalescedEvents lanzó ${String(error)}`);
   }
   const captured = host?.hasPointerCapture?.(event.pointerId) ? 'Y' : 'N';
-  const key = `${kind}|${event.pointerId}`;
-  const text = `${kind} ${event.pointerType || '(sin tipo)'} #${event.pointerId} ` +
+  const text = `${event.type} ${event.pointerType || '(sin tipo)'} #${event.pointerId} ` +
     `b${event.button}/${event.buttons} p${event.pressure.toFixed(2)} ` +
     `(${Math.round(event.clientX)},${Math.round(event.clientY)}) ` +
     `co=${coalesced} cap=${captured} tgt=${targetDesc(event.target)}`;
-  // pointermove floods the list; collapse identical, consecutive moves while keeping the last.
-  if (kind === 'move' && lines[lines.length - 1]?.startsWith(text) && seen.has(key)) {
-    lines[lines.length - 1] = text;
-    flush();
-    return;
-  }
-  seen.add(key);
-  add(text);
+  if (event.type !== 'pointermove' || lines.at(-1) !== text) add(text);
 }
+
+const listener: EventListener = (event) => logPointer(event as PointerEvent);
 
 function frame(): HTMLElement {
   const box = document.createElement('div');
@@ -80,38 +64,31 @@ function frame(): HTMLElement {
   box.appendChild(title);
   const body = document.createElement('pre');
   body.className = 'input-debug-body';
+  output = body;
   box.appendChild(body);
   document.body.appendChild(box);
   return box;
 }
 
 /** Attach the raw listener and show the overlay. `surface` is the element that captures strokes. */
-export function enableInputDebug(surface?: HTMLElement): boolean {
-  if (enabled) return true;
-  if (surface) host = surface;
+export function enableInputDebug(surface: HTMLElement): void {
+  if (enabled) return;
+  host = surface;
   overlay = frame();
-  lines = [];
-  seen.clear();
-  listener = (event) => {
-    const pointer = event as PointerEvent;
-    logPointer(pointer.type.replace('pointer', ''), pointer);
-  };
-  for (const type of EVENTS) document.addEventListener(type, listener, true);
   enabled = true;
+  // Window capture runs before the editor's document listeners can consume a gesture.
+  for (const type of EVENTS) window.addEventListener(type, listener, true);
   add('esperando eventos de puntero…');
-  return true;
 }
 
-export function disableInputDebug(): void {
-  if (!enabled) return;
-  if (listener) for (const type of EVENTS) document.removeEventListener(type, listener, true);
-  listener = null;
+export function toggleInputDebug(surface: HTMLElement): void {
+  if (!enabled) {
+    enableInputDebug(surface);
+    return;
+  }
+  for (const type of EVENTS) window.removeEventListener(type, listener, true);
   overlay?.remove();
-  overlay = null;
-  lines = [];
+  overlay = output = host = null;
+  lines.length = 0;
   enabled = false;
-}
-
-export function toggleInputDebug(surface?: HTMLElement): boolean {
-  return enabled ? (disableInputDebug(), false) : enableInputDebug(surface);
 }

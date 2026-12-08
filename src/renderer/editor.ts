@@ -6,7 +6,7 @@ import { SelectionController } from '../core/selection-controller';
 import { SpacePan } from '../core/space-pan';
 import { ScrubbyZoom } from '../core/scrubby-zoom';
 import { eraseStrokesAlongSegment } from '../core/eraser-service';
-import { isDrawingPointer, pressureOf, strokeSamples } from '../core/pointer-samples';
+import { isInContact, pressureOf, strokeSamples } from '../core/pointer-samples';
 import { enableInputDebug, logInput, toggleInputDebug } from './input-diagnostics';
 
 /** Screen-px margin kept around the drawing when fitting it into the pane. */
@@ -42,7 +42,6 @@ export class Editor {
   private docListeners: Array<{ type: string; fn: EventListener; capture: boolean }> = [];
   private navPointers = new Map<number, { x: number; y: number }>();
   private pinchPrev: { dist: number; x: number; y: number } | null = null;
-  private strokeActive = false;
   /** Pointer that owns the active stroke; other pointers cannot extend or end it. */
   private strokePointerId: number | null = null;
   private eraseBefore: Stroke[] | null = null;
@@ -74,7 +73,7 @@ export class Editor {
       host,
       this.engine,
       () => true,
-      (event) => !this.strokeActive && !this.selection.hasPointerGesture() &&
+      (event) => !this.selection.hasPointerGesture() &&
         (event.pointerType === 'mouse' ||
           (event.pointerType === 'pen' && this.tools.activeTool !== 'selection')),
       () => { this.userInteracted = true; },
@@ -89,6 +88,7 @@ export class Editor {
 
     this.host.addEventListener('wheel', this.onWheel, { passive: false });
     this.host.addEventListener('lostpointercapture', this.onLostCapture);
+    this.doc.defaultView?.addEventListener('blur', this.interruptInput);
     this.addDocListener('pointerdown', (e) => this.onPointerDown(e as PointerEvent), true);
     this.addDocListener('pointermove', (e) => this.onPointerMove(e as PointerEvent), true);
     this.addDocListener('pointerup', (e) => this.onPointerUp(e as PointerEvent), true);
@@ -146,6 +146,7 @@ export class Editor {
   }
 
   setTool(tool: ToolState['activeTool']): void {
+    if (tool !== this.tools.activeTool) this.finishStroke();
     this.tools.setTool(tool);
     if (tool !== 'selection') this.selection.clearSelection();
     this.engine.requestRender();
@@ -202,6 +203,7 @@ export class Editor {
     this.docListeners = [];
     this.host.removeEventListener('wheel', this.onWheel);
     this.host.removeEventListener('lostpointercapture', this.onLostCapture);
+    this.doc.defaultView?.removeEventListener('blur', this.interruptInput);
     this.spacePan.destroy();
     this.scrubbyZoom.destroy();
     this.selection.destroy();
@@ -258,24 +260,12 @@ export class Editor {
     this.engine.zoomAt(Math.exp(-event.deltaY * 0.01), cx, cy);
   };
 
-  /**
-   * Whether the pointer lands on the drawing surface. Chromium routes some tablet events to the
-   * window root instead of the canvas under the pen, so hit-testing only by `target` discarded
-   * every pen stroke while the mouse kept working. The surface owns the pointer when it is
-   * inside `host` or when the event reached the document root and its coordinates fall inside
-   * the surface box.
-   */
   private isInsideDrawing(event: PointerEvent): boolean {
     const target = event.target as Element | null;
     if (target && this.host.contains(target)) return true;
-    const reachedRoot = !target || target === this.doc.body || target === this.doc.documentElement;
-    if (!reachedRoot) return false;
-    // A read-only surface disables its own pointer events; a root-routed event must not bypass it.
-    const view = this.doc.defaultView;
-    if (view?.getComputedStyle(this.host).pointerEvents === 'none') return false;
-    const rect = this.host.getBoundingClientRect();
-    return event.clientX >= rect.left && event.clientX <= rect.right &&
-      event.clientY >= rect.top && event.clientY <= rect.bottom;
+    // If the target is generic, hit-test the position without drawing through UI or a read-only surface.
+    return (target === this.doc.body || target === this.doc.documentElement || target === null) &&
+      this.host.contains(this.doc.elementFromPoint(event.clientX, event.clientY));
   }
 
   /**
@@ -285,7 +275,7 @@ export class Editor {
   private handlePoint(event: PointerEvent): void {
     const samples = strokeSamples(event, this.highFidelityInput);
     if (samples.length === 0) {
-      logInput('muestra descartada: lápiz sin contacto');
+      logInput('muestra descartada: sin contacto');
       return;
     }
     const tool = this.tools.activeTool;
@@ -306,11 +296,17 @@ export class Editor {
       logInput(`down ${event.pointerType} descartado: fuera de la superficie`);
       return;
     }
-    if (this.scrubbyZoom.pointerDown(event)) return;
-    if (this.spacePan.pointerDown(event)) return;
+    if (this.strokePointerId !== null) {
+      logInput(`down ignorado: el trazo es de #${this.strokePointerId}`);
+      return;
+    }
+    if (this.scrubbyZoom.pointerDown(event) || this.spacePan.pointerDown(event)) {
+      logInput('down consumido: navegación');
+      return;
+    }
 
     if (event.pointerType === 'touch') {
-      if (this.strokeActive) return; // palm rejection
+      logInput('down consumido: navegación táctil');
       event.preventDefault();
       this.userInteracted = true;
       this.navPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -323,17 +319,16 @@ export class Editor {
         event.preventDefault();
         event.stopPropagation();
       }
+      logInput('down procesado por la herramienta Selección');
       return;
     }
 
-    if (!isDrawingPointer(event.pointerType)) {
-      logInput(`down ${event.pointerType} descartado: no dibuja`);
+    if (event.button !== 0 && !(event.pointerType === 'pen' && event.button === -1)) {
+      logInput(`down descartado: botón ${event.button}`);
       return;
     }
-    // Only the tip starts a stroke; barrel/eraser buttons belong to the system or the selection
-    // tool, not to a new line.
-    if (event.button !== 0) {
-      logInput(`down descartado: botón ${event.button}`);
+    if (!isInContact(event)) {
+      logInput('down descartado: sin contacto');
       return;
     }
     if (this.navPointers.size > 0) {
@@ -347,7 +342,6 @@ export class Editor {
     event.preventDefault();
     event.stopPropagation();
     this.userInteracted = true;
-    this.strokeActive = true;
     this.strokePointerId = event.pointerId;
     this.captureStrokePointer(event.pointerId);
     logInput(`down aceptado ${event.pointerType} #${event.pointerId} (${this.tools.activeTool}) ` +
@@ -396,8 +390,8 @@ export class Editor {
       return;
     }
 
-    if (!this.strokeActive) return; // pen hover: no stroke to extend
-    if (this.strokePointerId !== null && event.pointerId !== this.strokePointerId) {
+    if (this.strokePointerId === null) return; // hover: no stroke to extend
+    if (event.pointerId !== this.strokePointerId) {
       logInput(`move #${event.pointerId} ignorado: el trazo es de #${this.strokePointerId}`);
       return;
     }
@@ -418,8 +412,8 @@ export class Editor {
       this.pinchPrev = null;
       return;
     }
-    if (!this.strokeActive) return;
-    if (this.strokePointerId !== null && event.pointerId !== this.strokePointerId) {
+    if (this.strokePointerId === null) return;
+    if (event.pointerId !== this.strokePointerId) {
       logInput(`up #${event.pointerId} ignorado: el trazo es de #${this.strokePointerId}`);
       return;
     }
@@ -428,18 +422,17 @@ export class Editor {
 
   /** Close the active stroke, release capture and report why it produced nothing, if it did. */
   private finishStroke(): void {
-    if (!this.strokeActive) return;
-    this.strokeActive = false;
     const pointerId = this.strokePointerId;
+    if (pointerId === null) return;
     this.strokePointerId = null;
-    if (pointerId !== null) this.releaseStrokePointer(pointerId);
-    if (this.tools.activeTool !== 'eraser') {
-      const hadPoints = this.engine.strokeInProgress;
-      this.engine.endStroke();
-      logInput(hadPoints ? 'trazo confirmado' : 'trazo vacío: el motor no recibió puntos');
+    this.releaseStrokePointer(pointerId);
+    if (this.eraseBefore) {
+      this.finishEraseDrag();
+    } else if (this.engine.endStroke()) {
+      logInput('trazo confirmado');
       this.commit();
     } else {
-      this.finishEraseDrag();
+      logInput('trazo vacío: el motor no recibió puntos');
     }
   }
 
@@ -462,17 +455,23 @@ export class Editor {
   }
 
   private readonly onLostCapture = (event: PointerEvent): void => {
-    if (!this.strokeActive || event.pointerId !== this.strokePointerId) return;
+    if (event.pointerId !== this.strokePointerId) return;
     logInput('captura perdida: se cierra el trazo');
     this.finishStroke();
   };
 
   private readonly onVisibility = (): void => {
-    if (this.doc.hidden) this.finishStroke();
+    if (this.doc.hidden) this.interruptInput();
+  };
+
+  private readonly interruptInput = (): void => {
+    this.navPointers.clear();
+    this.pinchPrev = null;
+    this.finishStroke();
   };
 
   private readonly onDebugKey = (event: KeyboardEvent): void => {
-    if (!event.ctrlKey || !event.shiftKey || event.code !== 'KeyD') return;
+    if (event.repeat || !event.ctrlKey || !event.shiftKey || event.code !== 'KeyD') return;
     event.preventDefault();
     toggleInputDebug(this.host);
   };

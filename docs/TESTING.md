@@ -5,13 +5,13 @@
 | Prueba | Comando | Resultado |
 | --- | --- | --- |
 | TypeScript estricto | `npm run typecheck` | Sin errores |
-| Unidades | `npm test` | 32 pruebas en 4 archivos, todas pasan |
+| Unidades | `npm test` | 33 pruebas en 4 archivos, todas pasan |
 | Build | `npm run build` | `dist/main`, `dist/preload`, `dist/renderer` generados |
 | Humo real | `npm run smoke` | `ok:true`, `strokesDrawn:2`, código 0 |
 | Reapertura en otro proceso | `npm run smoke:reopen` | `docs:2, withStrokes:1, empty:1`, código 0 |
-| Backend efectivo | `npm start` | `[launch] XWayland…`, `[aether-ink] … "ozone":"ozone-platform=x11"` |
-| Wayland nativo sin tableta | `WAYLAND_DEBUG=1 npm run dev:wayland` | Chromium no hace `bind` de `zwp_tablet_manager_v2` |
-| Panel de diagnóstico | `AETHER_INPUT_DEBUG=1 npm run smoke` | Overlay con eventos y decisiones (captura revisada) |
+| Backend efectivo | `AETHER_OZONE_PLATFORM=wayland` y `x11`, cada uno con `npm run smoke` | Argumentos recibidos; `hyprctl -j clients`: `xwayland:false` y `true`, respectivamente |
+| Traza Wayland | `WAYLAND_DEBUG=1` en ambos humos | La ventana X11 no crea `xdg_toplevel`; la conexión de la ventana nativa anuncia `zwp_tablet_manager_v2` sin `bind` |
+| Diagnóstico de entrada | `AETHER_INPUT_DEBUG=1 npm run smoke` | `debugOk:true`, `penOk:true` en los dos backends |
 
 La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
 
@@ -19,9 +19,9 @@ La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
 - los cuatro botones de herramienta y los dos canvas existen;
 - un clic en la lista abre el documento, un trazo sintético se guarda y se
   recupera al reabrir (1 trazo);
-- un trazo de lápiz enrutado a `document.body` (como hacen algunas rutas de
-  tableta de Chromium) también se guarda, y un `pointerdown` con botón de barril
-  no añade trazo (2 trazos en total);
+- un trazo de lápiz enviado a `document.body` guarda dos puntos a presión
+  `0.42`: un puntero ajeno no lo interrumpe, el hover no añade puntos,
+  la cancelación por ID lo cierra y el botón de barril no inicia otro;
 - un segundo documento permanece vacío (sin sobrescritura cruzada);
 - `ocr.status` detecta `glm-ocr:q8_0` y `ocr.run` devuelve Markdown no vacío
   para una imagen con `x = 2 + 3` (transporte real; el ensamblado desde trazos

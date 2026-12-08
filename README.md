@@ -11,10 +11,8 @@ Node) y solo habla por un puente IPC tipado.
 ## Requisitos
 
 - Node 22 o superior, npm.
-- Linux con X11 o Wayland (probado con Hyprland y `DISPLAY=:1`). En Wayland el
-  lápiz necesita XWayland: Chromium no se suscribe a `zwp_tablet_manager_v2` en
-  su backend Wayland y las tabletas nunca llegan a la página. El lanzador lo
-  resuelve; ver [docs/INPUT-PEN.md](docs/INPUT-PEN.md).
+- Linux con X11 o Wayland. Ambos modos se probaron con eventos sintéticos en
+  Hyprland; el ensayo físico de la XP-Pen sigue pendiente.
 - Ollama local en `http://127.0.0.1:11434` con el modelo `glm-ocr:q8_0`:
 
 ```bash
@@ -38,7 +36,7 @@ npm run check      # typecheck + tests + build
 Variantes de arranque (`scripts/launch.mjs` decide el backend antes de que Chromium inicie):
 
 ```bash
-npm run dev          # en sesión Wayland arranca con XWayland (el lápiz lo necesita)
+npm run dev          # backend automático de Electron
 npm run dev:x11      # fuerza XWayland (AETHER_OZONE_PLATFORM=x11)
 npm run dev:wayland  # fuerza Wayland nativo (AETHER_OZONE_PLATFORM=wayland)
 npm run debug:input  # panel de diagnóstico de entrada (AETHER_INPUT_DEBUG=1)
@@ -116,8 +114,8 @@ src/shared/    contrato IPC compartido
   existentes.
 - Cornell se reconoce por geometría de la plantilla; sin plantilla cae a
   Markdown plano.
-- En Wayland nativo el lápiz no llega (limitación de Chromium 130, no del
-  motor); el lanzador usa XWayland salvo que se pida lo contrario.
+- Si la XP-Pen no escribe, compara Wayland y XWayland con el panel de
+  diagnóstico; ver [docs/INPUT-PEN.md](docs/INPUT-PEN.md).
 - La cola, la recuperación y los conflictos están probados con dobles en
   pruebas; las pruebas manuales de uso real siguen pendientes (ver
   `docs/TESTING.md`).

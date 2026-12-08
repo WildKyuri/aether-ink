@@ -24,15 +24,7 @@ if (process.env.AETHER_USER_DATA) app.setPath('userData', process.env.AETHER_USE
 const singleInstance = SMOKE || app.requestSingleInstanceLock();
 if (!singleInstance) app.quit();
 
-/**
- * Which Ozone backend the window is running on.
- *
- * `scripts/launch.mjs` decides it before Chromium initialises (`--ozone-platform` is read before
- * this JavaScript runs, so appending the switch here would be too late). The pen justifies the
- * default: Chromium's Wayland backend never binds `zwp_tablet_manager_v2`, so a graphics tablet
- * that only the compositor reports as a tablet tool never reaches the page, while the mouse
- * keeps working. XWayland exposes it as an XInput2 stylus. See docs/INPUT-PEN.md.
- */
+/** Ozone switch as seen by Electron; confirm the actual backend with the compositor. */
 function describeOzone(): string {
   const platform = app.commandLine.getSwitchValue('ozone-platform');
   const hint = app.commandLine.getSwitchValue('ozone-platform-hint');
@@ -432,23 +424,31 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     for (let i = 1; i <= 6; i++) fire('pointermove', 120 + i * 12, 120 + i * 8);
     fire('pointerup', 192, 168);
 
-    // A pen whose events are routed to the window root instead of the canvas must still draw
-    // (Chromium does this for some tablet paths), and a barrel-button press must not.
+    // Exercise a generic event target, concurrent pointers, unpressed hover, and barrel clicks.
     const surface = document.getElementById('surface');
     const surfaceRect = surface.getBoundingClientRect();
-    const rootFire = (type, x, y, button = 0) => document.body.dispatchEvent(new PointerEvent(type, {
-      bubbles: true, cancelable: true, pointerId: 9, pointerType: 'pen', isPrimary: true,
-      pressure: 0.42, clientX: surfaceRect.left + x, clientY: surfaceRect.top + y,
-      button, buttons: type === 'pointerup' ? 0 : 1,
+    const rootFire = (type, x, y, overrides = {}) => document.body.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 9, pointerType: 'pen',
+      clientX: surfaceRect.left + x, clientY: surfaceRect.top + y,
+      pressure: 0.42, buttons: 1, ...overrides,
     }));
-    rootFire('pointerdown', 60, 60);
+    rootFire('pointerdown', 60, 60, { button: -1 });
+    rootFire('pointerdown', 60, 180, { pointerId: 10, pointerType: 'mouse' });
+    rootFire('pointerup', 60, 180, { pointerId: 10, buttons: 0, pressure: 0 });
+    rootFire('pointermove', 80, 60, { buttons: 0, pressure: 0 });
     rootFire('pointermove', 90, 70);
-    rootFire('pointerup', 120, 80);
-    rootFire('pointerdown', 60, 200, 2);
-    rootFire('pointerup', 60, 200, 2);
+    rootFire('pointercancel', 120, 80, { pointerType: '', buttons: 0, pressure: 0 });
+    rootFire('pointerdown', 60, 200, { button: 2, buttons: 2, pressure: 0 });
+    rootFire('pointerup', 60, 200, { button: 2, buttons: 0, pressure: 0 });
+    const debug = document.querySelector('.input-debug-body')?.textContent;
+    const debugOk = !debug || (debug.includes('pointerdown pen #9') &&
+      debug.includes('pointercancel (sin tipo) #9') && debug.includes('trazo confirmado'));
     await sleep(900);
     await api.documents.flush(target.id);
     const reopened = await api.documents.open(target.id);
+    const pen = reopened.file.strokes[1];
+    const penOk = pen?.hasPressure && pen.points.length === 2 &&
+      pen.points.every((point) => Math.abs(point[2] - 0.42) < 0.001);
 
     const other = await api.documents.create('Humo vacío');
     const otherOpen = await api.documents.open(other.id);
@@ -482,7 +482,9 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     }
 
     return {
-      ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0,
+      ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0 && !!penOk && debugOk,
+      penOk,
+      debugOk,
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,
       canvas: !!document.querySelector('.aether-canvas-static'),

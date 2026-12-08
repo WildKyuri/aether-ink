@@ -19,12 +19,13 @@ no tiene `require`, `fs` ni `fetch` habilitado por CSP (`connect-src 'none'`).
 ## Flujo de dibujo
 
 1. `Editor` recibe `pointerdown/move/up/cancel` en captura a nivel de documento.
-2. La superficie decide si el evento es suyo: por `target`, o por coordenadas
-   cuando Chromium envía el evento a la raíz de la ventana (pasa con algunas
-   rutas de tableta). `touch` navega; `pen`, `mouse` y tipos vacíos dibujan.
+2. La superficie decide si el evento es suyo: por `target` o por hit-test de
+   coordenadas si el destino es `body`/`html`. `touch` navega; `pen`, `mouse` y
+   tipos vacíos dibujan con contacto.
 3. Al empezar trazo, la superficie captura el puntero y recuerda su `pointerId`:
-   solo ese puntero lo extiende y lo cierra, y una captura perdida lo cierra.
-   Solo el botón primario inicia trazo.
+   solo ese puntero lo extiende, y lo cierra al levantar, cancelar, perder la
+   captura o perder foco. Se acepta botón primario y lápiz en contacto con
+   `button=-1`.
 4. Cada muestra se convierte con `screenToDrawing` y se añade al trazo activo;
    `src/core/pointer-samples.ts` decide las muestras: eventos coalescidos cuando
    existen (con respaldo si vienen vacíos o lanzan), presión real o `0.5`, y
