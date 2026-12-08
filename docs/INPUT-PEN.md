@@ -1,6 +1,14 @@
 # Entrada de lápiz
 
-## Resultado físico comunicado
+## Compatibilidad validada
+
+El usuario confirmó que puede usar físicamente la XP-Pen Star 06 en Aether Ink
+con **Electron 43.8.9 / Chromium 150.0.7871.250 y Wayland nativo**. El proyecto
+fija esa versión en `package.json` y `package-lock.json`. El arranque sigue
+automático y `dev:wayland`, `dev:x11` y la sonda siguen disponibles. La prueba
+física precede al rediseño visual de la Fase 1.2.
+
+## Síntoma anterior (Electron 33)
 
 El ratón dibuja. La XP-Pen Star 06 mueve el cursor, pero no dibuja ni activa
 botones. El panel anterior mostró `pointermove`, `pointerType=mouse`,
@@ -22,7 +30,8 @@ concluir que nunca llegó un `pointerdown`.
 | Tableta | `XP-PEN STAR 06 Pen` (`28bd:0078`, nodos `XP-Pen Pen`, `XP-Pen Mouse`, `XP-Pen Eraser`) |
 | Aplicación observada con `hyprctl -j clients` | Runtime | Backend |
 | --- | --- | --- |
-| Aether Ink, arranque automático observado | Electron 33.4.11 / Chromium 130.0.6723.191 | Wayland nativo (`xwayland: false`) |
+| Aether Ink antes de la actualización | Electron 33.4.11 / Chromium 130.0.6723.191 | Wayland nativo (`xwayland: false`) |
+| Aether Ink actualizado | Electron 43.8.9 / Chromium 150.0.7871.250 | Wayland nativo en la prueba física; Wayland y XWayland en humo |
 | Obsidian 1.15.1, lanzador de escritorio `/usr/bin/obsidian` y perfil temporal | Electron 43.8.9 del sistema / Chromium 150.0.7871.250 | Wayland nativo (`xwayland: false`) |
 | Lorien 0.6.0 instalado, datos temporales | Godot 3.5.3 | XWayland (`xwayland: true`) |
 
@@ -53,7 +62,7 @@ carece de la integración Wayland que sí aparece en
 [`WaylandTabletTool`](https://github.com/chromium/chromium/blob/150.0.7871.250/ui/ozone/platform/wayland/host/wayland_tablet_tool.cc)
 procesa `down`, `up` y presión. Esto explica una diferencia de capacidad
 entre ambos runtimes, independientemente del editor. Falta confirmar la
-entrega física de eventos al DOM en cada variante.
+entrega física en XWayland.
 
 En la sonda de Electron 43, la misma conexión que creó la ventana hizo
 `bind` y `get_tablet_seat`. La traza del 8 de diciembre de 2026 registra el
@@ -143,8 +152,8 @@ comprobó que con `appendSwitch('ozone-platform','x11')` la ventana seguía en W
 - El registro de arranque imprime versiones, opción Ozone y `process.argv`.
   El compositor confirma el backend efectivo.
 
-Se descartó forzar XWayland por defecto hasta probar físicamente el estado del
-lápiz y su presión en ambos modos.
+Se mantiene el backend automático porque la prueba física funcionó en
+Wayland nativo con Electron 43.
 
 ## Modo de diagnóstico de entrada
 
@@ -200,17 +209,10 @@ Repetir en cada modo; `hyprctl -j clients` y el título de la ventana distinguen
 el backend real y el runtime. La sonda también imprime las transiciones
 discretas como `[entrada]` en la terminal, sin inundarla con movimientos.
 
-### Decisión según la prueba física
+### Alternativas si el problema reaparece
 
-- Si Electron 33 por XWayland recibe el contacto y Aether Ink permite escribir
-  y pulsar controles en ese modo, usar la opción de arranque
-  `AETHER_OZONE_PLATFORM=x11` y valorar exponerla en Ajustes. El arranque
-  automático sigue siendo el predeterminado hasta verificarlo.
-- Si la sonda 33 falla por ambos modos y la 43 funciona, probar Aether Ink
-  completo con ese Electron antes de cambiar la dependencia del proyecto.
-  La compilación actual pasó el humo en Electron 43 tanto en Wayland como
-  en XWayland usando el ejecutable del sistema.
-- Si ambas versiones fallan, aislar el nivel nativo: ventana GTK4 Wayland con
+- `AETHER_OZONE_PLATFORM=x11` permite comparar con XWayland.
+- Si ambas rutas fallan, aislar el nivel nativo: ventana GTK4 Wayland con
   [`GtkGestureStylus`](https://docs.gtk.org/gtk4/class.GestureStylus.html)
   (`down`, `up`, `motion`, eje de presión) y ventana X11 que registre los
   `XI_ButtonPress`/`XI_ButtonRelease` y valuadores de `XI_Motion`. Comparar
@@ -225,13 +227,13 @@ discretas como `[entrada]` en la terminal, sin inundarla con movimientos.
 
 | Comprobación | Resultado |
 | --- | --- |
-| La conexión Wayland nativa de la ventana no muestra `bind` de `zwp_tablet_manager_v2` | Sí, con `WAYLAND_DEBUG=1` |
+| Suscripción a `zwp_tablet_manager_v2` de la ventana nativa | Ausente en Chromium 130, presente en Chromium 150 |
 | Hyprland anuncia la tableta y el protocolo | Sí |
 | Backend de cada ventana | Sí, `hyprctl -j clients` confirma Wayland nativo y XWayland |
 | La tableta llega por XWayland (XInput2) | Sin verificar físicamente en Aether Ink |
 | `AETHER_OZONE_PLATFORM`/argumento llega al proceso | Sí, visible en el registro de arranque |
 | Botón HTML y retención de eventos tras 100 movimientos | Sonda automatizada en Electron 33 y 43, Wayland y XWayland; clic inyectado y cancelación DOM, no prueba física |
-| Contacto, liberación y presión en Wayland | Registrados en el protocolo de la sonda Electron 43; conversión a DOM sin verificar físicamente |
+| Contacto, liberación y presión en Wayland | Registrados en la sonda; el usuario confirmó la prueba física de Aether Ink en Electron 43 |
 | Trazo de lápiz enrutado a la raíz dibuja | Sí, humo (`strokesDrawn:2`) |
 | Botón de barril no inicia trazo | Sí, humo |
 | Panel de diagnóstico, hover, presión y cierre por ID | Sí, `debugOk:true`, `penOk:true` en ambos backends |
@@ -258,17 +260,6 @@ AETHER_INPUT_DEBUG=1 npm --prefix /mnt/LinuxData/Dev/aether-ink run dev:wayland
 AETHER_INPUT_DEBUG=1 npm --prefix /mnt/LinuxData/Dev/aether-ink run dev:x11
 ```
 
-Para confirmar directamente el candidato Electron 43 en Wayland, usar la
-compilación actual con una biblioteca nueva:
-
-```bash
-AETHER_USER_DATA="$(mktemp -d /tmp/opencode/aether-43.XXXXXX)" \
-  AETHER_INPUT_DEBUG=1 \
-  /usr/lib/electron43/electron /mnt/LinuxData/Dev/aether-ink --ozone-platform=wayland
-```
-
-El primer arranque interactivo con Electron 43 apareció en `hyprctl` como
-Wayland nativo y terminó con la pizarra temporal vacía, sin confirmación de
-la prueba física. Chromium registró un aviso de incompatibilidad de Vulkan
-con Wayland también durante el humo que sí abrió, dibujó y guardó; ese aviso
-no explica por sí solo el fallo de entrada.
+El primer arranque exploratorio con Electron 43 terminó con una pizarra
+temporal vacía. La prueba física posterior fue exitosa. El aviso de Vulkan
+también apareció durante el humo que abrió, dibujó y guardó.

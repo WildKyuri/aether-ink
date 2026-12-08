@@ -8,6 +8,8 @@
 | Unidades | `npm test` | 33 pruebas en 4 archivos, todas pasan |
 | Build | `npm run build` | `dist/main`, `dist/preload`, `dist/renderer` generados |
 | Humo en Electron | `AETHER_SMOKE=1` con binario del proyecto y binario local de Obsidian | `ok:true`, `strokesDrawn:2`, código 0 en Electron 33 y 43, en ambos backends |
+| Electron fijado a 43.8.9 | `dev:wayland`, `dev:x11` con `AETHER_SMOKE=1` | Ambos humos pasan con el binario npm; también pasa `smoke:reopen` |
+| XP-Pen Star 06 física | Aether Ink en Electron 43.8.9 y Wayland nativo | Éxito confirmado por el usuario antes del rediseño de Fase 1.2 |
 | Reapertura en otro proceso | `npm run smoke:reopen` | `docs:2, withStrokes:1, empty:1`, código 0 |
 | Backend efectivo | `AETHER_OZONE_PLATFORM=wayland` y `x11`, cada uno con `npm run smoke` | Argumentos recibidos; `hyprctl -j clients`: `xwayland:false` y `true`, respectivamente |
 | Traza Wayland | `WAYLAND_DEBUG=1` en la sonda | Chromium 130 no se suscribe en la conexión de la ventana; Chromium 150 registra contacto, liberación y presión |
@@ -59,9 +61,8 @@ conversión completa desde una página real.
 
 ## Pendiente de prueba manual
 
-El usuario confirmó que la XP-Pen mueve el cursor pero no dibuja ni activa
-botones en su prueba anterior. Sigue pendiente verificar estas funciones en
-cada combinación de backend y runtime:
+La prueba física de entrada básica en Wayland nativo está confirmada. Las
+pruebas detalladas de regresión que siguen aún no se han completado:
 
 1. Escritura real con la XP-Pen Star 06: trazos lentos y rápidos, puntos
    individuales, presión variable, contacto y levantamiento, hover sin contacto,

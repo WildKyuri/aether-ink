@@ -10,9 +10,10 @@ Node) y solo habla por un puente IPC tipado.
 
 ## Requisitos
 
-- Node 22 o superior, npm.
+- Node 22.12 o superior, npm.
 - Linux con X11 o Wayland. Ambos modos se probaron con eventos sintéticos en
-  Hyprland. La compatibilidad física con la XP-Pen Star 06 no está validada.
+  Hyprland. La XP-Pen Star 06 se validó físicamente con Electron 43.8.9 en
+  Wayland nativo.
 - Ollama local en `http://127.0.0.1:11434` con el modelo `glm-ocr:q8_0`:
 
 ```bash
@@ -25,13 +26,16 @@ ollama pull glm-ocr:q8_0
 ```bash
 npm install
 # Si npm bloquea los scripts de instalación (npm 12):
-npm install-scripts approve electron esbuild
+npm install-scripts approve esbuild
 npm run dev        # compila y abre la aplicación
 npm run build      # compila a dist/
 npm run typecheck  # TypeScript estricto, sin emitir
 npm test           # pruebas con Vitest
 npm run check      # typecheck + tests + build
 ```
+
+Electron 43 descarga su binario al ejecutarse por primera vez; no usa un
+`postinstall` que haya que aprobar.
 
 Variantes de arranque (`scripts/launch.mjs` decide el backend antes de que Chromium inicie):
 
