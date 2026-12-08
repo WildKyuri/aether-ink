@@ -45,8 +45,8 @@ directorio de descarga:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-chmod +x Aether-Ink-0.1.0-linux-x86_64.AppImage
-./Aether-Ink-0.1.0-linux-x86_64.AppImage
+chmod +x Aether-Ink-0.1.1-linux-x86_64.AppImage
+./Aether-Ink-0.1.1-linux-x86_64.AppImage
 ```
 
 Si FUSE no está disponible, ejecuta el mismo archivo con
@@ -54,8 +54,8 @@ Si FUSE no está disponible, ejecuta el mismo archivo con
 conserva el backend y la aceleración automáticos y usa el mismo perfil
 de Aether Ink. Ollama sigue siendo opcional para el editor.
 
-Para construir desde una copia del repositorio, instala `rsvg-convert`
-y usa [appimagetool](https://github.com/AppImage/appimagetool/releases).
+Para construir desde una copia del repositorio, usa
+[appimagetool](https://github.com/AppImage/appimagetool/releases).
 Desde la raíz, después de instalar las dependencias:
 
 ```bash

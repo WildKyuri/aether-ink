@@ -145,6 +145,7 @@ async function createWindow(): Promise<BrowserWindow> {
     show: false,
     autoHideMenuBar: true,
     title: 'Aether Ink',
+    icon: join(__dirname, '../renderer/aether-ink.png'),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -423,6 +424,9 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     sidebarToggle.click();
 
     await document.fonts.ready;
+    const brand = document.querySelector('.sidebar-header img.brand');
+    const brandOk = brand?.alt === 'Aether Ink' && await brand.decode().then(() => true, () => false) &&
+      brand.getBoundingClientRect().width > 0;
     const area = document.getElementById('drawing-area');
     const bar = document.getElementById('writing-toolbar');
     const view = document.getElementById('view-toolbar');
@@ -591,7 +595,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     const escapeRestoredInk = samePixels(await frameImage(), beforeMarker);
     const toolbarOk = centered && cancelOk && dragOk && collapsed && gapOk && buttonHit;
-    const uiOk = sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved &&
+    const uiOk = brandOk && sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved &&
       penActive && penFocusOk && handHeld && handRestored && toolbarOk && damageOk;
     await sleep(900);
     await api.documents.flush(target.id);
@@ -637,7 +641,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
         !!penOk && debugOk && uiOk && previewNotSaved,
       penOk,
       debugOk,
-      ui: { sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
+      ui: { brandOk, sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
       interaction: { penFocusOk, handHeld, handRestored },
       rendering: { damageOk, originalRestored, fullRepaintMatches },
       persistence: { previewNotSaved },

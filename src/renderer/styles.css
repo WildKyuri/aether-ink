@@ -96,30 +96,9 @@ button.ghost { background: transparent; }
   gap: 4px;
 }
 .brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font: 800 15px/1.25 var(--font-display);
-  letter-spacing: -0.025em;
-  white-space: nowrap;
-}
-.brand-mark {
-  width: 27px;
-  height: 27px;
-  padding: 4px;
-  border: 1px solid var(--active-line);
-  border-radius: 8px;
-  background: var(--active);
-  color: var(--accent);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  display: block;
   flex: none;
 }
-.brand-dim { color: var(--accent); }
 .sidebar-actions { display: flex; gap: 5px; padding: 0 10px 14px; }
 .sidebar-actions button {
   flex: 1;
@@ -318,7 +297,6 @@ button.ghost { background: transparent; }
 }
 
 @media (max-width: 620px) {
-  .brand-mark { display: none; }
   .sidebar-actions button { font-size: 11px; }
   .sidebar-actions svg { width: 13px; height: 13px; }
 }

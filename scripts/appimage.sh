@@ -11,11 +11,6 @@ if ! command -v "$tool" >/dev/null; then
   printf 'Indica appimagetool con APPIMAGETOOL o instálalo en PATH.\n' >&2
   exit 1
 fi
-if ! command -v rsvg-convert >/dev/null; then
-  printf 'Instala rsvg-convert para generar el icono PNG.\n' >&2
-  exit 1
-fi
-
 version=$(node -p 'require(process.argv[1]).version' "$root/package.json")
 electron="$root/node_modules/electron/dist"
 expected=$(node -p 'require(process.argv[1]).devDependencies.electron' "$root/package.json")
@@ -41,7 +36,7 @@ cp -a "$root/dist" "$root/package.json" "$root/LICENSE" \
   "$root/THIRD-PARTY-NOTICES.md" "$appdir/resources/app/"
 install -m 755 "$root/scripts/appimage/AppRun" "$appdir/AppRun"
 install -m 644 "$root/scripts/appimage/aether-ink.desktop" "$appdir/aether-ink.desktop"
-rsvg-convert "$root/scripts/appimage/aether-ink.svg" -o "$appdir/aether-ink.png"
+install -m 644 "$root/dist/renderer/aether-ink.png" "$appdir/aether-ink.png"
 ln -s aether-ink.png "$appdir/.DirIcon"
 
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$stage/aether-ink.AppImage"
