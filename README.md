@@ -23,6 +23,8 @@ ollama pull glm-ocr:q8_0
 
 ```bash
 npm install
+# Si npm bloquea los scripts de instalación (npm 12):
+npm install-scripts approve electron esbuild
 npm run dev        # compila y abre la aplicación
 npm run build      # compila a dist/
 npm run typecheck  # TypeScript estricto, sin emitir
