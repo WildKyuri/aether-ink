@@ -80,13 +80,13 @@ describe('insertDrawingAtCursor', () => {
   });
 
   it('calls createDrawing.execute with fixed location', async () => {
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(createDrawing.execute).toHaveBeenCalledWith(settings, 'fixed');
   });
 
   it('does not directly create folder or file via vault', async () => {
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(app.vault.createFolder).not.toHaveBeenCalled();
     expect(app.vault.create).not.toHaveBeenCalled();
@@ -99,7 +99,7 @@ describe('insertDrawingAtCursor', () => {
     app.workspace.getActiveViewOfType.mockReturnValue({ getViewType: () => 'blackboard-view' });
 
     await expect(
-      insertDrawingAtCursor(app as any, settings, createDrawing as any, repo),
+      insertDrawingAtCursor(app as any, settings, createDrawing as any),
     ).resolves.toBeUndefined();
 
     expect(createDrawing.execute).not.toHaveBeenCalled();
@@ -114,7 +114,7 @@ describe('insertDrawingAtCursor', () => {
     };
     app.workspace.getActiveViewOfType.mockReturnValue({ editor: mockEditor });
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(mockEditor.replaceRange).toHaveBeenCalledWith(
       expect.stringMatching(/^!\[\[Drawing \d+\.blackboard\]\]\n$/),
@@ -129,7 +129,7 @@ describe('insertDrawingAtCursor', () => {
     };
     app.workspace.getActiveViewOfType.mockReturnValue({ editor: mockEditor });
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     const insertedText = mockEditor.replaceRange.mock.calls[0][0] as string;
     expect(insertedText).toMatch(/^!\[\[.+\.blackboard\]\]\n$/);
@@ -148,7 +148,7 @@ describe('insertDrawingAtCursor', () => {
       view: { canvas: mockCanvas },
     });
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(textNode.setText).toHaveBeenCalledWith(
       expect.stringMatching(/^existing content\n!\[\[Drawing \d+\.blackboard\]\]$/),
@@ -168,7 +168,7 @@ describe('insertDrawingAtCursor', () => {
       view: { canvas: mockCanvas },
     });
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(textNode.setText).toHaveBeenCalledWith(
       expect.stringMatching(/^!\[\[Drawing \d+\.blackboard\]\]$/),
@@ -199,7 +199,7 @@ describe('insertDrawingAtCursor', () => {
       return null;
     });
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(createFileNode).toHaveBeenCalledWith({
       pos: { x: 0, y: 0 },
@@ -218,7 +218,7 @@ describe('insertDrawingAtCursor', () => {
       p.endsWith('.blackboard') ? createdFile : null,
     );
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(createDrawing.execute).toHaveBeenCalled();
     expect(app.workspace.getLeaf).toHaveBeenCalledWith(false);
@@ -232,7 +232,7 @@ describe('insertDrawingAtCursor', () => {
     app.workspace.getLeaf.mockReturnValue({ openFile });
     app.vault.getAbstractFileByPath.mockReturnValue(null);
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(openFile).not.toHaveBeenCalled();
   });
@@ -256,7 +256,7 @@ describe('insertDrawingAtCursor', () => {
       return null;
     });
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     expect(createFileNode).toHaveBeenCalledWith(
       expect.objectContaining({ pos: { x: 0, y: 0 } }),
@@ -273,7 +273,7 @@ describe('insertDrawingAtCursor', () => {
     };
     app.workspace.getActiveViewOfType.mockReturnValue({ editor: mockEditor });
 
-    await insertDrawingAtCursor(app as any, settings, createDrawing as any, repo);
+    await insertDrawingAtCursor(app as any, settings, createDrawing as any);
 
     const insertedText = mockEditor.replaceRange.mock.calls[0][0] as string;
     expect(insertedText).toMatch(/^!\[\[Drawing \d+\.blackboard\]\]\n$/);
@@ -307,7 +307,7 @@ describe('embedDrawingIntoHost (existing file)', () => {
       editor: { getCursor: vi.fn().mockReturnValue({ line: 2, ch: 3 }), replaceRange },
     });
 
-    await embedDrawingIntoHost(app as any, file.name, file, repo, settings);
+    await embedDrawingIntoHost(app as any, file.name, file);
 
     expect(replaceRange).toHaveBeenCalledWith('![[Existing.blackboard]]\n', { line: 2, ch: 3 });
   });
@@ -319,7 +319,7 @@ describe('embedDrawingIntoHost (existing file)', () => {
       view: { canvas: { selection: new Set(), requestSave: vi.fn(), getViewportBBox: () => undefined, createFileNode } },
     });
 
-    await embedDrawingIntoHost(app as any, file.name, file, repo, settings);
+    await embedDrawingIntoHost(app as any, file.name, file);
 
     expect(createFileNode).toHaveBeenCalledWith(expect.objectContaining({ file }));
   });
@@ -331,7 +331,7 @@ describe('embedDrawingIntoHost (existing file)', () => {
     app.workspace.getMostRecentLeaf.mockReturnValue(null);
     app.workspace.getLeaf.mockReturnValue({ openFile });
 
-    await embedDrawingIntoHost(app as any, file.name, file, repo, settings);
+    await embedDrawingIntoHost(app as any, file.name, file);
 
     expect(openFile).toHaveBeenCalledWith(file);
   });
@@ -370,7 +370,7 @@ describe('BlackboardFileSuggestModal', () => {
 
   it('insertExistingDrawing does not throw when opening the picker', () => {
     const app = { vault: { getFiles: () => [] } };
-    expect(() => insertExistingDrawing(app as any, createMockRepo(), { ...DEFAULT_PLUGIN_SETTINGS })).not.toThrow();
+    expect(() => insertExistingDrawing(app as any)).not.toThrow();
   });
 
   it('does not open the picker when a Blackboard view is active', () => {
@@ -382,7 +382,7 @@ describe('BlackboardFileSuggestModal', () => {
     };
 
     expect(() =>
-      insertExistingDrawing(app as any, createMockRepo(), { ...DEFAULT_PLUGIN_SETTINGS }),
+      insertExistingDrawing(app as any),
     ).not.toThrow();
     expect(openSpy).not.toHaveBeenCalled();
   });
@@ -601,6 +601,24 @@ describe('patchCanvasFileNodes (via patchCanvas layout-change handler)', () => {
     expect(mountBlackboardEmbed).toHaveBeenCalledTimes(4);
     vi.advanceTimersToNextFrame();
     expect(mountBlackboardEmbed).toHaveBeenCalledTimes(5);
+  });
+
+  it('cancels queued node mounts and the initial scan when the plugin unloads', () => {
+    const node = fileNode('Queued.blackboard');
+    const canvas = { cardMenuEl: document.createElement('div'), nodes: new Map([['a', node]]) };
+    const plugin = { registerEvent: vi.fn(), register: vi.fn() };
+    const app = {
+      workspace: {
+        on: vi.fn(),
+        getMostRecentLeaf: () => ({ view: { canvas } }),
+      },
+    };
+    patchCanvas(app, plugin, DEFAULT_PLUGIN_SETTINGS, createMockRepo(), createMockCreateDrawing(''));
+    app.workspace.on.mock.calls.find(([event]) => event === 'layout-change')![1]();
+    for (const [dispose] of plugin.register.mock.calls) dispose();
+    vi.runAllTimers();
+    expect(mountBlackboardEmbed).not.toHaveBeenCalled();
+    node.contentEl.remove();
   });
 
   it('releases embeds whose elements left the page before mounting new ones', () => {

@@ -138,7 +138,6 @@ export class SelectionController {
         changed: false,
       };
     } else {
-      if (!event.shiftKey) this.selected.clear();
       this.gesture = {
         kind: 'marquee',
         pointerId: event.pointerId,
@@ -208,15 +207,25 @@ export class SelectionController {
     return true;
   }
 
-  cancel(): void {
+  get isDragging(): boolean {
+    return this.gesture !== null;
+  }
+
+  interrupt(): void {
     const gesture = this.gesture;
-    if (gesture && gesture.kind !== 'marquee') {
+    this.closeContextMenu();
+    if (!gesture) return;
+    if (gesture.kind !== 'marquee' && gesture.changed) {
       this.engine.strokeManager.setStrokes(cloneStrokes(gesture.before));
       this.repaint();
     }
     this.gesture = null;
+    this.refreshOverlay();
+  }
+
+  cancel(): void {
+    this.interrupt();
     this.selected.clear();
-    this.closeContextMenu();
     this.refreshOverlay();
     this.options.selectionChanged?.();
   }

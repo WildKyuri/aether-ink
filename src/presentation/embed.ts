@@ -235,7 +235,8 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   // zooms in). A Canvas node embed is a FIXED-SCALE FRAME and never re-fits: it keeps its scale
   // and resizes the backing store (resizeBox keeps the view transform), so the dragged side
   // shows or hides drawing area while the opposite edge stays anchored.
-  const ro = new ResizeObserver(() => {
+  const layout = () => {
+    if (!drawingContainer.clientWidth || !drawingContainer.clientHeight) return;
     if (canvasNode && prevLogical) {
       const cur = nodeLogicalRect();
       const box = hostBox();
@@ -256,10 +257,13 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
       prevLogical = cur;
     } else {
       const b = hostBox();
+      if (b.w === lastBox.w && b.h === lastBox.h) return;
+      lastBox = b;
       engine.setDisplaySize(b.w, b.h);
       fitAll();
     }
-  });
+  };
+  const ro = new ResizeObserver(layout);
   ro.observe(drawingContainer);
   docListeners.push({ type: '__observer__', fn: () => ro.disconnect(), capture: false });
 
@@ -360,7 +364,18 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     engine,
     () => surfaceManager?.surfaceForDocument(drawingContainer.ownerDocument)?.surface === surface,
     () => surfaceManager?.setActive(surface),
+    {
+      canPan: () => !strokeActive && !selectionController.isDragging,
+      pan: (dx, dy) => engine.panBy(dx, dy),
+      suspend: interruptInput,
+      resume: () => {
+        if (!drawingContainer.isConnected || !drawingContainer.clientWidth) return;
+        layout();
+        engine.resumeRender?.();
+      },
+    },
   );
+  surface.interruptInput = interruptInput;
 
   let strokeActive = false;
   const spacePan = new SpacePan(drawingContainer, engine,
@@ -412,7 +427,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
         (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)) {
       return;
     }
-    const [localX, localY] = engine.screenToDrawing(e.clientX, e.clientY, drawingContainer);
+    const [localX, localY] = engine.screenToDrawing(e.clientX, e.clientY, drawingContainer, rect);
     const tool = engine.toolManager.activeTool;
     if (tool === 'eraser') { eraseSegment(localX, localY); return; }
     engine.addPoint([localX, localY, e.pressure || 0.5]);
@@ -483,16 +498,16 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
       e.stopPropagation();
       return;
     }
-    if (!strokeActive) return;
-    if (!isDrawingInput(e)) return;
-    strokeActive = false;
+    if (!strokeActive || !isDrawingInput(e)) return;
     e.stopPropagation();
-    const tool = engine.toolManager.activeTool;
-    if (tool !== 'eraser') {
-      engine.endStroke();
-    } else {
-      finishEraseDrag();
-    }
+    finishStroke();
+  };
+
+  function finishStroke(): void {
+    if (!strokeActive) return;
+    strokeActive = false;
+    if (eraseBefore) finishEraseDrag();
+    else engine.endStroke();
     if (__DEV_BUILD__ && inputDebugEnabled()) inputDebugLog(`UP committed total=${engine.strokeManager.strokes.length}`);
     // Tell the toolbar a stroke just committed so it updates undo/redo right away, instead of
     // leaving the undo arrow greyed out until the next tap.
@@ -501,7 +516,13 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
     // embed resize or when an edit in another view no longer fits. Points past the drawing
     // container's edge are dropped (handlePoint).
     void saveDrawing();
-  };
+  }
+
+  function interruptInput(): void {
+    scrubbyZoom.reset();
+    selectionController?.interrupt();
+    finishStroke();
+  }
 
   doc.addEventListener('pointerdown', onDocPointerDown, true);
   doc.addEventListener('pointermove', onDocPointerMove, true);
@@ -576,6 +597,7 @@ export async function mountBlackboardEmbed(repo: IDrawingRepository, embedEl: HT
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    interruptInput();
     liveMounts.delete(cleanup);
     for (const l of docListeners) {
       if (l.type === '__observer__') { l.fn(null); } else { doc.removeEventListener(l.type, l.fn, l.capture); }

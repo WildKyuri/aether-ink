@@ -16,6 +16,12 @@ export interface SaveOptions {
    * delayed write can never resurrect a document that was deleted or renamed meanwhile.
    */
   create?: boolean;
+  /** Compare against these exact bytes within the repository's write operation. */
+  expectedContent?: string;
+  /** Bytes already serialized by the document store for its checkpoint and write echo. */
+  content?: string;
+  /** Reject a queued write if its document was deleted or rebound meanwhile. */
+  isCurrent?: () => boolean;
 }
 
 /** Repository port for drawing file persistence.
@@ -38,5 +44,12 @@ export class MissingDocumentError extends Error {
   constructor(readonly path: string) {
     super(`Document no longer exists: ${path}`);
     this.name = 'MissingDocumentError';
+  }
+}
+
+export class DrawingConflictError extends Error {
+  constructor(readonly path: string) {
+    super(`Document changed on disk: ${path}`);
+    this.name = 'DrawingConflictError';
   }
 }

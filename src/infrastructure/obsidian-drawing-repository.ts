@@ -1,6 +1,6 @@
 import { App, TFile, normalizePath } from 'obsidian';
 import type { IDrawingRepository, LoadedDrawing, SaveOptions } from '../domain/ports';
-import { MissingDocumentError } from '../domain/ports';
+import { DrawingConflictError, MissingDocumentError } from '../domain/ports';
 import type { BlackboardFile } from '../domain/entities';
 import { serialize, deserialize } from '../application/file-format';
 
@@ -16,10 +16,23 @@ export class ObsidianDrawingRepository implements IDrawingRepository {
   }
 
   async save(path: string, drawingFile: BlackboardFile, options?: SaveOptions): Promise<void> {
-    const content = serialize(drawingFile);
+    const content = options?.content ?? serialize(drawingFile);
     const file = this.app.vault.getAbstractFileByPath(path);
     if (file instanceof TFile) {
-      await this.app.vault.modify(file, content);
+      if (options?.isCurrent || options?.expectedContent !== undefined) {
+        await this.app.vault.process(file, (current) => {
+          if (options.isCurrent?.() === false || file.path !== path ||
+              this.app.vault.getAbstractFileByPath(path) !== file) {
+            throw new MissingDocumentError(path);
+          }
+          if (options.expectedContent !== undefined && current !== options.expectedContent && current !== content) {
+            throw new DrawingConflictError(path);
+          }
+          return content;
+        });
+      } else {
+        await this.app.vault.modify(file, content);
+      }
       return;
     }
     // A pending debounced write must never recreate a document that was deleted, renamed or

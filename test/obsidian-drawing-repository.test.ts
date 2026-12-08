@@ -9,6 +9,7 @@ function makeApp() {
       getAbstractFileByPath: vi.fn(),
       read: vi.fn(),
       modify: vi.fn(),
+      process: vi.fn(),
       create: vi.fn(),
       createFolder: vi.fn(),
       delete: vi.fn(),
@@ -97,6 +98,28 @@ describe('ObsidianDrawingRepository', () => {
       expect(app.vault.create).not.toHaveBeenCalled();
       expect(app.vault.modify).not.toHaveBeenCalled();
     });
+
+    it.each(['external edit', 'replacement at the same path'])(
+      'preserves disk bytes when a queued write encounters an %s',
+      async (change) => {
+        const path = 'test.blackboard';
+        const original = Object.assign(new TFile(), { path });
+        app.vault.getAbstractFileByPath.mockReturnValue(original);
+        let disk = 'external';
+        app.vault.process.mockImplementation(async (_file, update) => {
+          if (change === 'replacement at the same path') {
+            app.vault.getAbstractFileByPath.mockReturnValue(Object.assign(new TFile(), { path }));
+          }
+          disk = update(disk);
+        });
+        await expect(repo.save(path, makeFile(), {
+          create: false,
+          expectedContent: 'previous',
+        })).rejects.toThrow(/Document (changed on disk|no longer exists)/);
+        expect(disk).toBe('external');
+        expect(app.vault.modify).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('writeRaw', () => {
