@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aether Ink</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <header class="sidebar-header">
+          <h1>Aether Ink</h1>
+          <div class="sidebar-actions">
+            <button id="new-doc" type="button" title="Nueva pizarra (Ctrl+N)">Nueva</button>
+            <button id="import-doc" type="button" title="Importar .blackboard">Importar</button>
+          </div>
+        </header>
+        <ul id="doc-list" class="doc-list" aria-label="Documentos"></ul>
+        <footer class="sidebar-footer">
+          <button id="settings" type="button">Ajustes</button>
+        </footer>
+      </aside>
+
+      <main class="workspace">
+        <header class="toolbar">
+          <div class="group" role="group" aria-label="Herramientas">
+            <button type="button" data-tool="selection" title="Selección (V)">Selección</button>
+            <button type="button" data-tool="pen" title="Lápiz (P)">Lápiz</button>
+            <button type="button" data-tool="highlighter" title="Resaltador (H)">Resaltador</button>
+            <button type="button" data-tool="eraser" title="Borrador (E)">Borrador</button>
+          </div>
+          <div class="group">
+            <label class="swatch" title="Color">
+              <input id="color" type="color" />
+            </label>
+            <input id="size" class="size" type="number" min="0.5" max="128" step="0.5" title="Grosor" />
+          </div>
+          <div class="group">
+            <button id="undo" type="button" title="Deshacer (Ctrl+Z)">Deshacer</button>
+            <button id="redo" type="button" title="Rehacer (Ctrl+Shift+Z)">Rehacer</button>
+          </div>
+          <div class="group">
+            <button id="zoom-out" type="button" title="Alejar (Ctrl+rueda)">−</button>
+            <button id="zoom-in" type="button" title="Acercar (Ctrl+rueda)">+</button>
+            <button id="zoom-reset" type="button" title="Ajustar a la ventana">Ajustar</button>
+          </div>
+          <div class="group">
+            <select id="page-guide" title="Plantilla de página">
+              <option value="free">Pizarra libre</option>
+              <option value="a4-portrait">A4</option>
+              <option value="letter-portrait">Carta</option>
+              <option value="a4-cornell">A4 Cornell</option>
+              <option value="letter-cornell">Carta Cornell</option>
+            </select>
+          </div>
+          <div class="group end">
+            <button id="clear" type="button" title="Borrar toda la pizarra">Limpiar</button>
+            <button id="ocr" type="button" class="primary" title="Reconocer con OCR (Ctrl+Shift+O)">OCR</button>
+            <button id="export" type="button" title="Exportar Markdown">Exportar</button>
+          </div>
+        </header>
+
+        <div id="surface" class="surface" aria-label="Área de dibujo"></div>
+
+        <footer class="statusbar">
+          <span id="doc-title" class="doc-title">Sin documento</span>
+          <span id="save-state" class="save-state" data-state="idle">—</span>
+        </footer>
+      </main>
+    </div>
+
+    <dialog id="ocr-dialog" class="dialog">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header">
+          <h2>Reconocimiento OCR</h2>
+          <button type="submit" class="ghost" aria-label="Cerrar">Cerrar</button>
+        </header>
+        <div class="dialog-body">
+          <div class="row">
+            <label><input type="radio" name="scope" value="full" checked /> Página completa</label>
+            <label><input type="radio" name="scope" value="selection" /> Selección</label>
+            <button id="ocr-run" type="button" class="primary">Reconocer</button>
+            <button id="ocr-cancel" type="button" class="ghost" hidden>Cancelar</button>
+          </div>
+          <p id="ocr-progress" class="muted">Listo. El texto se puede editar antes de exportar.</p>
+          <div id="ocr-warnings" class="warnings" hidden></div>
+          <textarea id="ocr-preview" class="preview" spellcheck="false" placeholder="El Markdown reconocido aparecerá aquí…"></textarea>
+        </div>
+        <footer class="dialog-footer">
+          <span id="ocr-meta" class="muted"></span>
+          <button id="ocr-export" type="button" disabled>Exportar Markdown</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="settings-dialog" class="dialog">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header">
+          <h2>Ajustes</h2>
+          <button type="submit" class="ghost" aria-label="Cerrar">Cerrar</button>
+        </header>
+        <div class="dialog-body settings-grid">
+          <label>Ollama URL <input id="set-url" type="text" /></label>
+          <label>Modelo <input id="set-model" type="text" /></label>
+          <label>Timeout (s) <input id="set-timeout" type="number" min="5" max="600" /></label>
+          <label>Reintentos <input id="set-retries" type="number" min="1" max="3" /></label>
+          <p id="ocr-status" class="muted span-2"></p>
+        </div>
+        <footer class="dialog-footer">
+          <button id="settings-save" type="button">Guardar ajustes</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <script src="./main.js"></script>
+  </body>
+</html>

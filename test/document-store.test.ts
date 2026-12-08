@@ -1,224 +1,133 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { DocumentStore } from '../src/application/document-store';
-import { serialize } from '../src/application/file-format';
-import type { BlackboardFile, Stroke } from '../src/domain/entities';
-import type { IDrawingRepository } from '../src/domain/ports';
+import { describe, expect, it, vi } from 'vitest';
+import type { BlackboardFile, Stroke } from '../src/core/entities';
+import type { IDrawingRepository, LoadedDrawing } from '../src/core/ports';
+import { serialize, deserialize } from '../src/core/file-format';
+import { DocumentStore, type RecoveryStore } from '../src/main/document-store';
 
-function stroke(id: string): Stroke {
-  return { id, tool: 'pen', color: '#fff', size: 2, opacity: 1, points: [[0, 0, 0.5]], hasPressure: false, timestamp: 0 };
+function pen(id: string): Stroke {
+  return {
+    id,
+    tool: 'pen',
+    color: '#ffffff',
+    size: 2,
+    opacity: 1,
+    points: [[0, 0, 0.5], [10, 10, 0.5]],
+    hasPressure: true,
+    timestamp: 1,
+  };
 }
 
-function file(strokes: Stroke[]): BlackboardFile {
+function drawing(strokes: Stroke[]): BlackboardFile {
   return { version: 3, width: 800, height: 600, strokes, background: { color: 'transparent' } };
 }
 
-function mockRepo(initial: BlackboardFile): IDrawingRepository & { save: ReturnType<typeof vi.fn> } {
-  return {
-    load: vi.fn().mockResolvedValue({ file: initial, warnings: [], readonly: false }),
-    save: vi.fn().mockResolvedValue(undefined),
-    writeRaw: vi.fn().mockResolvedValue(undefined),
-    create: vi.fn().mockResolvedValue(''),
-    exists: vi.fn().mockReturnValue(true),
-    ensureFolder: vi.fn().mockResolvedValue(undefined),
-    delete: vi.fn().mockResolvedValue(undefined),
-    rename: vi.fn().mockResolvedValue(undefined),
-  } as any;
+class MemoryRepository implements IDrawingRepository {
+  content = serialize(drawing([]));
+  writes = 0;
+  readonly = false;
+
+  async load(): Promise<LoadedDrawing> {
+    const parsed = deserialize(this.content);
+    return { ...parsed, content: this.content, readonly: this.readonly || parsed.readonly };
+  }
+
+  async save(_path: string, file: BlackboardFile, options?: { content?: string }): Promise<void> {
+    this.writes++;
+    this.content = options?.content ?? serialize(file);
+  }
+
+  async verify(_path: string, expected: string): Promise<boolean> {
+    return this.content === expected;
+  }
+
+  async writeRaw(_path: string, content: string): Promise<void> {
+    this.content = content;
+  }
+
+  async create(): Promise<string> {
+    return '/virtual/doc.blackboard';
+  }
+
+  exists(): boolean {
+    return true;
+  }
+
+  async ensureFolder(): Promise<void> {}
+  async delete(): Promise<void> {}
+  async rename(): Promise<void> {}
 }
 
+const path = '/virtual/doc.blackboard';
+
 describe('DocumentStore', () => {
-  let store: DocumentStore;
-  beforeEach(() => { store = new DocumentStore({ saveDelayMs: 0 }); });
+  it('debounces a commit and writes it exactly once per flush', async () => {
+    const repo = new MemoryRepository();
+    const store = new DocumentStore({ saveDelayMs: 1 });
+    const handle = store.acquire(path, repo);
+    const acquired = await handle;
 
-  it('loads strokes from the repo on first acquire', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    const h = await store.acquire('Draw.blackboard', repo);
+    acquired.commit(drawing([pen('a')]));
+    await store.flushPath(path);
 
-    expect(repo.load).toHaveBeenCalledTimes(1);
-    expect(h.getStrokes().map((s) => s.id)).toEqual(['a']);
+    expect(repo.writes).toBe(1);
+    expect(deserialize(repo.content).file.strokes.map((entry) => entry.id)).toEqual(['a']);
+    acquired.release();
   });
 
-  it('a second acquire of the same path shares the canonical document without reloading', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    const h1 = await store.acquire('Draw.blackboard', repo);
-    const h2 = await store.acquire('Draw.blackboard', repo);
+  it('never overwrites a read-only document', async () => {
+    const repo = new MemoryRepository();
+    repo.readonly = true;
+    const store = new DocumentStore({ saveDelayMs: 1 });
+    const handle = await store.acquire(path, repo);
 
-    expect(repo.load).toHaveBeenCalledTimes(1);
-    expect(h2.getStrokes().map((s) => s.id)).toEqual(['a']);
-    expect(h1).not.toBe(h2); // distinct handles (distinct subscriber identities)
-  });
+    expect(handle.isReadonly()).toBe(true);
+    handle.commit(drawing([pen('a')]));
+    await store.flushPath(path);
 
-  it('commit notifies sibling subscribers but NOT the committing handle', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    const h1 = await store.acquire('Draw.blackboard', repo);
-    const h2 = await store.acquire('Draw.blackboard', repo);
-    const onH1 = vi.fn();
-    const onH2 = vi.fn();
-    h1.subscribe(onH1);
-    h2.subscribe(onH2);
-
-    h1.commit(file([stroke('a'), stroke('b')]));
-
-    expect(onH1).not.toHaveBeenCalled();           // committer is not re-notified
-    expect(onH2).toHaveBeenCalledTimes(1);          // sibling refreshes
-    expect(h2.getStrokes().map((s) => s.id)).toEqual(['a', 'b']); // canonical updated
-  });
-
-  it('commit persists the file through the repo', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    const h = await store.acquire('Draw.blackboard', repo);
-
-    h.commit(file([stroke('a'), stroke('b')]));
-    await new Promise((r) => setTimeout(r, 1)); // let the (0ms) debounce flush
-
-    expect(repo.save).toHaveBeenCalledTimes(1);
-    expect(repo.save.mock.calls[0][0]).toBe('Draw.blackboard');
-    expect((repo.save.mock.calls[0][1] as BlackboardFile).strokes.map((s) => s.id)).toEqual(['a', 'b']);
-  });
-
-  it('shares and persists stroke groups across multiple tabs', async () => {
-    const repo = mockRepo(file([stroke('a'), stroke('b')]));
-    const firstTab = await store.acquire('Draw.blackboard', repo);
-    const secondTab = await store.acquire('Draw.blackboard', repo);
-    const grouped = [
-      { ...stroke('a'), groupId: 'group-1' },
-      { ...stroke('b'), groupId: 'group-1' },
-    ];
-
-    firstTab.commit(file(grouped));
-    await new Promise((resolve) => setTimeout(resolve, 1));
-
-    expect(secondTab.getStrokes().map((item) => item.groupId))
-      .toEqual(['group-1', 'group-1']);
-    expect((repo.save.mock.calls[0][1] as BlackboardFile).strokes.map((item) => item.groupId))
-      .toEqual(['group-1', 'group-1']);
-  });
-
-  it('flushAll writes a pending debounced save immediately (iPad lock-screen safety)', async () => {
-    const slow = new DocumentStore({ saveDelayMs: 10_000 }); // long debounce, would not fire in test
-    const repo = mockRepo(file([stroke('a')]));
-    const h = await slow.acquire('Draw.blackboard', repo);
-
-    h.commit(file([stroke('a'), stroke('b')]));
-    expect(repo.save).not.toHaveBeenCalled(); // still within the debounce window
-
-    slow.flushAll(); // app going to the background: force the write now
-
-    expect(repo.save).toHaveBeenCalledTimes(1);
-    expect((repo.save.mock.calls[0][1] as BlackboardFile).strokes.map((s) => s.id)).toEqual(['a', 'b']);
-  });
-
-  it('flushAll is a no-op when there is no pending save', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    await store.acquire('Draw.blackboard', repo);
-    store.flushAll();
-    expect(repo.save).not.toHaveBeenCalled();
-  });
-
-  it('coalesces 100 rapid commits into one pending save with the latest document', async () => {
-    vi.useFakeTimers();
-    try {
-      const slow = new DocumentStore({ saveDelayMs: 1_000 });
-      const repo = mockRepo(file([stroke('a')]));
-      const handle = await slow.acquire('Rapid.blackboard', repo);
-
-      for (let i = 0; i < 100; i++) {
-        handle.commit(file([stroke('a'), stroke(`change-${i}`)]));
-      }
-
-      expect(vi.getTimerCount()).toBe(1);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(repo.save).toHaveBeenCalledOnce();
-      expect((repo.save.mock.calls[0][1] as BlackboardFile).strokes[1].id).toBe('change-99');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('closing the last surface flushes one pending save and leaves no timer', async () => {
-    vi.useFakeTimers();
-    try {
-      const slow = new DocumentStore({ saveDelayMs: 10_000 });
-      const repo = mockRepo(file([stroke('a')]));
-      const handle = await slow.acquire('Closing.blackboard', repo);
-      handle.commit(file([stroke('a'), stroke('b')]));
-
-      handle.release();
-
-      expect(repo.save).toHaveBeenCalledOnce();
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('discard cancels pending writes and makes stale handles inert after file deletion', async () => {
-    const slow = new DocumentStore({ saveDelayMs: 10_000 });
-    const repo = mockRepo(file([stroke('a')]));
-    const handle = await slow.acquire('Deleted.blackboard', repo);
-
-    handle.commit(file([stroke('a'), stroke('b')]));
-    slow.discard('Deleted.blackboard');
-    handle.commit(file([stroke('a'), stroke('c')]));
+    expect(repo.writes).toBe(0);
     handle.release();
-    slow.flushAll();
-
-    expect(repo.save).not.toHaveBeenCalled();
   });
 
-  it('discard invalidates a load already in flight so it cannot recreate a deleted file', async () => {
-    let finishLoad!: (value: { file: BlackboardFile; warnings: string[]; readonly: boolean }) => void;
-    const repo = mockRepo(file([stroke('a')]));
-    repo.load = vi.fn().mockReturnValue(new Promise((resolve) => { finishLoad = resolve; }));
-    const acquiring = store.acquire('Deleted.blackboard', repo);
+  it('reports a conflict instead of overwriting an external edit', async () => {
+    const repo = new MemoryRepository();
+    const events: string[] = [];
+    const store = new DocumentStore({
+      saveDelayMs: 60_000,
+      onEvent: (event) => events.push(event.kind),
+    });
+    const handle = await store.acquire(path, repo);
+    handle.commit(drawing([pen('mine')]));
 
-    store.discard('Deleted.blackboard');
-    finishLoad({ file: file([stroke('a')]), warnings: [], readonly: false });
+    repo.content = serialize(drawing([pen('theirs')]));
+    const token = await store.beginReconcile(path);
+    store.reconcile(path, repo.content, token ?? undefined);
 
-    await expect(acquiring).rejects.toThrow('Document removed while loading');
-    store.flushAll();
-    expect(repo.save).not.toHaveBeenCalled();
+    expect(events).toContain('reconcile-conflict');
+    await store.flushPath(path);
+    expect(deserialize(repo.content).file.strokes[0].id).toBe('theirs');
+    handle.release();
   });
 
-  it('reconcile with foreign disk content replaces strokes and notifies ALL subscribers', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    const h1 = await store.acquire('Draw.blackboard', repo);
-    const h2 = await store.acquire('Draw.blackboard', repo);
-    const onH1 = vi.fn();
-    const onH2 = vi.fn();
-    h1.subscribe(onH1);
-    h2.subscribe(onH2);
+  it('loads a recovery snapshot read-only and only writes after confirmation', async () => {
+    const repo = new MemoryRepository();
+    repo.content = '';
+    const recovery: RecoveryStore = {
+      load: vi.fn(async () => ({ savedAt: 123, content: serialize(drawing([pen('recovered')])) })),
+      save: vi.fn(async () => {}),
+      remove: vi.fn(async () => {}),
+      rename: vi.fn(async () => {}),
+    };
+    const store = new DocumentStore({ saveDelayMs: 1, recovery });
+    const handle = await store.acquire(path, repo);
 
-    store.reconcile('Draw.blackboard', serialize(file([stroke('x'), stroke('y')])));
+    expect(handle.isReadonly()).toBe(true);
+    expect(handle.getRecovery()?.strokeCount).toBe(1);
+    expect(repo.writes).toBe(0);
 
-    expect(onH1).toHaveBeenCalledTimes(1);
-    expect(onH2).toHaveBeenCalledTimes(1);
-    expect(h1.getStrokes().map((s) => s.id)).toEqual(['x', 'y']);
-  });
-
-  it('reconcile ignores the store\'s own last-written content (no save->modify->reload loop)', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    const h = await store.acquire('Draw.blackboard', repo);
-    const onChange = vi.fn();
-    h.subscribe(onChange);
-
-    const committed = file([stroke('a'), stroke('b')]);
-    h.commit(committed);
-    onChange.mockClear(); // committer wasn't notified anyway
-
-    store.reconcile('Draw.blackboard', serialize(committed)); // the store's own write echoing back
-
-    expect(onChange).not.toHaveBeenCalled();
-  });
-
-  it('releasing the last handle drops the entry so the next acquire reloads from disk', async () => {
-    const repo = mockRepo(file([stroke('a')]));
-    const h1 = await store.acquire('Draw.blackboard', repo);
-    const h2 = await store.acquire('Draw.blackboard', repo);
-
-    h1.release();
-    h2.release();
-    await store.acquire('Draw.blackboard', repo);
-
-    expect(repo.load).toHaveBeenCalledTimes(2); // reloaded after the entry was dropped
+    handle.confirmRecovery();
+    await store.flushPath(path);
+    expect(handle.isReadonly()).toBe(false);
+    expect(repo.writes).toBeGreaterThan(0);
+    handle.release();
   });
 });
