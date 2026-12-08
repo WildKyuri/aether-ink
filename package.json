@@ -9,6 +9,7 @@
   "main": "dist/main/index.js",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "appimage": "npm run build && bash scripts/appimage.sh",
     "dev": "node scripts/build.mjs && node scripts/launch.mjs",
     "start": "node scripts/launch.mjs",
     "dev:wayland": "node scripts/build.mjs && AETHER_OZONE_PLATFORM=wayland node scripts/launch.mjs",

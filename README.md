@@ -37,6 +37,37 @@ npm run check      # typecheck + tests + build
 Electron 43 descarga su binario al ejecutarse por primera vez; no usa un
 `postinstall` que haya que aprobar.
 
+### AppImage para Linux x86_64
+
+Descarga el AppImage y `SHA256SUMS.txt` desde
+[GitHub Releases](https://github.com/WildKyuri/aether-ink/releases). En el
+directorio de descarga:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+chmod +x Aether-Ink-0.1.0-linux-x86_64.AppImage
+./Aether-Ink-0.1.0-linux-x86_64.AppImage
+```
+
+Si FUSE no está disponible, ejecuta el mismo archivo con
+`APPIMAGE_EXTRACT_AND_RUN=1`. El AppImage incluye Electron 43.8.9,
+conserva el backend y la aceleración automáticos y usa el mismo perfil
+de Aether Ink. Ollama sigue siendo opcional para el editor.
+
+Para construir desde una copia del repositorio, instala `rsvg-convert`
+y usa [appimagetool](https://github.com/AppImage/appimagetool/releases).
+Desde la raíz, después de instalar las dependencias:
+
+```bash
+node node_modules/electron/cli.js --version
+APPIMAGETOOL=/ruta/a/appimagetool-x86_64.AppImage npm run appimage
+```
+
+El paquete se genera en `release/<versión>/`. El script no sustituye un
+AppImage que ya exista.
+
+### Diagnóstico
+
 Variantes de arranque (`scripts/launch.mjs` decide el backend antes de que Chromium inicie):
 
 ```bash

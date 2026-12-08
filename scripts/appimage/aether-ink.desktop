@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Aether Ink
+Comment=Escritura manuscrita y dibujo vectorial
+Exec=aether-ink
+Icon=aether-ink
+Categories=Graphics;
+Terminal=false
