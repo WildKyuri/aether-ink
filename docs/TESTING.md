@@ -12,6 +12,7 @@
 | Backend efectivo | `AETHER_OZONE_PLATFORM=wayland` y `x11`, cada uno con `npm run smoke` | Argumentos recibidos; `hyprctl -j clients`: `xwayland:false` y `true`, respectivamente |
 | Traza Wayland | `WAYLAND_DEBUG=1` en ambos humos | La ventana X11 no crea `xdg_toplevel`; la conexión de la ventana nativa anuncia `zwp_tablet_manager_v2` sin `bind` |
 | Diagnóstico de entrada | `AETHER_INPUT_DEBUG=1 npm run smoke` | `debugOk:true`, `penOk:true` en los dos backends |
+| Interfaz Fase 1.1 | `npm run smoke` con `AETHER_OZONE_PLATFORM=wayland` y `x11` | Panel lateral, menú anclado, clic derecho, renombrado, zoom, ajuste, paneo y vuelta al lápiz comprobados |
 
 La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
 
@@ -23,6 +24,8 @@ La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
   `0.42`: un puntero ajeno no lo interrumpe, el hover no añade puntos,
   la cancelación por ID lo cierra y el botón de barril no inicia otro;
 - un segundo documento permanece vacío (sin sobrescritura cruzada);
+- el botón de mano desplaza la vista sin añadir otro trazo; el ajuste
+  restaura la escala de partida, incluida la de una plantilla Cornell;
 - `ocr.status` detecta `glm-ocr:q8_0` y `ocr.run` devuelve Markdown no vacío
   para una imagen con `x = 2 + 3` (transporte real; el ensamblado desde trazos
   se prueba con motor simulado, no con una página manuscrita real);
@@ -78,6 +81,8 @@ Sin verificar; no se afirma que funcionen:
     comparación ya está hecha: ver `INPUT-PEN.md`), y escalado HiDPI (125 %,
     150 %).
 12. Rendimiento con muchas páginas/trazos y uso de memoria del renderer.
+13. Mostrar el archivo en el explorador y mover a la papelera desde el menú;
+    revisar la presentación en el tamaño mínimo de ventana y en HiDPI.
 
 ## Cómo repetir
 
@@ -100,4 +105,6 @@ Electron requiere `--no-sandbox` (ya incluido en el script).
   abierta; esos caminos solo están cubiertos por unidades.
 - La exportación no se probó contra un vault de Obsidian real, solo contra una
   carpeta temporal.
-- No hay pruebas de interfaz automatizadas (solo consultas al DOM en el smoke).
+- La interfaz se verifica con interacciones sintéticas en el smoke. El zoom
+  se compara con la escala inicial porque el ajuste de Cornell puede comenzar
+  por debajo de 100 %.

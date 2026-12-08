@@ -411,10 +411,48 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const docs = await api.documents.list();
     const target = docs[0];
     const item = [...document.querySelectorAll('#doc-list .doc-open')]
-      .find((node) => node.textContent === target.name);
+      .find((node) => node.textContent.trim() === target.name);
     item.click();
     await sleep(500);
     const canvas = document.querySelector('.aether-canvas-active');
+    const sidebarToggle = document.getElementById('sidebar-toggle');
+    const workspace = document.querySelector('.workspace');
+    const expandedWidth = workspace.clientWidth;
+    sidebarToggle.click();
+    const sidebarOk = workspace.clientWidth > expandedWidth &&
+      sidebarToggle.getAttribute('aria-expanded') === 'false';
+    sidebarToggle.click();
+
+    const row = document.querySelector('.doc-item.selected');
+    const more = row.querySelector('.doc-more');
+    const menu = row.querySelector('.doc-menu');
+    more.click();
+    const menuBox = menu.getBoundingClientRect();
+    const buttonBox = more.getBoundingClientRect();
+    const menuOk = menu.matches(':popover-open') && menuBox.top >= buttonBox.bottom &&
+      Math.abs(menuBox.left - buttonBox.left) < 2;
+    if (!menuOk) console.warn('SMOKE menú', JSON.stringify({
+      menu: menuBox.toJSON(), trigger: buttonBox.toJSON(), anchor: getComputedStyle(menu).positionAnchor,
+    }));
+    menu.hidePopover();
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const contextOk = menu.matches(':popover-open');
+    menu.querySelector('[data-action="rename"]').click();
+    const renameDialog = document.getElementById('rename-dialog');
+    const renaming = renameDialog.open;
+    document.getElementById('rename-name').value = 'Humo renombrado';
+    renameDialog.querySelector('button[value="rename"]').click();
+    await sleep(500);
+    const renameOk = renaming && !renameDialog.open &&
+      document.getElementById('doc-title').textContent === 'Humo renombrado' &&
+      (await api.documents.list()).some((doc) => doc.id === target.id && doc.name === 'Humo renombrado');
+
+    const zoomLevel = document.getElementById('zoom-level');
+    const initialZoom = Number.parseInt(zoomLevel.textContent, 10);
+    document.getElementById('zoom-in').click();
+    const zoomOk = Math.abs(Number.parseInt(zoomLevel.textContent, 10) - initialZoom * 1.25) < 1.5;
+    document.getElementById('zoom-reset').click();
+    const resetOk = Number.parseInt(zoomLevel.textContent, 10) === initialZoom;
     const rect = canvas.getBoundingClientRect();
     const fire = (type, x, y) => canvas.dispatchEvent(new PointerEvent(type, {
       bubbles: true, cancelable: true, pointerId: 7, pointerType: 'pen', isPrimary: true,
@@ -443,6 +481,20 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const debug = document.querySelector('.input-debug-body')?.textContent;
     const debugOk = !debug || (debug.includes('pointerdown pen #9') &&
       debug.includes('pointercancel (sin tipo) #9') && debug.includes('trazo confirmado'));
+    const pan = document.getElementById('pan');
+    const ink = document.querySelector('.aether-canvas-static');
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const beforePan = ink.toDataURL();
+    pan.click();
+    const panActive = pan.getAttribute('aria-pressed') === 'true';
+    fire('pointerdown', 230, 200);
+    fire('pointermove', 265, 215);
+    fire('pointerup', 265, 215);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const panMoved = beforePan !== ink.toDataURL();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    const penActive = document.querySelector('[data-tool="pen"]').getAttribute('aria-pressed') === 'true';
+    const uiOk = sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved && penActive;
     await sleep(900);
     await api.documents.flush(target.id);
     const reopened = await api.documents.open(target.id);
@@ -482,9 +534,10 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     }
 
     return {
-      ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0 && !!penOk && debugOk,
+      ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0 && !!penOk && debugOk && uiOk,
       penOk,
       debugOk,
+      ui: { sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,
       canvas: !!document.querySelector('.aether-canvas-static'),

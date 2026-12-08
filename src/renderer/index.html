@@ -11,46 +11,92 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="app">
-      <aside class="sidebar">
+    <div class="app" id="app">
+      <aside class="sidebar" aria-label="Biblioteca">
         <header class="sidebar-header">
-          <h1>Aether Ink</h1>
-          <div class="sidebar-actions">
-            <button id="new-doc" type="button" title="Nueva pizarra (Ctrl+N)">Nueva</button>
-            <button id="import-doc" type="button" title="Importar .blackboard">Importar</button>
-          </div>
+          <h1 class="brand">Aether <span class="brand-dim">Ink</span></h1>
+          <button id="sidebar-toggle" type="button" class="icon" title="Contraer biblioteca (Ctrl+B)" aria-label="Contraer biblioteca" aria-expanded="true" aria-controls="sidebar-actions doc-list sidebar-footer">
+            <svg class="i-collapse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
+            <svg class="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>
+          </button>
         </header>
+
+        <div id="sidebar-actions" class="sidebar-actions">
+          <button id="new-doc" type="button" class="action" title="Nueva pizarra (Ctrl+N)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            <span>Nueva</span>
+          </button>
+          <button id="import-doc" type="button" class="action" title="Importar .blackboard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            <span>Importar</span>
+          </button>
+        </div>
+
         <ul id="doc-list" class="doc-list" aria-label="Documentos"></ul>
-        <footer class="sidebar-footer">
-          <button id="settings" type="button">Ajustes</button>
+
+        <footer id="sidebar-footer" class="sidebar-footer">
+          <button id="settings" type="button" class="action" title="Ajustes de OCR y Ollama">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Ajustes</span>
+          </button>
         </footer>
       </aside>
 
       <main class="workspace">
         <header class="toolbar">
           <div class="group" role="group" aria-label="Herramientas">
-            <button type="button" data-tool="selection" title="Selección (V)">Selección</button>
-            <button type="button" data-tool="pen" title="Lápiz (P)">Lápiz</button>
-            <button type="button" data-tool="highlighter" title="Resaltador (H)">Resaltador</button>
-            <button type="button" data-tool="eraser" title="Borrador (E)">Borrador</button>
+            <button type="button" class="icon" data-tool="selection" title="Selección (V)" aria-label="Selección">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>
+            </button>
+            <button type="button" class="icon" data-tool="pen" title="Lápiz (P)" aria-label="Lápiz">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
+            </button>
+            <button type="button" class="icon" data-tool="highlighter" title="Resaltador (H)" aria-label="Resaltador">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+            </button>
+            <button type="button" class="icon" data-tool="eraser" title="Borrador (E)" aria-label="Borrador">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+            </button>
+            <button id="pan" type="button" class="icon" title="Paneo (Espacio + arrastrar)" aria-label="Paneo">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+            </button>
           </div>
-          <div class="group">
-            <label class="swatch" title="Color">
-              <input id="color" type="color" />
+
+          <div class="group" role="group" aria-label="Tinta">
+            <label class="swatch" title="Color de la herramienta">
+              <input id="color" type="color" aria-label="Color" />
             </label>
-            <input id="size" class="size" type="number" min="0.5" max="128" step="0.5" title="Grosor" />
+            <label class="thickness" title="Grosor de la herramienta">
+              <span id="size-dot" aria-hidden="true"></span>
+              <input id="size" type="number" min="0.5" max="128" step="0.5" aria-label="Grosor" />
+            </label>
           </div>
-          <div class="group">
-            <button id="undo" type="button" title="Deshacer (Ctrl+Z)">Deshacer</button>
-            <button id="redo" type="button" title="Rehacer (Ctrl+Shift+Z)">Rehacer</button>
+
+          <div class="group" role="group" aria-label="Historial">
+            <button id="undo" type="button" class="icon" title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+            </button>
+            <button id="redo" type="button" class="icon" title="Rehacer (Ctrl+Shift+Z)" aria-label="Rehacer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>
+            </button>
           </div>
-          <div class="group">
-            <button id="zoom-out" type="button" title="Alejar (Ctrl+rueda)">−</button>
-            <button id="zoom-in" type="button" title="Acercar (Ctrl+rueda)">+</button>
-            <button id="zoom-reset" type="button" title="Ajustar a la ventana">Ajustar</button>
+
+          <div class="group" role="group" aria-label="Vista">
+            <button id="zoom-out" type="button" class="icon" title="Alejar (Ctrl+rueda)" aria-label="Alejar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="8" x2="14" y1="11" y2="11"/></svg>
+            </button>
+            <span id="zoom-level" class="zoom-level" title="Zoom actual">100 %</span>
+            <button id="zoom-in" type="button" class="icon" title="Acercar (Ctrl+rueda)" aria-label="Acercar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" x2="11" y1="8" y2="14"/><line x1="8" x2="14" y1="11" y2="11"/></svg>
+            </button>
+            <button id="zoom-reset" type="button" class="icon" title="Ajustar a la ventana" aria-label="Ajustar a la ventana">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+            </button>
           </div>
-          <div class="group">
-            <select id="page-guide" title="Plantilla de página">
+
+          <div class="group" role="group" aria-label="Plantilla">
+            <svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/></svg>
+            <select id="page-guide" aria-label="Plantilla de página" title="Plantilla de página">
               <option value="free">Pizarra libre</option>
               <option value="a4-portrait">A4</option>
               <option value="letter-portrait">Carta</option>
@@ -58,10 +104,19 @@
               <option value="letter-cornell">Carta Cornell</option>
             </select>
           </div>
-          <div class="group end">
-            <button id="clear" type="button" title="Borrar toda la pizarra">Limpiar</button>
-            <button id="ocr" type="button" class="primary" title="Reconocer con OCR (Ctrl+Shift+O)">OCR</button>
-            <button id="export" type="button" title="Exportar Markdown">Exportar</button>
+
+          <div class="group end" role="group" aria-label="Acciones">
+            <button id="clear" type="button" class="icon" title="Borrar toda la pizarra" aria-label="Borrar toda la pizarra">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
+            </button>
+            <button id="ocr" type="button" class="action" aria-label="Reconocer con OCR" title="Reconocer con OCR (Ctrl+Shift+O)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8h8"/><path d="M7 12h10"/><path d="M7 16h6"/></svg>
+              <span>OCR</span>
+            </button>
+            <button id="export" type="button" class="action" aria-label="Exportar Markdown" title="Exportar Markdown">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span>Exportar</span>
+            </button>
           </div>
         </header>
 
@@ -73,6 +128,37 @@
         </footer>
       </main>
     </div>
+
+    <template id="doc-row">
+      <li class="doc-item">
+        <button class="doc-open" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6"/></svg>
+          <span></span>
+        </button>
+        <button class="icon doc-more" type="button" title="Acciones de documento">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+        </button>
+        <div class="doc-menu" popover role="group">
+          <button type="button" data-action="rename" autofocus>Renombrar</button>
+          <button type="button" data-action="reveal">Mostrar en el explorador</button>
+          <button type="button" data-action="trash" class="danger">Mover a la papelera</button>
+        </div>
+      </li>
+    </template>
+
+    <dialog id="rename-dialog" class="dialog" aria-labelledby="rename-title">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header"><h2 id="rename-title">Renombrar pizarra</h2></header>
+        <div class="dialog-body">
+          <label for="rename-name">Nuevo nombre</label>
+          <input id="rename-name" type="text" required autofocus />
+        </div>
+        <footer class="dialog-footer">
+          <button type="submit" value="cancel" formnovalidate>Cancelar</button>
+          <button type="submit" value="rename" class="primary">Renombrar</button>
+        </footer>
+      </form>
+    </dialog>
 
     <dialog id="ocr-dialog" class="dialog">
       <form method="dialog" class="dialog-frame">

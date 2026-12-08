@@ -40,6 +40,19 @@ no tiene `require`, `fs` ni `fetch` habilitado por CSP (`connect-src 'none'`).
 `AETHER_INPUT_DEBUG=1` (o `Ctrl+Shift+D`) añade un panel con los eventos y los
 motivos de descarte; ver [INPUT-PEN.md](INPUT-PEN.md).
 
+## Interfaz de escritorio (Fase 1.1)
+
+- El botón de mano reutiliza el paneo de `SpacePan`; elegir una herramienta
+  desactiva ese modo. El porcentaje se actualiza desde la escala del motor,
+  también cuando cambia con rueda, pinza o ajuste, sin sondear cada fotograma.
+- El panel lateral se contrae sin desmontar el editor. Cada fila usa un
+  `popover` nativo con ancla explícita al botón de tres puntos; Chromium 130
+  abre el menú con el disparador dinámico, pero no lo colocaba junto a la
+  fila con el ancla implícita. El diálogo de renombrado usa el mismo modelo
+  modal HTML que los demás diálogos.
+- Los SVG se sirven junto con el HTML. El diseño usa fondos sólidos y
+  estados de foco y herramienta activa por CSS, sin animaciones.
+
 ## Persistencia
 
 - **Identidad**: `library/index.json` asigna un `id` estable a cada archivo.
@@ -106,8 +119,9 @@ subárbol `recognition/` (snapshot, segmentación, ensambladores, Cornell),
 `input-diagnostics.ts`, HTML y CSS; `src/ocr/*`; `src/core/pointer-samples.ts`;
 `scripts/build.mjs`, `scripts/launch.mjs`; pruebas.
 
-`scripts/launch.mjs` decide el backend Ozone antes de que Chromium arranque
-(`--ozone-platform` se lee antes de que exista el `app` de JavaScript).
+`scripts/launch.mjs` pasa la opción Ozone antes de que Chromium arranque cuando
+se elige un backend explícito (`--ozone-platform` se lee antes de que exista
+el `app` de JavaScript).
 
 ## Futuro (no implementado)
 

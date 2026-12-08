@@ -2,6 +2,7 @@ import type { DrawingEngine } from './drawing-engine';
 
 /** Space-drag pan, routed through the surface's own pointer pipeline before any tool. */
 export class SpacePan {
+  enabled = false;
   private held = false;
   private drag: { id: number; x: number; y: number; scaleX: number; scaleY: number; moving: boolean } | null = null;
   private readonly doc: Document;
@@ -41,7 +42,7 @@ export class SpacePan {
     if (event.code !== 'Space') return;
     this.held = false;
     // The same pointer stays ours until it lifts, even if Space is pressed again.
-    if (this.drag) this.drag.moving = false;
+    if (this.drag && !this.enabled) this.drag.moving = false;
   };
 
   private readonly focusIn = (event: FocusEvent): void => {
@@ -57,7 +58,7 @@ export class SpacePan {
   };
 
   pointerDown(event: PointerEvent): boolean {
-    if (!this.held || this.drag || event.button !== 0 || !this.element.isConnected ||
+    if ((!this.held && !this.enabled) || this.drag || event.button !== 0 || !this.element.isConnected ||
         !this.isActive() || !this.canStart(event)) return false;
     const rect = this.element.getBoundingClientRect();
     this.drag = {

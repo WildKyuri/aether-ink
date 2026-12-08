@@ -34,6 +34,7 @@ export class DrawingEngine {
   private displayHeight = 0;
   private contentBounds: { x: number; y: number; width: number; height: number } | null = null;
   private view: ViewTransform = { scale: 1, offsetX: 0, offsetY: 0 };
+  onScaleChange?: (scale: number) => void;
   private selectionOverlay: { bounds: Bounds | null; marquee: Bounds | null } = {
     bounds: null,
     marquee: null,
@@ -306,7 +307,7 @@ export class DrawingEngine {
     this.resizeBackingStore(boxW, boxH);
     const b = this.getViewBounds();
     this.contentBounds = (b.width > 0 && b.height > 0) ? b : null;
-    this.view = centerContentInBox({ width: boxW, height: boxH }, this.contentBounds);
+    this.updateView(centerContentInBox({ width: boxW, height: boxH }, this.contentBounds));
     this.staticDirty = true;
     this.activeDirty = true;
     this.requestRender();
@@ -317,11 +318,11 @@ export class DrawingEngine {
    * [MIN_SCALE, MAX_SCALE]. Marks both layers dirty and requests a render.
    */
   setView(view: ViewTransform): void {
-    this.view = {
+    this.updateView({
       scale: Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale)),
       offsetX: view.offsetX,
       offsetY: view.offsetY,
-    };
+    });
     this.staticDirty = true;
     this.activeDirty = true;
     this.requestRender();
@@ -342,11 +343,11 @@ export class DrawingEngine {
   zoomAt(factor: number, cx: number, cy: number): void {
     const scale = this.view.scale;
     const newScale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale * factor));
-    this.view = {
+    this.updateView({
       scale: newScale,
       offsetX: cx - (cx - this.view.offsetX) / scale * newScale,
       offsetY: cy - (cy - this.view.offsetY) / scale * newScale,
-    };
+    });
     this.staticDirty = true;
     this.activeDirty = true;
     this.requestRender();
@@ -424,26 +425,32 @@ export class DrawingEngine {
       ? { x: b.x, y: b.y, width: refWidth, height: refHeight }
       : null;
     this.contentBounds = reference;
-    this.view = fitContentToBox(
+    this.updateView(fitContentToBox(
       { width: this.displayWidth || this.drawingWidth, height: this.displayHeight || this.drawingHeight },
       reference,
       padding,
       maxScale,
       screenMargin,
-    );
+    ));
     this.staticDirty = true;
     this.activeDirty = true;
     this.requestRender();
   }
 
   private recomputeView(padding = 0, screenMargin = 0, maxScale = Infinity): void {
-    this.view = fitContentToBox(
+    this.updateView(fitContentToBox(
       { width: this.displayWidth || this.drawingWidth, height: this.displayHeight || this.drawingHeight },
       this.contentBounds,
       padding,
       maxScale,
       screenMargin,
-    );
+    ));
+  }
+
+  private updateView(view: ViewTransform): void {
+    const scaleChanged = this.view.scale !== view.scale;
+    this.view = view;
+    if (scaleChanged) this.onScaleChange?.(view.scale);
   }
 
   /** True when every stroke lies inside the visible display box under the current view. */

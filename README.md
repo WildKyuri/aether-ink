@@ -58,12 +58,14 @@ los scripts ya lo pasan.
 
 - **Nueva / Importar**: crea una pizarra o copia un `.blackboard` existente sin
   modificarlo.
-- **Documentos**: clic para abrir, `R` renombrar, `F` mostrar en el explorador,
-  `×` mover a la papelera del sistema de la biblioteca.
-- **Herramientas**: selección, lápiz, resaltador y borrador. El borrador corta
-  solo la parte del trazo bajo el puntero.
-- **Navegación**: rueda para desplazar, `Ctrl` + rueda para zoom, `Espacio`
-  arrastrar para paneo, pinza táctil.
+- **Biblioteca**: clic para abrir. El menú de tres puntos o el clic derecho
+  permiten renombrar, mostrar en el explorador o mover a la papelera de la
+  biblioteca. El botón superior o `Ctrl+B` contrae y expande el panel.
+- **Herramientas**: selección, lápiz, resaltador y borrador. La barra indica la
+  herramienta activa y muestra su color y grosor cuando corresponde.
+- **Navegación**: botón de mano o `Espacio` + arrastrar para paneo; rueda para
+  desplazar; `Ctrl` + rueda, `Z` + arrastrar o pinza táctil para zoom. La barra
+  muestra el porcentaje real y ofrece un botón de ajuste a la ventana.
 - **Atajos**: `V/P/H/E` o `1-4` herramientas, `Ctrl+Z` deshacer,
   `Ctrl+Shift+Z` rehacer, `Ctrl+S` forzar guardado,
   `Ctrl+Shift+O` OCR, `Ctrl+N` nueva.

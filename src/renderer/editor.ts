@@ -74,8 +74,8 @@ export class Editor {
       this.engine,
       () => true,
       (event) => !this.selection.hasPointerGesture() &&
-        (event.pointerType === 'mouse' ||
-          (event.pointerType === 'pen' && this.tools.activeTool !== 'selection')),
+        (event.pointerType !== 'touch' &&
+          (event.pointerType !== 'pen' || this.panMode || this.tools.activeTool !== 'selection')),
       () => { this.userInteracted = true; },
     );
     this.scrubbyZoom = new ScrubbyZoom(
@@ -147,9 +147,21 @@ export class Editor {
 
   setTool(tool: ToolState['activeTool']): void {
     if (tool !== this.tools.activeTool) this.finishStroke();
+    if (this.panMode) this.setPanMode(false);
     this.tools.setTool(tool);
     if (tool !== 'selection') this.selection.clearSelection();
     this.engine.requestRender();
+  }
+
+  get panMode(): boolean {
+    return this.spacePan.enabled;
+  }
+
+  setPanMode(enabled: boolean): void {
+    this.finishStroke();
+    this.spacePan.reset();
+    this.spacePan.enabled = enabled;
+    this.host.classList.toggle('pan-mode', enabled);
   }
 
   setHighFidelityInput(enabled: boolean): void {
@@ -313,6 +325,8 @@ export class Editor {
       this.pinchPrev = null;
       return;
     }
+
+    if (this.panMode) return;
 
     if (this.tools.activeTool === 'selection') {
       if (this.selection.pointerDown(event)) {

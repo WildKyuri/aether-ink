@@ -13,11 +13,19 @@ const el = <T extends HTMLElement = HTMLElement>(id: string): T => {
 
 const surface = el('surface');
 const docList = el('doc-list');
+const docRow = el<HTMLTemplateElement>('doc-row');
+const appLayout = el('app');
+const sidebarToggle = el('sidebar-toggle');
 const titleLabel = el('doc-title');
 const saveState = el('save-state');
+const panButton = el('pan');
 const colorInput = el<HTMLInputElement>('color');
 const sizeInput = el<HTMLInputElement>('size');
+const sizeDot = el('size-dot');
+const zoomLevel = el('zoom-level');
 const guideSelect = el<HTMLSelectElement>('page-guide');
+const renameDialog = el<HTMLDialogElement>('rename-dialog');
+const renameName = el<HTMLInputElement>('rename-name');
 
 const ocrDialog = el<HTMLDialogElement>('ocr-dialog');
 const ocrPreview = el<HTMLTextAreaElement>('ocr-preview');
@@ -62,6 +70,10 @@ const editor = new Editor(
   tools,
 );
 
+editor.engine.onScaleChange = (scale) => {
+  zoomLevel.textContent = `${Math.round(scale * 100)} %`;
+};
+
 function setStatus(status: SaveStatus | 'idle', detail?: string): void {
   saveState.dataset.state = status;
   saveState.textContent = detail ?? (status === 'idle' ? '—' : STATUS_LABEL[status]);
@@ -103,11 +115,27 @@ async function flush(): Promise<void> {
 
 function syncToolbar(): void {
   const tool = tools.activeTool;
+  const pan = editor.panMode;
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
-    button.classList.toggle('active', button.dataset.tool === tool);
+    button.setAttribute('aria-pressed', String(!pan && button.dataset.tool === tool));
   }
+  panButton.setAttribute('aria-pressed', String(pan));
+  colorInput.disabled = pan || (tool !== 'pen' && tool !== 'highlighter');
+  sizeInput.disabled = pan || tool === 'selection';
   colorInput.value = tools.activeColor;
+  sizeInput.min = tool === 'pen' ? '0.5' : '2';
+  sizeInput.max = tool === 'pen' ? '64' : '128';
   sizeInput.value = String(tools.activeSize);
+  sizeDot.style.setProperty('--dot-size', `${Math.max(2, Math.min(tools.activeSize, 14))}px`);
+}
+
+function toggleSidebar(): void {
+  const collapsed = appLayout.classList.toggle('sidebar-collapsed');
+  const label = collapsed ? 'Expandir biblioteca' : 'Contraer biblioteca';
+  sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+  sidebarToggle.setAttribute('aria-label', label);
+  sidebarToggle.title = `${label} (Ctrl+B)`;
+  sidebarToggle.focus();
 }
 
 function guideFor(mode: PageGuideMode): PageGuide {
@@ -138,6 +166,7 @@ async function applyDocument(doc: OpenDocument): Promise<void> {
       current = doc;
     }
   }
+  surface.style.visibility = '';
   surface.style.pointerEvents = doc.readonly ? 'none' : '';
   if (doc.readonly) {
     setStatus('readonly', doc.warnings[0] ?? 'Solo lectura: no se sobrescribirá el archivo.');
@@ -162,52 +191,66 @@ async function refreshList(): Promise<void> {
 }
 
 function listItem(doc: DocumentSummary): HTMLLIElement {
-  const item = document.createElement('li');
-  item.className = 'doc-item';
-  if (current?.id === doc.id) item.classList.add('selected');
+  const item = docRow.content.querySelector('li')!.cloneNode(true) as HTMLLIElement;
+  const open = item.querySelector<HTMLButtonElement>('.doc-open')!;
+  const more = item.querySelector<HTMLButtonElement>('.doc-more')!;
+  const menu = item.querySelector<HTMLElement>('.doc-menu')!;
+  const menuLabel = `Acciones de ${doc.name}`;
+  more.setAttribute('aria-label', menuLabel);
+  menu.setAttribute('aria-label', menuLabel);
+  more.popoverTargetElement = menu;
+  const anchor = `--document-${CSS.escape(doc.id)}`;
+  more.style.setProperty('anchor-name', anchor);
+  menu.style.setProperty('position-anchor', anchor);
+  item.addEventListener('contextmenu', (event) => {
+    if (menu.contains(event.target as Node)) return;
+    event.preventDefault();
+    if (!menu.matches(':popover-open')) {
+      more.focus();
+      more.click();
+    }
+  });
 
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'doc-open';
-  open.textContent = doc.name;
+  if (current?.id === doc.id) {
+    item.classList.add('selected');
+    open.setAttribute('aria-current', 'true');
+  }
+  open.querySelector('span')!.textContent = doc.name;
   open.title = doc.name;
   open.addEventListener('click', () => {
     void openDocument(doc.id).catch((error) => setStatus('error', String(error)));
   });
 
-  const actions = document.createElement('div');
-  actions.className = 'doc-actions';
-  const rename = document.createElement('button');
-  rename.type = 'button';
-  rename.textContent = 'R';
-  rename.title = 'Renombrar';
-  rename.addEventListener('click', () => {
-    const name = window.prompt('Nuevo nombre', doc.name);
-    if (!name || name.trim() === doc.name) return;
-    void (async () => {
-      await window.aether.documents.rename(doc.id, name);
-      if (current?.id === doc.id) {
-        const reopened = await window.aether.documents.open(doc.id);
-        await applyDocument(reopened);
-      } else {
-        await refreshList();
-      }
-    })().catch((error) => setStatus('error', String(error)));
+  menu.querySelector('[data-action="rename"]')!.addEventListener('click', () => {
+    menu.hidePopover();
+    renameName.value = doc.name;
+    renameDialog.returnValue = '';
+    renameDialog.addEventListener('close', () => {
+      if (renameDialog.returnValue !== 'rename') return;
+      const name = renameName.value.trim();
+      if (!name || name === doc.name) return;
+      void (async () => {
+        if (current?.id === doc.id) await flush();
+        await window.aether.documents.rename(doc.id, name);
+        if (current?.id === doc.id) {
+          const reopened = await window.aether.documents.open(doc.id);
+          await applyDocument(reopened);
+        } else {
+          await refreshList();
+        }
+      })().catch((error) => setStatus('error', String(error)));
+    }, { once: true });
+    renameDialog.showModal();
+    renameName.select();
   });
 
-  const reveal = document.createElement('button');
-  reveal.type = 'button';
-  reveal.textContent = 'F';
-  reveal.title = 'Mostrar en el explorador';
-  reveal.addEventListener('click', () => {
-    void window.aether.documents.reveal(doc.id);
+  menu.querySelector('[data-action="reveal"]')!.addEventListener('click', () => {
+    menu.hidePopover();
+    void window.aether.documents.reveal(doc.id).catch((error) => setStatus('error', String(error)));
   });
 
-  const remove = document.createElement('button');
-  remove.type = 'button';
-  remove.textContent = '×';
-  remove.title = 'Mover a la papelera';
-  remove.addEventListener('click', () => {
+  menu.querySelector('[data-action="trash"]')!.addEventListener('click', () => {
+    menu.hidePopover();
     if (!window.confirm(`¿Mover "${doc.name}" a la papelera?`)) return;
     void (async () => {
       await window.aether.documents.moveToTrash(doc.id);
@@ -217,7 +260,8 @@ function listItem(doc: DocumentSummary): HTMLLIElement {
         if (next) await openDocument(next.id);
         else {
           titleLabel.textContent = 'Sin documento';
-          surface.replaceChildren();
+          document.title = 'Aether Ink';
+          surface.style.visibility = 'hidden';
           setStatus('idle');
         }
       }
@@ -225,8 +269,6 @@ function listItem(doc: DocumentSummary): HTMLLIElement {
     })().catch((error) => setStatus('error', String(error)));
   });
 
-  actions.append(rename, reveal, remove);
-  item.append(open, actions);
   return item;
 }
 
@@ -350,6 +392,12 @@ async function checkOcr(): Promise<void> {
 }
 
 function bindUi(): void {
+  sidebarToggle.addEventListener('click', toggleSidebar);
+  panButton.addEventListener('click', () => {
+    editor.setPanMode(!editor.panMode);
+    syncToolbar();
+  });
+
   el('new-doc').addEventListener('click', () => {
     void (async () => {
       const summary = await window.aether.documents.create('Pizarra');
@@ -381,7 +429,7 @@ function bindUi(): void {
   });
   sizeInput.addEventListener('change', () => {
     const value = Number(sizeInput.value);
-    if (Number.isFinite(value) && value > 0) {
+    if (Number.isFinite(value) && value >= Number(sizeInput.min) && value <= Number(sizeInput.max)) {
       tools.setSize(value);
       const patch = tools.activeTool === 'pen'
         ? { penSize: value }
@@ -390,6 +438,7 @@ function bindUi(): void {
           : { eraserSize: value };
       void window.aether.settings.update(patch);
     }
+    syncToolbar();
   });
 
   el('undo').addEventListener('click', () => editor.undo());
@@ -444,9 +493,14 @@ function bindUi(): void {
   ocrExport.addEventListener('click', () => { void exportDraft(); });
 
   document.addEventListener('keydown', (event) => {
-    const target = event.target as HTMLElement | null;
+    const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
     const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.key.toLowerCase() === 'b' && !target?.closest('dialog')) {
+      event.preventDefault();
+      if (!event.repeat) toggleSidebar();
+      return;
+    }
     if (mod && event.key.toLowerCase() === 's') {
       event.preventDefault();
       void flush();
