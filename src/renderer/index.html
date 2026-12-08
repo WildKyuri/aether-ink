@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aether Ink</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <aside class="sidebar" aria-label="Biblioteca">
+        <header class="sidebar-header">
+          <p class="brand">
+            <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m4 19 4-1 10-10-3-3L5 15zM13 7l3 3M10 19h10"/>
+            </svg>
+            <span>Aether <span class="brand-dim">Ink</span></span>
+          </p>
+          <button id="sidebar-toggle" type="button" class="icon" title="Contraer biblioteca (Ctrl+B)" aria-label="Contraer biblioteca" aria-expanded="true" aria-controls="sidebar-actions doc-list sidebar-footer">
+            <svg class="i-collapse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
+            <svg class="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m14 9 3 3-3 3"/></svg>
+          </button>
+        </header>
+
+        <div id="sidebar-actions" class="sidebar-actions">
+          <button id="new-doc" type="button" class="action" title="Nueva pizarra (Ctrl+N)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            <span>Nueva</span>
+          </button>
+          <button id="import-doc" type="button" class="action" title="Importar .blackboard">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            <span>Importar</span>
+          </button>
+        </div>
+
+        <div class="library-label">Biblioteca</div>
+        <ul id="doc-list" class="doc-list" aria-label="Documentos"></ul>
+
+        <footer id="sidebar-footer" class="sidebar-footer">
+          <button id="settings" type="button" class="action" title="Ajustes de OCR y Ollama">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Ajustes</span>
+          </button>
+        </footer>
+      </aside>
+
+      <main class="workspace">
+        <header class="document-bar">
+          <div class="document-heading">
+            <h1 id="doc-title" class="doc-title">Sin documento</h1>
+            <span id="save-state" class="save-state" data-state="idle" role="status">—</span>
+          </div>
+          <div class="document-actions" role="group" aria-label="Acciones de la pizarra">
+            <button id="clear" type="button" class="icon" title="Borrar toda la pizarra" aria-label="Borrar toda la pizarra">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2 M10 11v6 M14 11v6"/></svg>
+            </button>
+            <button id="ocr" type="button" class="action" aria-label="Reconocer con OCR" title="Reconocer con OCR (Ctrl+Shift+O)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 8h8 M7 12h10 M7 16h6"/></svg>
+              <span>OCR</span>
+            </button>
+            <button id="export" type="button" class="action" aria-label="Exportar Markdown" title="Exportar Markdown">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3"/></svg>
+              <span>Exportar</span>
+            </button>
+          </div>
+        </header>
+
+        <div id="drawing-area" class="drawing-area">
+          <div id="surface" class="surface" tabindex="-1" aria-label="Área de dibujo"></div>
+          <div id="writing-toolbar" class="floating-bar writing-toolbar" role="group" aria-label="Escritura y edición">
+            <button id="toolbar-grip" type="button" class="icon" title="Mover la barra (arrastrar o usar las flechas)" aria-label="Mover la barra de escritura con las flechas">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="5" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="19" r="1"/></svg>
+            </button>
+            <div id="toolbar-tools" class="toolbar-tools">
+              <div class="group" role="group" aria-label="Herramientas">
+                <button type="button" class="icon" data-tool="selection" title="Selección (V; Escape para deseleccionar)" aria-label="Selección">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>
+                </button>
+                <button type="button" class="icon" data-tool="pen" title="Lápiz (1)" aria-label="Lápiz">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
+                </button>
+                <button type="button" class="icon" data-tool="eraser" title="Borrador (2)" aria-label="Borrador">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+                </button>
+                <button type="button" class="icon" data-tool="highlighter" title="Marcatextos (3)" aria-label="Marcatextos">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+                </button>
+                <button id="pan" type="button" class="icon" title="Paneo (Espacio + arrastrar)" aria-label="Paneo">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2 M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2 M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/>
+                    <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="group" role="group" aria-label="Tinta">
+                <label class="swatch">
+                  <input id="color" type="color" title="Color de la herramienta" aria-label="Color" />
+                </label>
+                <label class="thickness">
+                  <span id="size-dot" aria-hidden="true"></span>
+                  <input id="size" type="number" min="0.5" max="128" step="0.5" title="Grosor de la herramienta" aria-label="Grosor" />
+                </label>
+              </div>
+
+              <div class="group" role="group" aria-label="Historial">
+                <button id="undo" type="button" class="icon" title="Deshacer (Ctrl+Z)" aria-label="Deshacer">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+                </button>
+                <button id="redo" type="button" class="icon" title="Rehacer (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Rehacer">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5 M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg>
+                </button>
+              </div>
+            </div>
+            <button id="toolbar-toggle" type="button" class="action" title="Contraer herramientas" aria-label="Contraer herramientas" aria-expanded="true" aria-controls="toolbar-tools">
+              <span id="toolbar-current-tool">Lápiz</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+            </button>
+          </div>
+
+          <div id="view-toolbar" class="floating-bar view-toolbar" role="group" aria-label="Vista y plantilla">
+            <div class="group" role="group" aria-label="Zoom">
+              <button id="zoom-out" type="button" class="icon" title="Alejar (Ctrl+rueda o Z+arrastrar)" aria-label="Alejar">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35 M8 11h6"/></svg>
+              </button>
+              <span id="zoom-level" class="zoom-level" title="Zoom actual">100 %</span>
+              <button id="zoom-in" type="button" class="icon" title="Acercar (Ctrl+rueda o Z+arrastrar)" aria-label="Acercar">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35 M8 11h6 M11 8v6"/></svg>
+              </button>
+              <button id="zoom-reset" type="button" class="icon" title="Ajustar a la ventana" aria-label="Ajustar a la ventana">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2"/></svg>
+              </button>
+            </div>
+            <div class="group" role="group" aria-label="Plantilla">
+              <svg class="group-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/>
+              </svg>
+              <select id="page-guide" aria-label="Plantilla de página" title="Plantilla de página">
+                <option value="free">Pizarra libre</option>
+                <option value="a4-portrait">A4</option>
+                <option value="letter-portrait">Carta</option>
+                <option value="a4-cornell">A4 Cornell</option>
+                <option value="letter-cornell">Carta Cornell</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <template id="doc-row">
+      <li class="doc-item">
+        <button class="doc-open" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6"/></svg>
+          <span></span>
+        </button>
+        <button class="icon doc-more" type="button" title="Acciones de documento">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+        </button>
+        <div class="doc-menu" popover role="group">
+          <button type="button" data-action="rename" autofocus>Renombrar</button>
+          <button type="button" data-action="reveal">Mostrar en el explorador</button>
+          <button type="button" data-action="trash" class="danger">Mover a la papelera</button>
+        </div>
+      </li>
+    </template>
+
+    <dialog id="rename-dialog" class="dialog" aria-labelledby="rename-title">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header"><h2 id="rename-title">Renombrar pizarra</h2></header>
+        <div class="dialog-body">
+          <label for="rename-name">Nuevo nombre</label>
+          <input id="rename-name" type="text" required autofocus />
+        </div>
+        <footer class="dialog-footer">
+          <button type="submit" value="cancel" formnovalidate>Cancelar</button>
+          <button type="submit" value="rename" class="primary">Renombrar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="ocr-dialog" class="dialog">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header">
+          <h2>Reconocimiento OCR</h2>
+          <button type="submit" class="ghost" aria-label="Cerrar">Cerrar</button>
+        </header>
+        <div class="dialog-body">
+          <div class="row">
+            <label><input type="radio" name="scope" value="full" checked /> Página completa</label>
+            <label><input type="radio" name="scope" value="selection" /> Selección</label>
+            <button id="ocr-run" type="button" class="primary">Reconocer</button>
+            <button id="ocr-cancel" type="button" class="ghost" hidden>Cancelar</button>
+          </div>
+          <p id="ocr-progress" class="muted">Listo. El texto se puede editar antes de exportar.</p>
+          <div id="ocr-warnings" class="warnings" hidden></div>
+          <textarea id="ocr-preview" class="preview" spellcheck="false" placeholder="El Markdown reconocido aparecerá aquí…"></textarea>
+        </div>
+        <footer class="dialog-footer">
+          <span id="ocr-meta" class="muted"></span>
+          <button id="ocr-export" type="button" disabled>Exportar Markdown</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="settings-dialog" class="dialog">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header">
+          <h2>Ajustes</h2>
+          <button type="submit" class="ghost" aria-label="Cerrar">Cerrar</button>
+        </header>
+        <div class="dialog-body settings-grid">
+          <label>Ollama URL <input id="set-url" type="text" /></label>
+          <label>Modelo <input id="set-model" type="text" /></label>
+          <label>Timeout (s) <input id="set-timeout" type="number" min="5" max="600" /></label>
+          <label>Reintentos <input id="set-retries" type="number" min="1" max="3" /></label>
+          <p id="ocr-status" class="muted span-2"></p>
+        </div>
+        <footer class="dialog-footer">
+          <button id="settings-save" type="button">Guardar ajustes</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <script src="./main.js"></script>
+  </body>
+</html>

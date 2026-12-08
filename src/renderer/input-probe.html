@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'" />
+    <title>Sonda de entrada de Aether Ink</title>
+  </head>
+  <body>
+    <h1>Sonda de entrada</h1>
+    <p id="runtime"></p>
+    <p>Acerca el lápiz, toca el área en blanco, arrastra y pulsa el botón de prueba.</p>
+    <button id="sample" type="button">Pulsar con la punta</button>
+    <button id="clear" type="button">Reiniciar registro (R)</button>
+    <p>Pulsaciones: <output id="clicks">0</output></p>
+    <pre id="events"></pre>
+    <script src="./input-probe.js"></script>
+  </body>
+</html>

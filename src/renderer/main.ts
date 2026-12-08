@@ -1,0 +1,595 @@
+import type { AppSettings, DocumentSummary, OpenDocument, SaveStatus } from '../shared/api';
+import type { ConversionDraft, ConversionScope } from '../core/recognition';
+import { DEFAULT_CORNELL_PROPORTIONS, type PageGuide, type PageGuideMode } from '../core/page-guide';
+import { ToolManager } from '../core/tool-manager';
+import { Editor } from './editor';
+import { convertToMarkdown } from './conversion';
+import { bindFloatingToolbar } from './floating-toolbar';
+
+const el = <T extends HTMLElement = HTMLElement>(id: string): T => {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Falta el elemento #${id}`);
+  return node as T;
+};
+
+const surface = el('surface');
+const docList = el('doc-list');
+const docRow = el<HTMLTemplateElement>('doc-row');
+const appLayout = el('app');
+const sidebarToggle = el('sidebar-toggle');
+const titleLabel = el('doc-title');
+const saveState = el('save-state');
+const panButton = el('pan');
+const toolbarCurrentTool = el('toolbar-current-tool');
+const colorInput = el<HTMLInputElement>('color');
+const sizeInput = el<HTMLInputElement>('size');
+const sizeDot = el('size-dot');
+const zoomLevel = el('zoom-level');
+const guideSelect = el<HTMLSelectElement>('page-guide');
+const renameDialog = el<HTMLDialogElement>('rename-dialog');
+const renameName = el<HTMLInputElement>('rename-name');
+
+const ocrDialog = el<HTMLDialogElement>('ocr-dialog');
+const ocrPreview = el<HTMLTextAreaElement>('ocr-preview');
+const ocrProgress = el('ocr-progress');
+const ocrWarnings = el('ocr-warnings');
+const ocrMeta = el('ocr-meta');
+const ocrRun = el<HTMLButtonElement>('ocr-run');
+const ocrCancel = el<HTMLButtonElement>('ocr-cancel');
+const ocrExport = el<HTMLButtonElement>('ocr-export');
+
+const settingsDialog = el<HTMLDialogElement>('settings-dialog');
+const ocrStatus = el('ocr-status');
+
+const STATUS_LABEL: Record<SaveStatus, string> = {
+  saved: 'Guardado',
+  saving: 'Guardando…',
+  error: 'Error al guardar',
+  conflict: 'Conflicto: el archivo cambió fuera',
+  readonly: 'Solo lectura',
+  recovered: 'Recuperado de copia de seguridad',
+};
+
+let settings: AppSettings;
+let current: OpenDocument | null = null;
+let draft: ConversionDraft | null = null;
+let pendingSaves = 0;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let ocrAbort: AbortController | null = null;
+
+const tools = new ToolManager();
+
+const editor = new Editor(
+  surface,
+  {
+    onChange: () => scheduleSave(),
+    onToolChange: () => syncToolbar(),
+    onSelectionChange: () => {},
+    undo: () => editor.undo(),
+    redo: () => editor.redo(),
+    convertSelection: () => openOcr('selection'),
+  },
+  tools,
+);
+
+editor.engine.onScaleChange = (scale) => {
+  zoomLevel.textContent = `${Math.round(scale * 100)} %`;
+};
+
+function setStatus(status: SaveStatus | 'idle', detail?: string): void {
+  saveState.dataset.state = status;
+  const label = detail ?? (status === 'idle' ? '—' : STATUS_LABEL[status]);
+  saveState.title = saveState.textContent = label;
+}
+
+function scheduleSave(): void {
+  if (!current || current.readonly) return;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void commitSave();
+  }, 400);
+}
+
+async function commitSave(): Promise<void> {
+  const doc = current;
+  if (!doc || doc.readonly) return;
+  if (!doc.file) return;
+  pendingSaves++;
+  setStatus('saving');
+  try {
+    await window.aether.documents.save(doc.id, doc.token, JSON.stringify(editor.buildFile()));
+  } catch (error) {
+    setStatus('error', error instanceof Error ? error.message : String(error));
+  } finally {
+    pendingSaves--;
+  }
+}
+
+async function flush(): Promise<void> {
+  if (!current) return;
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    await commitSave();
+  }
+  await window.aether.documents.flush(current.id);
+}
+
+function syncToolbar(): void {
+  const tool = tools.activeTool;
+  const pan = editor.handActive;
+  let activeButton: HTMLElement = panButton;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
+    const pressed = !pan && button.dataset.tool === tool;
+    button.setAttribute('aria-pressed', String(pressed));
+    if (pressed) activeButton = button;
+  }
+  panButton.setAttribute('aria-pressed', String(pan));
+  toolbarCurrentTool.textContent = activeButton.getAttribute('aria-label');
+  colorInput.disabled = pan || (tool !== 'pen' && tool !== 'highlighter');
+  sizeInput.disabled = pan || tool === 'selection';
+  colorInput.value = tools.activeColor;
+  sizeInput.min = tool === 'pen' ? '0.5' : '2';
+  sizeInput.max = tool === 'pen' ? '64' : '128';
+  sizeInput.value = String(tools.activeSize);
+  sizeDot.style.setProperty('--dot-size', `${Math.max(2, Math.min(tools.activeSize, 14))}px`);
+}
+
+function toggleSidebar(): void {
+  const collapsed = appLayout.classList.toggle('sidebar-collapsed');
+  const label = collapsed ? 'Expandir biblioteca' : 'Contraer biblioteca';
+  sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+  sidebarToggle.setAttribute('aria-label', label);
+  sidebarToggle.title = `${label} (Ctrl+B)`;
+  sidebarToggle.focus();
+}
+
+function guideFor(mode: PageGuideMode): PageGuide {
+  return {
+    mode,
+    visible: true,
+    cornell: { ...DEFAULT_CORNELL_PROPORTIONS },
+  };
+}
+
+async function applyDocument(doc: OpenDocument): Promise<void> {
+  current = doc;
+  draft = null;
+  editor.selection.clearSelection();
+  editor.open(doc.file);
+  guideSelect.value = doc.file.pageGuide?.mode ?? 'free';
+  titleLabel.title = titleLabel.textContent = doc.name;
+  document.title = `${doc.name} — Aether Ink`;
+  if (doc.readonly && doc.recovery) {
+    const accepted = window.confirm(
+      `Se recuperó una copia de seguridad (${doc.recovery.strokeCount} trazos, ` +
+      `${new Date(doc.recovery.savedAt).toLocaleString()}).\n\n` +
+      '¿Usar esta copia y seguir editando el documento?',
+    );
+    if (accepted) {
+      await window.aether.documents.confirmRecovery(doc.id, doc.token);
+      doc = { ...doc, readonly: false, recovery: null };
+      current = doc;
+    }
+  }
+  surface.style.visibility = '';
+  surface.style.pointerEvents = doc.readonly ? 'none' : '';
+  if (doc.readonly) {
+    setStatus('readonly', doc.warnings[0] ?? 'Solo lectura: no se sobrescribirá el archivo.');
+  } else {
+    setStatus('saved');
+  }
+  void refreshList();
+}
+
+async function openDocument(id: string): Promise<void> {
+  await flush();
+  const doc = await window.aether.documents.open(id);
+  await applyDocument(doc);
+}
+
+async function refreshList(): Promise<void> {
+  const docs = await window.aether.documents.list();
+  docList.replaceChildren();
+  for (const doc of docs) {
+    docList.appendChild(listItem(doc));
+  }
+}
+
+function listItem(doc: DocumentSummary): HTMLLIElement {
+  const item = docRow.content.querySelector('li')!.cloneNode(true) as HTMLLIElement;
+  const open = item.querySelector<HTMLButtonElement>('.doc-open')!;
+  const more = item.querySelector<HTMLButtonElement>('.doc-more')!;
+  const menu = item.querySelector<HTMLElement>('.doc-menu')!;
+  const menuLabel = `Acciones de ${doc.name}`;
+  more.setAttribute('aria-label', menuLabel);
+  menu.setAttribute('aria-label', menuLabel);
+  more.popoverTargetElement = menu;
+  const anchor = `--document-${CSS.escape(doc.id)}`;
+  more.style.setProperty('anchor-name', anchor);
+  menu.style.setProperty('position-anchor', anchor);
+  item.addEventListener('contextmenu', (event) => {
+    if (menu.contains(event.target as Node)) return;
+    event.preventDefault();
+    if (!menu.matches(':popover-open')) {
+      more.focus();
+      more.click();
+    }
+  });
+
+  if (current?.id === doc.id) {
+    item.classList.add('selected');
+    open.setAttribute('aria-current', 'true');
+  }
+  open.querySelector('span')!.textContent = doc.name;
+  open.title = doc.name;
+  open.addEventListener('click', () => {
+    void openDocument(doc.id).catch((error) => setStatus('error', String(error)));
+  });
+
+  menu.querySelector('[data-action="rename"]')!.addEventListener('click', () => {
+    menu.hidePopover();
+    renameName.value = doc.name;
+    renameDialog.returnValue = '';
+    renameDialog.addEventListener('close', () => {
+      if (renameDialog.returnValue !== 'rename') return;
+      const name = renameName.value.trim();
+      if (!name || name === doc.name) return;
+      void (async () => {
+        if (current?.id === doc.id) await flush();
+        await window.aether.documents.rename(doc.id, name);
+        if (current?.id === doc.id) {
+          const reopened = await window.aether.documents.open(doc.id);
+          await applyDocument(reopened);
+        } else {
+          await refreshList();
+        }
+      })().catch((error) => setStatus('error', String(error)));
+    }, { once: true });
+    renameDialog.showModal();
+    renameName.select();
+  });
+
+  menu.querySelector('[data-action="reveal"]')!.addEventListener('click', () => {
+    menu.hidePopover();
+    void window.aether.documents.reveal(doc.id).catch((error) => setStatus('error', String(error)));
+  });
+
+  menu.querySelector('[data-action="trash"]')!.addEventListener('click', () => {
+    menu.hidePopover();
+    if (!window.confirm(`¿Mover "${doc.name}" a la papelera?`)) return;
+    void (async () => {
+      await window.aether.documents.moveToTrash(doc.id);
+      if (current?.id === doc.id) {
+        current = null;
+        const next = (await window.aether.documents.list())[0];
+        if (next) await openDocument(next.id);
+        else {
+          titleLabel.title = titleLabel.textContent = 'Sin documento';
+          document.title = 'Aether Ink';
+          surface.style.visibility = 'hidden';
+          setStatus('idle');
+        }
+      }
+      await refreshList();
+    })().catch((error) => setStatus('error', String(error)));
+  });
+
+  return item;
+}
+
+function openOcr(scope?: ConversionScope): void {
+  if (!current) return;
+  if (current.readonly) {
+    setStatus('readonly', 'El documento es de solo lectura; no se puede convertir.');
+    return;
+  }
+  const chosen: ConversionScope = scope ?? (editor.hasSelection() ? 'selection' : 'full');
+  for (const radio of ocrDialog.querySelectorAll<HTMLInputElement>('input[name="scope"]')) {
+    radio.checked = radio.value === chosen;
+  }
+  ocrPreview.value = '';
+  ocrWarnings.hidden = true;
+  ocrWarnings.textContent = '';
+  ocrMeta.textContent = '';
+  ocrExport.disabled = true;
+  ocrProgress.textContent = 'Listo. El texto se puede editar antes de exportar.';
+  draft = null;
+  ocrDialog.showModal();
+}
+
+function selectedScope(): ConversionScope {
+  const checked = ocrDialog.querySelector<HTMLInputElement>('input[name="scope"]:checked');
+  return checked?.value === 'selection' ? 'selection' : 'full';
+}
+
+async function runOcr(): Promise<void> {
+  if (!current || ocrAbort) return;
+  if (selectedScope() === 'selection' && !editor.hasSelection()) {
+    ocrProgress.textContent = 'No hay trazos seleccionados.';
+    return;
+  }
+  const doc = current;
+  const controller = new AbortController();
+  ocrAbort = controller;
+  ocrRun.disabled = true;
+  ocrCancel.hidden = false;
+  ocrExport.disabled = true;
+  ocrWarnings.hidden = true;
+  ocrMeta.textContent = '';
+  ocrProgress.textContent = 'Preparando la imagen…';
+  try {
+    const result = await convertToMarkdown(
+      { documentId: doc.id, documentName: doc.name, editor, scope: selectedScope() },
+      controller.signal,
+      (message) => { ocrProgress.textContent = message; },
+    );
+    draft = result;
+    ocrPreview.value = result.markdown;
+    const warnings = result.diagnostics.warnings;
+    if (warnings.length > 0) {
+      ocrWarnings.textContent = warnings.join('\n');
+      ocrWarnings.hidden = false;
+    }
+    ocrMeta.textContent =
+      `${result.format === 'cornell' ? 'Cornell' : 'Markdown'} · ${result.diagnostics.strokeCount} trazos · ` +
+      `${result.regions.length} región(es) · ${(result.diagnostics.durationMs / 1000).toFixed(1)} s`;
+    ocrProgress.textContent = 'Reconocimiento terminado. Revisa y edita el texto.';
+    ocrExport.disabled = false;
+  } catch (error) {
+    const aborted = error instanceof DOMException && error.name === 'AbortError';
+    ocrProgress.textContent = aborted
+      ? 'Reconocimiento cancelado.'
+      : `Error: ${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    ocrAbort = null;
+    ocrRun.disabled = false;
+    ocrCancel.hidden = true;
+  }
+}
+
+async function exportDraft(): Promise<void> {
+  if (!current || !draft) return;
+  const markdown = ocrPreview.value.trim();
+  if (!markdown) {
+    ocrProgress.textContent = 'El Markdown está vacío; no se exportó nada.';
+    return;
+  }
+  try {
+    const folder = await window.aether.export.pickFolder();
+    if (!folder) return;
+    const result = await window.aether.export.markdown({
+      documentName: current.name,
+      markdown,
+      assetFolder: draft.destination.assetFolder,
+      assets: draft.assets.map((asset) => ({
+        fileName: asset.fileName,
+        mimeType: 'image/svg+xml' as const,
+        data: typeof asset.data === 'string' ? asset.data : '',
+      })),
+      folder,
+    });
+    if (result) {
+      ocrMeta.textContent = `Exportado: ${result.notePath}`;
+      ocrProgress.textContent = 'Nota exportada. Los recursos SVG quedaron junto a ella.';
+    }
+  } catch (error) {
+    ocrProgress.textContent = `Error al exportar: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+function fillSettings(): void {
+  el<HTMLInputElement>('set-url').value = settings.ollamaBaseUrl;
+  el<HTMLInputElement>('set-model').value = settings.ollamaModel;
+  el<HTMLInputElement>('set-timeout').value = String(settings.ollamaTimeoutSeconds);
+  el<HTMLInputElement>('set-retries').value = String(settings.ollamaMaxRetries);
+}
+
+async function checkOcr(): Promise<void> {
+  ocrStatus.textContent = 'Comprobando Ollama…';
+  try {
+    const status = await window.aether.ocr.status();
+    ocrStatus.textContent = status.available
+      ? `Ollama disponible. Modelo: ${status.model}.`
+      : `OCR no disponible: ${status.error ?? 'modelo ausente'}`;
+  } catch (error) {
+    ocrStatus.textContent = `No se pudo comprobar Ollama: ${String(error)}`;
+  }
+}
+
+function bindUi(): void {
+  bindFloatingToolbar(el('drawing-area'), el('writing-toolbar'), el('view-toolbar'), surface);
+  sidebarToggle.addEventListener('click', toggleSidebar);
+  panButton.addEventListener('click', () => {
+    editor.setPanMode(!editor.panMode);
+  });
+
+  el('new-doc').addEventListener('click', () => {
+    void (async () => {
+      const summary = await window.aether.documents.create('Pizarra');
+      await refreshList();
+      await openDocument(summary.id);
+    })().catch((error) => setStatus('error', String(error)));
+  });
+
+  el('import-doc').addEventListener('click', () => {
+    void (async () => {
+      const summary = await window.aether.documents.import();
+      if (!summary) return;
+      await refreshList();
+      await openDocument(summary.id);
+    })().catch((error) => setStatus('error', String(error)));
+  });
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
+    button.addEventListener('click', () => {
+      const tool = button.dataset.tool as 'selection' | 'pen' | 'highlighter' | 'eraser';
+      editor.setTool(tool);
+    });
+  }
+
+  colorInput.addEventListener('change', () => {
+    tools.setColor(colorInput.value);
+    void window.aether.settings.update({ penColor: tools.penColor, highlighterColor: tools.highlighterColor });
+  });
+  sizeInput.addEventListener('change', () => {
+    const value = Number(sizeInput.value);
+    if (Number.isFinite(value) && value >= Number(sizeInput.min) && value <= Number(sizeInput.max)) {
+      tools.setSize(value);
+      const patch = tools.activeTool === 'pen'
+        ? { penSize: value }
+        : tools.activeTool === 'highlighter'
+          ? { highlighterSize: value }
+          : { eraserSize: value };
+      void window.aether.settings.update(patch);
+    }
+    syncToolbar();
+  });
+
+  el('undo').addEventListener('click', () => editor.undo());
+  el('redo').addEventListener('click', () => editor.redo());
+  el('zoom-in').addEventListener('click', () => editor.zoomIn());
+  el('zoom-out').addEventListener('click', () => editor.zoomOut());
+  el('zoom-reset').addEventListener('click', () => editor.resetView());
+
+  guideSelect.addEventListener('change', () => {
+    if (!current) return;
+    editor.setPageGuide(guideFor(guideSelect.value as PageGuideMode));
+  });
+
+  el('clear').addEventListener('click', () => {
+    if (!current) return;
+    if (!window.confirm('¿Borrar todos los trazos de esta pizarra?')) return;
+    editor.clearAll();
+  });
+
+  el('ocr').addEventListener('click', () => openOcr());
+
+  el('export').addEventListener('click', () => {
+    if (draft) {
+      void exportDraft();
+      return;
+    }
+    openOcr();
+  });
+
+  el('settings').addEventListener('click', () => {
+    fillSettings();
+    settingsDialog.showModal();
+    void checkOcr();
+  });
+
+  el('settings-save').addEventListener('click', () => {
+    void (async () => {
+      settings = await window.aether.settings.update({
+        ollamaBaseUrl: el<HTMLInputElement>('set-url').value.trim(),
+        ollamaModel: el<HTMLInputElement>('set-model').value.trim(),
+        ollamaTimeoutSeconds: Number(el<HTMLInputElement>('set-timeout').value),
+        ollamaMaxRetries: Number(el<HTMLInputElement>('set-retries').value),
+      });
+      fillSettings();
+      await checkOcr();
+    })().catch((error) => { ocrStatus.textContent = `Error: ${String(error)}`; });
+  });
+
+  ocrDialog.addEventListener('close', () => ocrAbort?.abort());
+  ocrRun.addEventListener('click', () => { void runOcr(); });
+  ocrCancel.addEventListener('click', () => ocrAbort?.abort());
+  ocrExport.addEventListener('click', () => { void exportDraft(); });
+
+  document.addEventListener('keydown', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (event.defaultPrevented || document.querySelector('dialog[open]') ||
+        target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.key.toLowerCase() === 'b') {
+      event.preventDefault();
+      if (!event.repeat) toggleSidebar();
+      return;
+    }
+    if (mod && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      void flush();
+      return;
+    }
+    if (mod && event.key.toLowerCase() === 'n') {
+      event.preventDefault();
+      el('new-doc').click();
+      return;
+    }
+    if (mod && event.shiftKey && event.key.toLowerCase() === 'o') {
+      event.preventDefault();
+      openOcr();
+      return;
+    }
+    if (mod && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) editor.redo();
+      else editor.undo();
+      return;
+    }
+    if (mod && event.key.toLowerCase() === 'y') {
+      event.preventDefault();
+      editor.redo();
+      return;
+    }
+    if (!mod && !event.altKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      const mapped = { v: 'selection', 1: 'pen', 2: 'eraser', 3: 'highlighter' } as const;
+      const tool = mapped[key as keyof typeof mapped];
+      if (tool) {
+        event.preventDefault();
+        editor.setTool(tool);
+        surface.focus({ preventScroll: true });
+      }
+    }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    void flush();
+  });
+
+  window.aether.documents.onSaveState((event) => {
+    if (!current || event.id !== current.id) return;
+    if (event.error && (event.status === 'error' || event.status === 'conflict')) {
+      setStatus(event.status, event.error);
+      return;
+    }
+    setStatus(event.status);
+  });
+
+  window.aether.documents.onExternalChange((payload) => {
+    if (!current || payload.id !== current.id) return;
+    if (pendingSaves > 0) return;
+    editor.reload(payload.file);
+  });
+}
+
+async function boot(): Promise<void> {
+  settings = await window.aether.settings.get();
+  tools.setDefaults({
+    activeTool: 'pen',
+    penColor: settings.penColor,
+    penSize: settings.penSize,
+    highlighterColor: settings.highlighterColor,
+    highlighterSize: settings.highlighterSize,
+    eraserSize: settings.eraserSize,
+  });
+  syncToolbar();
+  bindUi();
+
+  let docs = await window.aether.documents.list();
+  if (docs.length === 0) {
+    await window.aether.documents.create('Pizarra');
+    docs = await window.aether.documents.list();
+  }
+  const preferred = docs.find((doc) => doc.id === settings.lastDocumentId) ?? docs[0];
+  if (preferred) await openDocument(preferred.id);
+  await refreshList();
+}
+
+void boot().catch((error) => {
+  setStatus('error', error instanceof Error ? error.message : String(error));
+  console.error('[aether-ink] fallo al iniciar', error);
+});
