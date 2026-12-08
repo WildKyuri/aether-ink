@@ -266,3 +266,9 @@ AETHER_USER_DATA="$(mktemp -d /tmp/opencode/aether-43.XXXXXX)" \
   AETHER_INPUT_DEBUG=1 \
   /usr/lib/electron43/electron /mnt/LinuxData/Dev/aether-ink --ozone-platform=wayland
 ```
+
+El primer arranque interactivo con Electron 43 apareció en `hyprctl` como
+Wayland nativo y terminó con la pizarra temporal vacía, sin confirmación de
+la prueba física. Chromium registró un aviso de incompatibilidad de Vulkan
+con Wayland también durante el humo que sí abrió, dibujó y guardó; ese aviso
+no explica por sí solo el fallo de entrada.
