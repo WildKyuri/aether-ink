@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Dominio | `src/core/` | Geometría, trazos, selección, formato de archivo, segmentación y ensamblado de Markdown. Sin Electron ni red. |
 | Motor | `src/core/drawing-engine.ts`, `stroke-manager.ts` | Dos canvas (estático/activo), `perfect-freehand`, transformación de vista, DPR, guías de página. |
-| Entrada | `src/renderer/editor.ts` | Captura de puntero/presión, borrador por segmento, paneo, zoom, pinza, undo/redo. |
+| Entrada | `src/renderer/editor.ts`, `src/core/pointer-samples.ts` | Captura de puntero/presión, dueño del trazo, borrador por segmento, paneo, zoom, pinza, undo/redo. |
 | Main | `src/main/` | Ventana, biblioteca, cola de escritura, recuperación, conflictos, ajustes, HTTP de Ollama, exportación. |
 | Preload | `src/preload/index.ts` | `contextBridge` con un contrato tipado; nada de `ipcRenderer` en el renderer. |
 | Renderer | `src/renderer/` | UI (barra, panel, modales), pegamento entre editor y API. |
@@ -18,16 +18,26 @@ no tiene `require`, `fs` ni `fetch` habilitado por CSP (`connect-src 'none'`).
 
 ## Flujo de dibujo
 
-1. `Editor` recibe `pointerdown/move/up` en captura a nivel de documento.
-2. Cada muestra se convierte con `screenToDrawing` y se añade al trazo activo;
-   con alta fidelidad se usan los eventos coalescidos de Chrome para no perder
-   geometría pequeña (números y símbolos).
-3. El canvas activo dibuja el trazo en curso; el estático conserva lo ya
+1. `Editor` recibe `pointerdown/move/up/cancel` en captura a nivel de documento.
+2. La superficie decide si el evento es suyo: por `target`, o por coordenadas
+   cuando Chromium envía el evento a la raíz de la ventana (pasa con algunas
+   rutas de tableta). `touch` navega; `pen`, `mouse` y tipos vacíos dibujan.
+3. Al empezar trazo, la superficie captura el puntero y recuerda su `pointerId`:
+   solo ese puntero lo extiende y lo cierra, y una captura perdida lo cierra.
+   Solo el botón primario inicia trazo.
+4. Cada muestra se convierte con `screenToDrawing` y se añade al trazo activo;
+   `src/core/pointer-samples.ts` decide las muestras: eventos coalescidos cuando
+   existen (con respaldo si vienen vacíos o lanzan), presión real o `0.5`, y
+   descarte de muestras de lápiz sin contacto.
+5. El canvas activo dibuja el trazo en curso; el estático conserva lo ya
    confirmado. `Space` y la rueda se resuelven antes que la herramienta.
-4. Al soltar, `endStroke` decide `hasPressure` y `perfect-freehand` simula
+6. Al soltar, `endStroke` decide `hasPressure` y `perfect-freehand` simula
    presión solo cuando el dispositivo no la da.
-5. `Editor.buildFile()` serializa trazos, guía y límites; el renderer lo envía
+7. `Editor.buildFile()` serializa trazos, guía y límites; el renderer lo envía
    a main con un debounce de 400 ms.
+
+`AETHER_INPUT_DEBUG=1` (o `Ctrl+Shift+D`) añade un panel con los eventos y los
+motivos de descarte; ver [INPUT-PEN.md](INPUT-PEN.md).
 
 ## Persistencia
 
@@ -92,7 +102,11 @@ subárbol `recognition/` (snapshot, segmentación, ensambladores, Cornell),
 `src/main/index.ts`, `library.ts`, `fs-repository.ts`, `fs-recovery-store.ts`,
 `settings-service.ts`, `ocr-service.ts`, `export-service.ts`, `names.ts`;
 `src/preload/index.ts`; `src/renderer/editor.ts`, `main.ts`, `conversion.ts`,
-HTML y CSS; `src/ocr/*`; `scripts/build.mjs`; pruebas.
+`input-diagnostics.ts`, HTML y CSS; `src/ocr/*`; `src/core/pointer-samples.ts`;
+`scripts/build.mjs`, `scripts/launch.mjs`; pruebas.
+
+`scripts/launch.mjs` decide el backend Ozone antes de que Chromium arranque
+(`--ozone-platform` se lee antes de que exista el `app` de JavaScript).
 
 ## Futuro (no implementado)
 

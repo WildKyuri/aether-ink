@@ -17,13 +17,29 @@ import { OcrService } from './ocr-service';
 import { SettingsService } from './settings-service';
 
 const SMOKE = process.env.AETHER_SMOKE === '1';
+const INPUT_DEBUG = process.env.AETHER_INPUT_DEBUG === '1';
 if (process.env.AETHER_USER_DATA) app.setPath('userData', process.env.AETHER_USER_DATA);
 // Two instances sharing a library would fight over the same files. Smoke runs skip the lock
 // so a dev window can stay open while the automated check uses its own data directory.
 const singleInstance = SMOKE || app.requestSingleInstanceLock();
 if (!singleInstance) app.quit();
-// Wayland native by default, X11 still works; Windows ignores the switch.
-app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+
+/**
+ * Which Ozone backend the window is running on.
+ *
+ * `scripts/launch.mjs` decides it before Chromium initialises (`--ozone-platform` is read before
+ * this JavaScript runs, so appending the switch here would be too late). The pen justifies the
+ * default: Chromium's Wayland backend never binds `zwp_tablet_manager_v2`, so a graphics tablet
+ * that only the compositor reports as a tablet tool never reaches the page, while the mouse
+ * keeps working. XWayland exposes it as an XInput2 stylus. See docs/INPUT-PEN.md.
+ */
+function describeOzone(): string {
+  const platform = app.commandLine.getSwitchValue('ozone-platform');
+  const hint = app.commandLine.getSwitchValue('ozone-platform-hint');
+  if (platform) return `ozone-platform=${platform}`;
+  return hint ? `ozone-platform-hint=${hint}` : 'auto';
+}
+const ozoneBackend = describeOzone();
 
 let win: BrowserWindow | null = null;
 let library: Library;
@@ -146,7 +162,9 @@ async function createWindow(): Promise<BrowserWindow> {
     },
   });
   win = window;
-  if (SMOKE) window.webContents.on('console-message', (_e, level, message) => console.log('RENDERER', level, message));
+  if (SMOKE || INPUT_DEBUG) {
+    window.webContents.on('console-message', (_e, level, message) => console.log('RENDERER', level, message));
+  }
   window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -161,7 +179,10 @@ async function createWindow(): Promise<BrowserWindow> {
       event.preventDefault();
     }
   });
-  await window.loadFile(join(__dirname, '../renderer/index.html'));
+  await window.loadFile(
+    join(__dirname, '../renderer/index.html'),
+    INPUT_DEBUG ? { query: { inputDebug: '1' } } : undefined,
+  );
   return window;
 }
 
@@ -321,6 +342,17 @@ function recovery(): FsRecoveryStore {
 let recoveryStore: FsRecoveryStore;
 
 async function bootstrap(): Promise<void> {
+  console.log('[aether-ink] entorno', JSON.stringify({
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    platform: process.platform,
+    session: process.env.XDG_SESSION_TYPE ?? null,
+    wayland: process.env.WAYLAND_DISPLAY ?? null,
+    display: process.env.DISPLAY ?? null,
+    ozone: ozoneBackend,
+    inputDebug: INPUT_DEBUG,
+    argv: process.argv.slice(1),
+  }));
   const root = app.getPath('userData');
   const libraryRoot = join(root, 'library');
   library = new Library(join(libraryRoot, 'drawings'), join(libraryRoot, 'trash'), join(libraryRoot, 'index.json'));
@@ -399,6 +431,21 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     fire('pointerdown', 120, 120);
     for (let i = 1; i <= 6; i++) fire('pointermove', 120 + i * 12, 120 + i * 8);
     fire('pointerup', 192, 168);
+
+    // A pen whose events are routed to the window root instead of the canvas must still draw
+    // (Chromium does this for some tablet paths), and a barrel-button press must not.
+    const surface = document.getElementById('surface');
+    const surfaceRect = surface.getBoundingClientRect();
+    const rootFire = (type, x, y, button = 0) => document.body.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerId: 9, pointerType: 'pen', isPrimary: true,
+      pressure: 0.42, clientX: surfaceRect.left + x, clientY: surfaceRect.top + y,
+      button, buttons: type === 'pointerup' ? 0 : 1,
+    }));
+    rootFire('pointerdown', 60, 60);
+    rootFire('pointermove', 90, 70);
+    rootFire('pointerup', 120, 80);
+    rootFire('pointerdown', 60, 200, 2);
+    rootFire('pointerup', 60, 200, 2);
     await sleep(900);
     await api.documents.flush(target.id);
     const reopened = await api.documents.open(target.id);
@@ -435,7 +482,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     }
 
     return {
-      ok: reopened.file.strokes.length > 0 && otherOpen.file.strokes.length === 0,
+      ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0,
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,
       canvas: !!document.querySelector('.aether-canvas-static'),

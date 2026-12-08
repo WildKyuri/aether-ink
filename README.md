@@ -11,7 +11,10 @@ Node) y solo habla por un puente IPC tipado.
 ## Requisitos
 
 - Node 22 o superior, npm.
-- Linux con X11 o Wayland (probado con Wayland y `DISPLAY=:1`).
+- Linux con X11 o Wayland (probado con Hyprland y `DISPLAY=:1`). En Wayland el
+  lápiz necesita XWayland: Chromium no se suscribe a `zwp_tablet_manager_v2` en
+  su backend Wayland y las tabletas nunca llegan a la página. El lanzador lo
+  resuelve; ver [docs/INPUT-PEN.md](docs/INPUT-PEN.md).
 - Ollama local en `http://127.0.0.1:11434` con el modelo `glm-ocr:q8_0`:
 
 ```bash
@@ -32,11 +35,22 @@ npm test           # pruebas con Vitest
 npm run check      # typecheck + tests + build
 ```
 
+Variantes de arranque (`scripts/launch.mjs` decide el backend antes de que Chromium inicie):
+
+```bash
+npm run dev          # en sesión Wayland arranca con XWayland (el lápiz lo necesita)
+npm run dev:x11      # fuerza XWayland (AETHER_OZONE_PLATFORM=x11)
+npm run dev:wayland  # fuerza Wayland nativo (AETHER_OZONE_PLATFORM=wayland)
+npm run debug:input  # panel de diagnóstico de entrada (AETHER_INPUT_DEBUG=1)
+```
+
 `npm run smoke` abre Electron con un directorio de datos temporal, dibuja con
-eventos de puntero sintéticos, comprueba autoguardado, reapertura, separación
-entre documentos, OCR real y exportación. `npm run smoke:reopen` repite la
-reapertura en un proceso nuevo sobre los mismos datos. Ambos terminan con
-código 0 o 1. En este equipo hace falta `--no-sandbox`; los scripts ya lo pasan.
+eventos de puntero sintéticos —incluido un trazo de lápiz enrutado a la raíz de
+la ventana y un botón de barril que no debe dibujar—, comprueba autoguardado,
+reapertura, separación entre documentos, OCR real y exportación.
+`npm run smoke:reopen` repite la reapertura en un proceso nuevo sobre los mismos
+datos. Ambos terminan con código 0 o 1. En este equipo hace falta `--no-sandbox`;
+los scripts ya lo pasan.
 
 > Nota: `/mnt/Files` está en NTFS y no admite enlaces simbólicos, así que el
 > repo usa un `.npmrc` con `bin-links=false`. Por eso los scripts invocan
@@ -88,6 +102,8 @@ src/shared/    contrato IPC compartido
 ## Documentación
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): capas, persistencia y flujos.
+- [docs/INPUT-PEN.md](docs/INPUT-PEN.md): diagnóstico de la tableta, correcciones
+  de entrada, modo de diagnóstico y decisión Wayland/XWayland.
 - [docs/TESTING.md](docs/TESTING.md): lo comprobado y lo que queda por probar a
   mano.
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): atribuciones y licencias.
@@ -100,6 +116,8 @@ src/shared/    contrato IPC compartido
   existentes.
 - Cornell se reconoce por geometría de la plantilla; sin plantilla cae a
   Markdown plano.
+- En Wayland nativo el lápiz no llega (limitación de Chromium 130, no del
+  motor); el lanzador usa XWayland salvo que se pida lo contrario.
 - La cola, la recuperación y los conflictos están probados con dobles en
   pruebas; las pruebas manuales de uso real siguen pendientes (ver
   `docs/TESTING.md`).

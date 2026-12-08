@@ -88,6 +88,11 @@ export class DrawingEngine {
     return this.pageGuide ? clonePageGuide(this.pageGuide) : undefined;
   }
 
+  /** True while addPoint() extends a stroke; false means the point would be dropped. */
+  get strokeInProgress(): boolean {
+    return this.isDrawing;
+  }
+
   beginStroke(pointerType: string): void {
     this.isDrawing = true;
     this.activePointerType = pointerType;
