@@ -24,8 +24,12 @@ export function normalizedBounds(
   };
 }
 
-export function strokeBounds(stroke: Stroke): Bounds | null {
-  if (stroke.points.length === 0) return null;
+// Published point arrays are replaced, never edited. Metadata-only edits share the cache.
+const pointBounds = new WeakMap<Stroke['points'], Bounds | null>();
+
+export function strokePointBounds(stroke: Stroke): Bounds | null {
+  const cached = pointBounds.get(stroke.points);
+  if (cached !== undefined) return cached;
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -37,17 +41,26 @@ export function strokeBounds(stroke: Stroke): Bounds | null {
     maxX = Math.max(maxX, point[0]);
     maxY = Math.max(maxY, point[1]);
   }
-  if (!Number.isFinite(minX)) return null;
+  const bounds = Number.isFinite(minX)
+    ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+    : null;
+  pointBounds.set(stroke.points, bounds);
+  return bounds;
+}
+
+export function strokeBounds(stroke: Stroke): Bounds | null {
+  const bounds = strokePointBounds(stroke);
+  if (!bounds) return null;
   const padding = Math.max(0, Number.isFinite(stroke.size) ? stroke.size / 2 : 0);
   return {
-    x: minX - padding,
-    y: minY - padding,
-    width: maxX - minX + padding * 2,
-    height: maxY - minY + padding * 2,
+    x: bounds.x - padding,
+    y: bounds.y - padding,
+    width: bounds.width + padding * 2,
+    height: bounds.height + padding * 2,
   };
 }
 
-function intersects(a: Bounds, b: Bounds): boolean {
+export function intersects(a: Bounds, b: Bounds): boolean {
   return a.x <= b.x + b.width &&
     a.x + a.width >= b.x &&
     a.y <= b.y + b.height &&

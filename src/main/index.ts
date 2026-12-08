@@ -201,16 +201,15 @@ function registerIpc(): void {
     return openDocument(id);
   });
 
-  ipcMain.handle('documents:save', async (event, id: unknown, token: unknown, raw: unknown): Promise<SaveResult> => {
+  ipcMain.handle('documents:save', async (event, id: unknown, token: unknown, json: unknown): Promise<SaveResult> => {
     guard(event);
     if (!session || session.id !== id || session.token !== token) {
       throw new Error('La sesión del documento cambió; el guardado fue rechazado.');
     }
-    if (!raw || typeof raw !== 'object') throw new Error('Contenido inválido.');
-    const json = JSON.stringify(raw);
+    if (typeof json !== 'string') throw new Error('Contenido inválido.');
     if (json.length > 64_000_000) throw new Error('El documento excede el tamaño permitido.');
     const parsed = deserialize(json);
-    if (parsed.readonly) throw new Error('El documento no se puede guardar: estructura inválida.');
+    if (parsed.readonly || parsed.empty) throw new Error('El documento no se puede guardar: estructura inválida.');
     saveStatus('saving', session.id);
     session.handle.commit(parsed.file);
     return { status: 'queued' };
@@ -547,15 +546,59 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const handHeld = surface.classList.contains('pan-mode') && pan.getAttribute('aria-pressed') === 'true';
     surface.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }));
     const handRestored = !surface.classList.contains('pan-mode') && penButton.getAttribute('aria-pressed') === 'true';
+    // Compare the inks without involving Chromium's rasterization of distant guide text/lines.
+    const deviceScale = ink.width / surface.clientWidth;
+    const cropX = Math.floor(85 * deviceScale), cropY = Math.floor(80 * deviceScale);
+    const comparisonCanvas = document.createElement('canvas');
+    comparisonCanvas.width = Math.ceil(200 * deviceScale);
+    comparisonCanvas.height = Math.ceil(145 * deviceScale);
+    const comparisonCtx = comparisonCanvas.getContext('2d', { willReadFrequently: true });
+    const frameImage = async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const { width, height } = comparisonCanvas;
+      comparisonCtx.clearRect(0, 0, width, height);
+      comparisonCtx.drawImage(ink, cropX, cropY, width, height, 0, 0, width, height);
+      return comparisonCtx.getImageData(0, 0, width, height).data;
+    };
+    const samePixels = (a, b) => a.every((value, index) => value === b[index]);
+    const beforeMarker = await frameImage();
+    document.querySelector('[data-tool="highlighter"]').click();
+    fire('pointerdown', 140, 150);
+    for (let x = 155; x <= 230; x += 15) fire('pointermove', x, 150);
+    fire('pointerup', 230, 150);
+    const withMarker = await frameImage();
+    document.querySelector('[data-tool="eraser"]').click();
+    // A fast lift with no intermediate move still erases across the whole sweep.
+    fire('pointerdown', 182, 105);
+    fire('pointerup', 182, 210);
+    const erasedRegion = await frameImage();
+    const undo = document.getElementById('undo');
+    const redo = document.getElementById('redo');
+    undo.click();
+    const originalRestored = samePixels(await frameImage(), withMarker);
+    redo.click();
+    const fullRepaintMatches = samePixels(await frameImage(), erasedRegion);
+    undo.click();
+    undo.click();
+    const damageOk = !samePixels(withMarker, beforeMarker) && !samePixels(erasedRegion, withMarker) &&
+      originalRestored && fullRepaintMatches && samePixels(await frameImage(), beforeMarker);
+    fire('pointerdown', 182, 105);
+    fire('pointermove', 182, 210);
+    const previewErasesInk = !samePixels(await frameImage(), beforeMarker);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+    await api.documents.flush(target.id);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const escapeRestoredInk = samePixels(await frameImage(), beforeMarker);
     const toolbarOk = centered && cancelOk && dragOk && collapsed && gapOk && buttonHit;
     const uiOk = sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved &&
-      penActive && penFocusOk && handHeld && handRestored && toolbarOk;
+      penActive && penFocusOk && handHeld && handRestored && toolbarOk && damageOk;
     await sleep(900);
     await api.documents.flush(target.id);
     const reopened = await api.documents.open(target.id);
     const pen = reopened.file.strokes[1];
     const penOk = pen?.hasPressure && pen.points.length === 2 &&
       pen.points.every((point) => Math.abs(point[2] - 0.42) < 0.001);
+    const previewNotSaved = previewErasesInk && escapeRestoredInk && reopened.file.strokes[0]?.points.length === 7;
 
     const other = await api.documents.create('Humo vacío');
     const otherOpen = await api.documents.open(other.id);
@@ -589,11 +632,14 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     }
 
     return {
-      ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0 && !!penOk && debugOk && uiOk,
+      ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0 &&
+        !!penOk && debugOk && uiOk && previewNotSaved,
       penOk,
       debugOk,
       ui: { sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
       interaction: { penFocusOk, handHeld, handRestored },
+      rendering: { damageOk, originalRestored, fullRepaintMatches },
+      persistence: { previewNotSaved },
       toolbar: { centered, cancelOk, dragOk, collapsed, gapOk, buttonHit },
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,
@@ -633,6 +679,8 @@ async function runReopenSmoke(window: BrowserWindow): Promise<void> {
       canvas = canvas || !!document.querySelector('.aether-canvas-static');
     }
     await document.fonts.ready;
+    // Let the restored window size reach the toolbar's ResizeObserver before checking placement.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const area = document.getElementById('drawing-area');
     const writing = document.getElementById('writing-toolbar').getBoundingClientRect();
     const view = document.getElementById('view-toolbar').getBoundingClientRect();

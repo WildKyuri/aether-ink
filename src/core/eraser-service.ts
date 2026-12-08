@@ -1,6 +1,6 @@
 import type { Point, Stroke } from './entities';
 import { distToSegment, segmentDistance } from './geometry';
-import { StrokeManager } from './stroke-manager';
+import type { StrokeManager } from './stroke-manager';
 
 export function findStrokesAtPoint(
   strokes: Stroke[],
@@ -49,8 +49,7 @@ export interface EraseResult {
  * Rubber-eraser pass along the segment the pointer travelled since the previous move.
  * Unlike `eraseAtPoint`, which deletes whole strokes, this removes only the part of each
  * stroke under the eraser and keeps the rest, splitting a stroke into fragments when the
- * rubber cuts through its middle. Untouched strokes are returned by reference, so a drag
- * that hits nothing costs one distance test per stroke and no allocation.
+ * rubber cuts through its middle. Untouched strokes are returned by reference.
  */
 export function eraseStrokesAlongSegment(
   strokes: Stroke[],
@@ -60,31 +59,61 @@ export function eraseStrokesAlongSegment(
   y1: number,
   eraserSize: number,
 ): EraseResult {
+  const replacements = erasedFragments(strokes, x0, y0, x1, y1, eraserSize);
+  return replacements.size > 0
+    ? { strokes: strokes.flatMap(stroke => replacements.get(stroke) ?? [stroke]), changed: true }
+    : { strokes, changed: false };
+}
+
+export function eraseSweep(
+  manager: StrokeManager, x0: number, y0: number, x1: number, y1: number, eraserSize: number,
+): Map<Stroke, Stroke[]> {
   const r = Math.max(eraserSize, 1);
-  const out: Stroke[] = [];
-  let changed = false;
+  const bounds = {
+    x: Math.min(x0, x1) - r, y: Math.min(y0, y1) - r,
+    width: Math.abs(x0 - x1) + 2 * r, height: Math.abs(y0 - y1) + 2 * r,
+  };
+  const replacements = erasedFragments(manager.candidates(bounds), x0, y0, x1, y1, r);
+  manager.applyErase(replacements);
+  return replacements;
+}
+
+function erasedFragments(
+  strokes: Iterable<Stroke>, x0: number, y0: number, x1: number, y1: number, eraserSize: number,
+): Map<Stroke, Stroke[]> {
+  const r = Math.max(eraserSize, 1);
+  const left = Math.min(x0, x1) - r;
+  const right = Math.max(x0, x1) + r;
+  const top = Math.min(y0, y1) - r;
+  const bottom = Math.max(y0, y1) + r;
+  const replacements = new Map<Stroke, Stroke[]>();
 
   for (const stroke of strokes) {
     const pts = stroke.points;
     const n = pts.length;
-    if (n === 0) { out.push(stroke); continue; }
+    if (n === 0) continue;
 
     const pointHit: boolean[] = [];
     let anyHit = false;
     for (let i = 0; i < n; i++) {
-      const hit = distToSegment(pts[i][0], pts[i][1], x0, y0, x1, y1) < r;
+      const [x, y] = pts[i];
+      const hit = x >= left && x <= right && y >= top && y <= bottom &&
+        distToSegment(x, y, x0, y0, x1, y1) < r;
       pointHit.push(hit);
       if (hit) anyHit = true;
     }
     const edgeHit: boolean[] = [];
     for (let i = 0; i < n - 1; i++) {
-      const hit = segmentDistance(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], x0, y0, x1, y1) < r;
+      const [ax, ay] = pts[i];
+      const [bx, by] = pts[i + 1];
+      const outside = (ax < left && bx < left) || (ax > right && bx > right) ||
+        (ay < top && by < top) || (ay > bottom && by > bottom);
+      const hit = !outside && segmentDistance(ax, ay, bx, by, x0, y0, x1, y1) < r;
       edgeHit.push(hit);
       if (hit) anyHit = true;
     }
 
-    if (!anyHit) { out.push(stroke); continue; }
-    changed = true;
+    if (!anyHit) continue;
 
     // Keep every run of consecutive points the rubber did not touch. An edge that crosses
     // the eraser ends the current run even when both of its endpoints are outside.
@@ -105,14 +134,12 @@ export function eraseStrokesAlongSegment(
     }
     if (run.length >= 2) runs.push(run);
 
-    for (let k = 0; k < runs.length; k++) {
-      out.push({
-        ...stroke,
-        id: `${stroke.id}~${k}`,
-        points: runs[k].map((p) => [p[0], p[1], p[2]] as Point),
-      });
-    }
+    replacements.set(stroke, runs.map((points, k) => ({
+      ...stroke,
+      id: `${stroke.id}~${k}`,
+      points,
+    })));
   }
 
-  return { strokes: out, changed };
+  return replacements;
 }

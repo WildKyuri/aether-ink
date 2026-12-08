@@ -102,7 +102,7 @@ export interface AetherApi {
     list(): Promise<DocumentSummary[]>;
     create(name: string): Promise<DocumentSummary>;
     open(id: string): Promise<OpenDocument>;
-    save(id: string, token: string, file: BlackboardFile): Promise<SaveResult>;
+    save(id: string, token: string, json: string): Promise<SaveResult>;
     flush(id: string): Promise<void>;
     import(sourcePath?: string): Promise<DocumentSummary | null>;
     rename(id: string, name: string): Promise<DocumentSummary>;

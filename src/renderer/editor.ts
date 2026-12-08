@@ -5,7 +5,7 @@ import { ToolManager } from '../core/tool-manager';
 import { SelectionController } from '../core/selection-controller';
 import { SpacePan } from '../core/space-pan';
 import { ScrubbyZoom } from '../core/scrubby-zoom';
-import { eraseStrokesAlongSegment } from '../core/eraser-service';
+import { eraseSweep } from '../core/eraser-service';
 import { isInContact, isPrimaryContact, pressureOf, strokeSamples } from '../core/pointer-samples';
 import { enableInputDebug, logInput, toggleInputDebug } from './input-diagnostics';
 
@@ -13,7 +13,7 @@ import { enableInputDebug, logInput, toggleInputDebug } from './input-diagnostic
 const FIT_MARGIN = 16;
 
 export interface EditorOptions {
-  onChange(file: BlackboardFile): void;
+  onChange(): void;
   onToolChange(state: ToolState): void;
   onSelectionChange(): void;
   undo(): void;
@@ -111,8 +111,7 @@ export class Editor {
 
   /** Load a document's strokes and fit it into the pane (the reference on-screen state). */
   open(file: BlackboardFile): void {
-    this.selection.clearSelection();
-    this.engine.strokeManager.reset();
+    this.endGestures(true);
     this.engine.loadStrokes(file.strokes);
     this.engine.setPageGuide(file.pageGuide);
     this.userInteracted = false;
@@ -123,22 +122,24 @@ export class Editor {
 
   /** Replace the strokes after an external edit, keeping the user's pan and zoom. */
   reload(file: BlackboardFile): void {
+    this.selection.interrupt();
+    this.finishStroke(true);
     this.engine.loadStrokes(file.strokes);
     this.engine.setPageGuide(file.pageGuide);
     this.selection.refreshAfterHistory();
-    this.engine.staticDirty = true;
-    this.engine.requestRender();
   }
 
   buildFile(): BlackboardFile {
-    const contentBounds = this.engine.getContentBounds();
-    const viewBounds = this.engine.getViewBounds();
+    // A debounce from the previous edit may expire while the next gesture is still live.
+    const strokes = this.eraseBefore ?? this.engine.strokeManager.strokes;
+    const contentBounds = this.engine.getContentBounds(strokes);
+    const viewBounds = this.engine.getViewBounds(contentBounds);
     const hasContent = contentBounds.width > 0 && contentBounds.height > 0;
     return {
       version: 3,
       width: viewBounds.width > 0 ? viewBounds.width : 800,
       height: viewBounds.height > 0 ? viewBounds.height : 600,
-      strokes: JSON.parse(JSON.stringify(this.engine.strokeManager.strokes)) as Stroke[],
+      strokes: strokes.slice(),
       background: { color: 'transparent' },
       contentBounds: hasContent ? contentBounds : undefined,
       pageGuide: this.engine.getPageGuide(),
@@ -177,20 +178,24 @@ export class Editor {
   }
 
   undo(): void {
+    this.selection.interrupt();
+    this.finishStroke(true);
     if (!this.engine.strokeManager.canUndo()) return;
     this.engine.strokeManager.undo();
     this.afterHistory();
   }
 
   redo(): void {
+    this.selection.interrupt();
+    this.finishStroke(true);
     if (!this.engine.strokeManager.canRedo()) return;
     this.engine.strokeManager.redo();
     this.afterHistory();
   }
 
   clearAll(): void {
+    this.endGestures(true);
     this.engine.strokeManager.clearAll();
-    this.selection.clearSelection();
     this.afterHistory();
   }
 
@@ -236,16 +241,14 @@ export class Editor {
   }
 
   private commit(): void {
-    this.engine.staticDirty = true;
-    this.engine.requestRender();
-    this.options.onChange(this.buildFile());
+    this.options.onChange();
   }
 
   private afterHistory(): void {
     this.selection.refreshAfterHistory();
     this.engine.staticDirty = true;
     this.engine.requestRender();
-    this.options.onChange(this.buildFile());
+    this.commit();
   }
 
   /** Standalone layout: the surface fills the pane; navigation is the engine view transform. */
@@ -299,8 +302,9 @@ export class Editor {
       return;
     }
     const tool = this.tools.activeTool;
+    const rect = this.host.getBoundingClientRect();
     for (const sample of samples) {
-      const [x, y] = this.engine.screenToDrawing(sample.clientX, sample.clientY, this.host);
+      const [x, y] = this.engine.screenToDrawing(sample.clientX, sample.clientY, this.host, rect);
       if (tool === 'eraser') {
         this.eraseSegment(x, y);
       } else if (!this.engine.strokeInProgress) {
@@ -440,6 +444,10 @@ export class Editor {
       logInput(`up #${event.pointerId} ignorado: el trazo es de #${this.strokePointerId}`);
       return;
     }
+    if (this.eraseBefore && event.type === 'pointerup') {
+      const [x, y] = this.engine.screenToDrawing(event.clientX, event.clientY, this.host);
+      this.eraseSegment(x, y);
+    }
     this.finishStroke();
   }
 
@@ -515,18 +523,15 @@ export class Editor {
 
   /** Rubber-eraser sweep: remove only the part of each stroke under the segment. */
   private eraseSegment(x: number, y: number): void {
+    if (this.eraseLast?.x === x && this.eraseLast.y === y) return;
     const from = this.eraseLast ?? { x, y };
     const radius = Math.max(this.tools.activeSize, 15);
-    const result = eraseStrokesAlongSegment(
-      this.engine.strokeManager.strokes,
-      from.x, from.y, x, y,
-      radius,
-    );
+    const replacements = eraseSweep(this.engine.strokeManager, from.x, from.y, x, y, radius);
     this.eraseLast = { x, y };
-    if (!result.changed) return;
-    this.engine.strokeManager.setStrokes(result.strokes);
-    this.engine.staticDirty = true;
-    this.engine.requestRender();
+    for (const [stroke, fragments] of replacements) {
+      this.engine.invalidateStroke(stroke);
+      for (const fragment of fragments) this.engine.invalidateStroke(fragment);
+    }
   }
 
   private finishEraseDrag(cancel: boolean): void {

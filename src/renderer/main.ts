@@ -98,7 +98,7 @@ async function commitSave(): Promise<void> {
   pendingSaves++;
   setStatus('saving');
   try {
-    await window.aether.documents.save(doc.id, doc.token, editor.buildFile());
+    await window.aether.documents.save(doc.id, doc.token, JSON.stringify(editor.buildFile()));
   } catch (error) {
     setStatus('error', error instanceof Error ? error.message : String(error));
   } finally {

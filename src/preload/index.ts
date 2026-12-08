@@ -17,8 +17,8 @@ const api: AetherApi = {
     list: () => ipcRenderer.invoke('documents:list'),
     create: (name: string) => ipcRenderer.invoke('documents:create', name),
     open: (id: string) => ipcRenderer.invoke('documents:open', id),
-    save: (id: string, token: string, file: BlackboardFile) =>
-      ipcRenderer.invoke('documents:save', id, token, file),
+    save: (id: string, token: string, json: string) =>
+      ipcRenderer.invoke('documents:save', id, token, json),
     flush: (id: string) => ipcRenderer.invoke('documents:flush', id),
     import: () => ipcRenderer.invoke('documents:import'),
     rename: (id: string, name: string) => ipcRenderer.invoke('documents:rename', id, name),

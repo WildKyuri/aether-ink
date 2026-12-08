@@ -21,8 +21,8 @@ export function createConversionTarget(input: ConversionInput): ConversionTarget
   const selected = input.scope === 'selection' ? input.editor.selection.getSelectedIds() : null;
   const snapshotFile = (): BlackboardFile => {
     const file = input.editor.buildFile();
-    if (!selected) return file;
-    return { ...file, strokes: file.strokes.filter((stroke) => selected.has(stroke.id)) };
+    if (selected) file.strokes = file.strokes.filter((stroke) => selected.has(stroke.id));
+    return structuredClone(file);
   };
   return {
     getSourcePath: () => `${input.documentName}.md`,

@@ -1,5 +1,6 @@
-import type { Stroke } from './entities';
-import { cloneStrokes } from './selection-geometry';
+import type { Point, Stroke } from './entities';
+import type { Bounds } from './geometry';
+import { StrokeIndex } from './stroke-index';
 
 export interface Command {
   execute(): void;
@@ -10,9 +11,12 @@ export class StrokeManager {
   strokes: Stroke[] = [];
   private undoStack: Command[] = [];
   private redoStack: Command[] = [];
+  private index = new StrokeIndex();
+  private indexDirty = true;
 
   addStroke(stroke: Stroke): void {
     this.strokes.push(stroke);
+    if (!this.indexDirty) this.index.add(stroke);
     this.undoStack.push({
       execute: () => { this.strokes.push(stroke); },
       undo: () => { const i = this.strokes.findIndex(s => s.id === stroke.id); if (i !== -1) this.strokes.splice(i, 1); },
@@ -24,6 +28,7 @@ export class StrokeManager {
     const index = this.strokes.findIndex(s => s.id === id);
     if (index === -1) return;
     const deleted = this.strokes.splice(index, 1)[0];
+    if (!this.indexDirty) this.index.remove(deleted);
     this.undoStack.push({
       execute: () => { const i = this.strokes.findIndex(s => s.id === deleted.id); if (i !== -1) this.strokes.splice(i, 1); },
       undo: () => { this.strokes.splice(index, 0, deleted); },
@@ -32,67 +37,97 @@ export class StrokeManager {
   }
 
   moveStroke(id: string, dx: number, dy: number): void {
-    const stroke = this.strokes.find(s => s.id === id);
-    if (!stroke) return;
-    for (const point of stroke.points) {
-      point[0] += dx;
-      point[1] += dy;
-    }
-    this.undoStack.push({
-      execute: () => {
-        const s = this.strokes.find(x => x.id === id);
-        if (s) for (const p of s.points) { p[0] += dx; p[1] += dy; }
-      },
-      undo: () => {
-        const s = this.strokes.find(x => x.id === id);
-        if (s) for (const p of s.points) { p[0] -= dx; p[1] -= dy; }
-      },
-    });
-    this.redoStack.length = 0;
+    const index = this.strokes.findIndex(stroke => stroke.id === id);
+    if (index === -1) return;
+    const before = this.strokes.slice();
+    const stroke = before[index];
+    this.strokes[index] = {
+      ...stroke,
+      points: stroke.points.map(([x, y, pressure]): Point => [x + dx, y + dy, pressure]),
+    };
+    this.indexDirty = true;
+    this.commitReplace(before);
   }
 
-  /**
-   * Swap the stroke list without touching history. Used during a live eraser drag, where
-   * every pointer move rewrites the list and only the whole drag should become one undo
-   * step (see `commitReplace`).
-   */
+  /** Replace the list without recording history; bulk changes are indexed at the next query. */
   setStrokes(next: Stroke[]): void {
     this.strokes = next;
+    this.indexDirty = true;
+  }
+
+  candidates(bounds: Bounds): Iterable<Stroke> {
+    if (this.indexDirty) {
+      this.index.sync(this.strokes);
+      this.indexDirty = false;
+    }
+    return this.index.query(bounds);
+  }
+
+  applyErase(replacements: ReadonlyMap<Stroke, Stroke[]>): void {
+    if (replacements.size === 0) return;
+    const next: Stroke[] = [];
+    for (const stroke of this.strokes) {
+      const fragments = replacements.get(stroke);
+      if (fragments) {
+        for (const fragment of fragments) next.push(fragment);
+      } else {
+        next.push(stroke);
+      }
+    }
+    this.strokes = next;
+    if (this.indexDirty) return;
+    for (const [stroke, fragments] of replacements) {
+      this.index.remove(stroke);
+      for (const fragment of fragments) this.index.add(fragment);
+    }
   }
 
   /**
    * Record one undoable step from a pre-drag snapshot to the current stroke list. Returns
-   * false (and records nothing) when the drag changed nothing. Snapshots are copied, so a
-   * later stroke added to the live list cannot leak into history.
+   * false (and records nothing) when the drag changed nothing. Stroke geometry is shared;
+   * only the list is mutable. Store the affected span so long sessions don't retain two
+   * full lists per gesture.
    */
   commitReplace(before: Stroke[]): boolean {
-    const liveAfter = this.strokes;
-    if (before.length === liveAfter.length && before.every((s, i) => s === liveAfter[i])) return false;
-    const beforeSnapshot = cloneStrokes(before);
-    const afterSnapshot = cloneStrokes(liveAfter);
-    this.strokes = cloneStrokes(afterSnapshot);
+    const after = this.strokes;
+    let start = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    if (start === before.length && start === after.length) return false;
+    let endBefore = before.length;
+    let endAfter = after.length;
+    while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) {
+      endBefore--;
+      endAfter--;
+    }
+    const removed = before.slice(start, endBefore);
+    const inserted = after.slice(start, endAfter);
+    const replace = (count: number, strokes: Stroke[]) => {
+      this.setStrokes(this.strokes.slice(0, start).concat(strokes, this.strokes.slice(start + count)));
+    };
     this.undoStack.push({
-      execute: () => { this.strokes = cloneStrokes(afterSnapshot); },
-      undo: () => { this.strokes = cloneStrokes(beforeSnapshot); },
+      execute: () => replace(removed.length, inserted),
+      undo: () => replace(inserted.length, removed),
     });
     this.redoStack.length = 0;
     return true;
   }
 
   clearAll(): void {
-    const saved = this.strokes;
+    const saved = this.strokes.slice();
     this.strokes = [];
     this.undoStack.push({
       execute: () => { this.strokes = []; },
-      undo: () => { this.strokes = saved; },
+      undo: () => { this.strokes = saved.slice(); },
     });
     this.redoStack.length = 0;
+    this.indexDirty = true;
   }
 
   undo(): void {
     const cmd = this.undoStack.pop();
     if (!cmd) return;
     cmd.undo();
+    this.indexDirty = true;
     this.redoStack.push(cmd);
   }
 
@@ -100,6 +135,7 @@ export class StrokeManager {
     const cmd = this.redoStack.pop();
     if (!cmd) return;
     cmd.execute();
+    this.indexDirty = true;
     this.undoStack.push(cmd);
   }
 
@@ -112,7 +148,9 @@ export class StrokeManager {
   }
 
   reset(): void {
-    this.strokes.length = 0;
+    this.strokes = [];
+    this.index = new StrokeIndex();
+    this.indexDirty = true;
     this.undoStack.length = 0;
     this.redoStack.length = 0;
   }

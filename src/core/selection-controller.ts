@@ -1,5 +1,5 @@
 import type { Stroke } from './entities';
-import type { Bounds } from './geometry';
+import type { Bounds, ViewTransform } from './geometry';
 import {
   boundsForStrokeIds,
   cloneStrokes,
@@ -11,7 +11,6 @@ import {
   pointInBounds,
   scaleSelected,
   strokeIdsInBounds,
-  type SelectionCorner,
 } from './selection-geometry';
 import type { DrawingEngine } from './drawing-engine';
 import { sharedVectorClipboard, type VectorClipboard } from './vector-clipboard';
@@ -21,6 +20,13 @@ import { isPrimaryContact } from './pointer-samples';
 type Point2 = { x: number; y: number };
 let liveSelectionControllers = 0;
 
+interface TransformGesture {
+  pointerId: number;
+  start: Point2;
+  bounds: Bounds;
+  preview: ViewTransform | null;
+}
+
 type Gesture =
   | {
       kind: 'marquee';
@@ -29,24 +35,8 @@ type Gesture =
       current: Point2;
       additive: boolean;
     }
-  | {
-      kind: 'move';
-      pointerId: number;
-      start: Point2;
-      before: Stroke[];
-      original: Stroke[];
-      changed: boolean;
-    }
-  | {
-      kind: 'scale';
-      pointerId: number;
-      start: Point2;
-      anchor: Point2;
-      corner: SelectionCorner;
-      before: Stroke[];
-      original: Stroke[];
-      changed: boolean;
-    };
+  | (TransformGesture & { kind: 'move' })
+  | (TransformGesture & { kind: 'scale'; anchor: Point2 });
 
 export interface SelectionControllerOptions {
   isActive(): boolean;
@@ -121,19 +111,16 @@ export class SelectionController {
         pointerId: event.pointerId,
         start: point,
         anchor: oppositeCorner(bounds, corner),
-        corner,
-        before: cloneStrokes(this.engine.strokeManager.strokes),
-        original: cloneStrokes(this.engine.strokeManager.strokes),
-        changed: false,
+        bounds,
+        preview: null,
       };
     } else if (bounds && pointInBounds(point.x, point.y, bounds)) {
       this.gesture = {
         kind: 'move',
         pointerId: event.pointerId,
         start: point,
-        before: cloneStrokes(this.engine.strokeManager.strokes),
-        original: cloneStrokes(this.engine.strokeManager.strokes),
-        changed: false,
+        bounds,
+        preview: null,
       };
     } else {
       this.gesture = {
@@ -162,9 +149,9 @@ export class SelectionController {
     } else if (gesture.kind === 'move') {
       const dx = point.x - gesture.start.x;
       const dy = point.y - gesture.start.y;
-      gesture.changed = gesture.changed || Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9;
-      this.engine.strokeManager.setStrokes(moveSelected(gesture.original, this.selected, dx, dy));
-      this.repaint();
+      if (Number.isFinite(dx) && Number.isFinite(dy)) {
+        gesture.preview = { scale: 1, offsetX: dx, offsetY: dy };
+      }
     } else {
       const startDistance = Math.hypot(
         gesture.start.x - gesture.anchor.x,
@@ -173,12 +160,15 @@ export class SelectionController {
       const currentDistance = Math.hypot(point.x - gesture.anchor.x, point.y - gesture.anchor.y);
       if (startDistance > 1e-9 && Number.isFinite(currentDistance)) {
         const scale = Math.min(100, Math.max(0.01, currentDistance / startDistance));
-        gesture.changed = gesture.changed || Math.abs(scale - 1) > 1e-9;
-        this.engine.strokeManager.setStrokes(
-          scaleSelected(gesture.original, this.selected, gesture.anchor, scale),
-        );
-        this.repaint();
+        gesture.preview = {
+          scale,
+          offsetX: gesture.anchor.x * (1 - scale),
+          offsetY: gesture.anchor.y * (1 - scale),
+        };
       }
+    }
+    if (gesture.kind !== 'marquee' && gesture.preview) {
+      this.engine.setSelectionTransform({ ids: this.selected, view: gesture.preview });
     }
     this.refreshOverlay();
     return true;
@@ -205,8 +195,15 @@ export class SelectionController {
       if (!gesture.additive) this.selected.clear();
       for (const id of found) this.selected.add(id);
       this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
-    } else if (gesture.changed && this.engine.strokeManager.commitReplace(gesture.before)) {
-      this.options.commit();
+    } else if (gesture.preview) {
+      const { scale, offsetX, offsetY } = gesture.preview;
+      const before = this.engine.strokeManager.strokes;
+      if (Math.abs(scale - 1) > 1e-9 || Math.abs(offsetX) > 1e-9 || Math.abs(offsetY) > 1e-9) {
+        this.engine.strokeManager.setStrokes(gesture.kind === 'move'
+          ? moveSelected(before, this.selected, offsetX, offsetY)
+          : scaleSelected(before, this.selected, gesture.anchor, scale));
+        if (this.engine.strokeManager.commitReplace(before)) this.options.commit();
+      }
     }
     this.releaseGesture();
     this.refreshOverlay();
@@ -219,13 +216,8 @@ export class SelectionController {
   }
 
   interrupt(): void {
-    const gesture = this.gesture;
     this.closeContextMenu();
-    if (!gesture) return;
-    if (gesture.kind !== 'marquee' && gesture.changed) {
-      this.engine.strokeManager.setStrokes(cloneStrokes(gesture.before));
-      this.repaint();
-    }
+    if (!this.gesture) return;
     this.releaseGesture();
     this.refreshOverlay();
   }
@@ -233,6 +225,9 @@ export class SelectionController {
   private releaseGesture(): void {
     const gesture = this.gesture;
     this.gesture = null;
+    if (gesture && gesture.kind !== 'marquee' && gesture.preview) {
+      this.engine.setSelectionTransform(null);
+    }
     if (gesture && this.container.hasPointerCapture(gesture.pointerId)) {
       this.container.releasePointerCapture(gesture.pointerId);
     }
@@ -268,7 +263,8 @@ export class SelectionController {
   paste(): boolean {
     const pasted = this.clipboard.paste();
     if (pasted.length === 0) return false;
-    const before = cloneStrokes(this.engine.strokeManager.strokes);
+    if (this.gesture) this.interrupt();
+    const before = this.engine.strokeManager.strokes;
     this.engine.strokeManager.setStrokes([...this.engine.strokeManager.strokes, ...pasted]);
     return this.commitReplacement(before, new Set(pasted.map((stroke) => stroke.id)));
   }
@@ -276,7 +272,8 @@ export class SelectionController {
   duplicateSelected(): boolean {
     const duplicates = this.clipboard.duplicate(this.selectedStrokes());
     if (duplicates.length === 0) return false;
-    const before = cloneStrokes(this.engine.strokeManager.strokes);
+    if (this.gesture) this.interrupt();
+    const before = this.engine.strokeManager.strokes;
     this.engine.strokeManager.setStrokes([...this.engine.strokeManager.strokes, ...duplicates]);
     return this.commitReplacement(before, new Set(duplicates.map((stroke) => stroke.id)));
   }
@@ -284,7 +281,7 @@ export class SelectionController {
   groupSelected(): boolean {
     this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
     if (this.selected.size < 2) return false;
-    const before = cloneStrokes(this.engine.strokeManager.strokes);
+    const before = this.engine.strokeManager.strokes;
     const groupId = crypto.randomUUID();
     this.engine.strokeManager.setStrokes(this.engine.strokeManager.strokes.map((stroke) =>
       this.selected.has(stroke.id) ? { ...stroke, groupId } : stroke));
@@ -299,7 +296,7 @@ export class SelectionController {
     this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
     if (!this.engine.strokeManager.strokes.some((stroke) =>
       this.selected.has(stroke.id) && !!stroke.groupId)) return false;
-    const before = cloneStrokes(this.engine.strokeManager.strokes);
+    const before = this.engine.strokeManager.strokes;
     this.engine.strokeManager.setStrokes(this.engine.strokeManager.strokes.map((stroke) => {
       if (!this.selected.has(stroke.id) || !stroke.groupId) return stroke;
       const ungrouped = { ...stroke };
@@ -377,7 +374,7 @@ export class SelectionController {
   private deleteSelected(): boolean {
     this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
     if (this.selected.size === 0 || this.gesture) return false;
-    const before = cloneStrokes(this.engine.strokeManager.strokes);
+    const before = this.engine.strokeManager.strokes;
     this.engine.strokeManager.setStrokes(
       this.engine.strokeManager.strokes.filter((stroke) => !this.selected.has(stroke.id)),
     );
@@ -481,15 +478,26 @@ export class SelectionController {
   }
 
   private refreshOverlay(): void {
-    const marquee = this.gesture?.kind === 'marquee'
+    const gesture = this.gesture;
+    const marquee = gesture?.kind === 'marquee'
       ? normalizedBounds(
-          this.gesture.start.x,
-          this.gesture.start.y,
-          this.gesture.current.x,
-          this.gesture.current.y,
+          gesture.start.x,
+          gesture.start.y,
+          gesture.current.x,
+          gesture.current.y,
         )
       : null;
-    this.engine.setSelectionOverlay?.(this.bounds(), marquee);
+    let bounds = gesture && gesture.kind !== 'marquee' ? gesture.bounds : this.bounds();
+    if (bounds && gesture && gesture.kind !== 'marquee' && gesture.preview) {
+      const { scale, offsetX, offsetY } = gesture.preview;
+      bounds = {
+        x: bounds.x * scale + offsetX,
+        y: bounds.y * scale + offsetY,
+        width: bounds.width * scale,
+        height: bounds.height * scale,
+      };
+    }
+    this.engine.setSelectionOverlay(bounds, marquee);
   }
 
   private repaint(): void {
