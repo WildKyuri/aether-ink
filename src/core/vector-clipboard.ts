@@ -1,5 +1,5 @@
 import type { Stroke } from './entities';
-import { cloneStrokes } from './selection-geometry';
+import { translateStroke } from './selection-geometry';
 
 const PASTE_OFFSET = 24;
 
@@ -10,12 +10,10 @@ interface VectorClipboardPayload {
 
 function insertionCopies(strokes: readonly Stroke[], offset: number): Stroke[] {
   const groupIds = new Map<string, string>();
-  return cloneStrokes(strokes).map((stroke) => {
-    const copy: Stroke = {
-      ...stroke,
-      id: crypto.randomUUID(),
-      points: stroke.points.map((point) => [point[0] + offset, point[1] + offset, point[2]]),
-    };
+  return strokes.map((stroke) => {
+    const copy = translateStroke(stroke, offset, offset);
+    copy.id = crypto.randomUUID();
+    if (stroke.ink) copy.ink = { ...stroke.ink };
     if (stroke.groupId) {
       let replacement = groupIds.get(stroke.groupId);
       if (!replacement) {
@@ -30,8 +28,7 @@ function insertionCopies(strokes: readonly Stroke[], offset: number): Stroke[] {
 
 /**
  * Process-local clipboard for Blackboard vectors. It deliberately avoids the system clipboard:
- * no permission prompts, no serialization exposed to other apps, and identical behavior in
- * Obsidian's main window, popouts, Markdown embeds and Canvas nodes.
+ * no permission prompts and no serialization exposed to other apps.
  */
 export class VectorClipboard {
   private payload: VectorClipboardPayload | null = null;
@@ -39,7 +36,11 @@ export class VectorClipboard {
 
   copy(strokes: readonly Stroke[]): boolean {
     if (strokes.length === 0) return false;
-    this.payload = { version: 1, strokes: cloneStrokes(strokes) };
+    // Published points are immutable. Share them until paste creates independent geometry.
+    this.payload = {
+      version: 1,
+      strokes: strokes.map(stroke => ({ ...stroke, ...(stroke.ink && { ink: { ...stroke.ink } }) })),
+    };
     this.pasteCount = 0;
     return true;
   }
@@ -64,5 +65,5 @@ export class VectorClipboard {
   }
 }
 
-/** Shared by every drawing surface in the loaded plugin, enabling cross-board paste. */
+/** Shared across document switches in the editor. */
 export const sharedVectorClipboard = new VectorClipboard();

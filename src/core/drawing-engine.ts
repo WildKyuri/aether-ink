@@ -1,11 +1,11 @@
-import { getStroke } from 'perfect-freehand';
+import { classicOutline } from './classic-ink';
 import type { Point, Stroke } from './entities';
 import type { PageGuide } from './page-guide';
 import { clonePageGuide, pageGuideBounds, pageGuideLines } from './page-guide';
 import { StrokeManager } from './stroke-manager';
 import { ToolManager } from './tool-manager';
 import { fitContentToBox, screenToContent, centerContentInBox, type Bounds, type ViewTransform } from './geometry';
-import { intersects, strokeBounds, strokePointBounds } from './selection-geometry';
+import { intersects, selectionHandleBounds, strokeBounds, strokePointBounds, strokeTranslation, type SelectionPoint } from './selection-geometry';
 import { performanceDiagnostics } from './performance-diagnostics';
 import { tracePrecisionInk, type PrecisionInk } from './precision-ink';
 
@@ -51,8 +51,8 @@ export class DrawingEngine {
   private isDrawing: boolean = false;
   staticDirty: boolean = true;
   private readonly damagedStrokes = new Set<Stroke>();
-  private readonly paths = new Map<Stroke, StrokePath>();
-  private outlineBounds = new WeakMap<Stroke, Bounds>();
+  private readonly paths = new Map<Stroke['points'], StrokePath>();
+  private outlineBounds = new WeakMap<Stroke['points'], Bounds>();
   private pathPoints = 0;
   private activeDirty: boolean = false;
   private rafId: number = 0;
@@ -63,9 +63,10 @@ export class DrawingEngine {
   private contentBounds: { x: number; y: number; width: number; height: number } | null = null;
   private view: ViewTransform = { scale: 1, offsetX: 0, offsetY: 0 };
   onScaleChange?: (scale: number) => void;
-  private selectionOverlay: { bounds: Bounds | null; marquee: Bounds | null } = {
+  private selectionOverlay: { bounds: Bounds | null; marquee: Bounds | null; lasso: readonly SelectionPoint[] | null } = {
     bounds: null,
     marquee: null,
+    lasso: null,
   };
   private selectionTransform: SelectionTransform | null = null;
   private pageGuide: PageGuide | undefined;
@@ -532,10 +533,11 @@ export class DrawingEngine {
 
   /** Selection UI is transient screen state. It is rendered on the active overlay canvas and
    * is never included in stroke persistence, SVG export or OCR snapshots. */
-  setSelectionOverlay(bounds: Bounds | null, marquee: Bounds | null = null): void {
+  setSelectionOverlay(bounds: Bounds | null, marquee: Bounds | null = null, lasso: readonly SelectionPoint[] | null = null): void {
     this.selectionOverlay = {
       bounds: bounds ? { ...bounds } : null,
       marquee: marquee ? { ...marquee } : null,
+      lasso,
     };
     this.activeDirty = true;
     this.requestRender();
@@ -589,8 +591,11 @@ export class DrawingEngine {
     let bottom = 0;
     for (const stroke of this.damagedStrokes) {
       if (stroke.points.length === 0) continue;
-      if (!this.outlineBounds.has(stroke)) this.strokePath(stroke);
-      const bounds = this.outlineBounds.get(stroke);
+      let bounds = this.strokeOutlineBounds(stroke);
+      if (!bounds) {
+        this.strokePath(strokeTranslation(stroke)?.source ?? stroke);
+        bounds = this.strokeOutlineBounds(stroke);
+      }
       if (!bounds) return undefined;
       left = Math.min(left, Math.floor((bounds.x * scale + offsetX) * dpr) - 2);
       top = Math.min(top, Math.floor((bounds.y * scale + offsetY) * dpr) - 2);
@@ -625,13 +630,13 @@ export class DrawingEngine {
       ctx.clip();
     }
     ctx.clearRect(area.x, area.y, area.width, area.height);
-    const applyView = (preview?: ViewTransform) => {
-      const factor = dpr * scale * (preview?.scale ?? 1);
-      const x = dpr * (offsetX + scale * (preview?.offsetX ?? 0));
-      const y = dpr * (offsetY + scale * (preview?.offsetY ?? 0));
+    const applyView = (preview?: ViewTransform, dx = 0, dy = 0) => {
+      const localScale = preview?.scale ?? 1;
+      const factor = dpr * scale * localScale;
+      const x = dpr * (offsetX + scale * ((preview?.offsetX ?? 0) + dx * localScale));
+      const y = dpr * (offsetY + scale * ((preview?.offsetY ?? 0) + dy * localScale));
       ctx.setTransform(factor, 0, 0, factor, x, y);
     };
-    applyView();
     const preview = this.selectionTransform;
     const previewArea = preview ? {
       ...screenToContent(drawArea.x, drawArea.y, preview.view),
@@ -639,21 +644,29 @@ export class DrawingEngine {
       height: drawArea.height / preview.view.scale,
     } : drawArea;
     const paint = (tool: Stroke['tool']) => {
-      let transformed = false;
+      let strokeView: ViewTransform | undefined;
+      let lastX = NaN, lastY = NaN;
+      const setOffset = (dx: number, dy: number) => {
+        if (dx === lastX && dy === lastY) return;
+        lastX = dx;
+        lastY = dy;
+        applyView(strokeView, dx, dy);
+      };
       for (const stroke of this.strokeManager.strokes) {
         if (stroke.tool !== tool) continue;
-        const selected = preview?.ids.has(stroke.id) ?? false;
-        if (selected !== transformed) {
-          applyView(selected ? preview?.view : undefined);
-          transformed = selected;
+        const nextView = preview?.ids.has(stroke.id) ? preview.view : undefined;
+        if (nextView !== strokeView) {
+          strokeView = nextView;
+          lastX = NaN;
+          lastY = NaN;
         }
-        this.renderSingleStroke(ctx, stroke, selected ? previewArea : drawArea);
+        this.renderSingleStroke(ctx, stroke, strokeView ? previewArea : drawArea, setOffset);
       }
-      if (transformed) applyView();
     };
     paint('pen');
     ctx.globalCompositeOperation = 'destination-over';
     paint('highlighter');
+    applyView();
     this.renderPageGuide(ctx);
 
     ctx.restore();
@@ -704,7 +717,8 @@ export class DrawingEngine {
     if (
       this.activePoints.length < 1 &&
       !this.selectionOverlay.bounds &&
-      !this.selectionOverlay.marquee
+      !this.selectionOverlay.marquee &&
+      !this.selectionOverlay.lasso
     ) return;
 
     const dpr = this.pixelRatio;
@@ -718,9 +732,7 @@ export class DrawingEngine {
       if (this.activeInk) {
         ctx.fill(this.precisionPreview(size, this.activeInk));
       } else {
-        ctx.fill(this.makePath(getStroke(this.activePoints, {
-          size, thinning: 0.5, simulatePressure: !this.activeHasPressure,
-        })));
+        ctx.fill(this.makePath(classicOutline(this.activePoints, size, this.activeHasPressure)));
       }
     }
 
@@ -760,11 +772,24 @@ export class DrawingEngine {
       ctx.stroke();
     };
     if (this.selectionOverlay.marquee) drawBox(this.selectionOverlay.marquee, true);
-    const bounds = this.selectionOverlay.bounds;
-    if (!bounds) {
+    const lasso = this.selectionOverlay.lasso;
+    if (lasso?.length) {
+      ctx.beginPath();
+      ctx.moveTo(lasso[0].x, lasso[0].y);
+      for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x, lasso[i].y);
+      ctx.closePath();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#4da3ff';
+      ctx.lineWidth = 1.5 / this.view.scale;
+      ctx.setLineDash([6 / this.view.scale, 4 / this.view.scale]);
+      ctx.stroke();
+    }
+    const selectionBounds = this.selectionOverlay.bounds;
+    if (!selectionBounds) {
       ctx.setLineDash([]);
       return;
     }
+    const bounds = selectionHandleBounds(selectionBounds, this.view.scale);
     drawBox(bounds, false);
     const handleSize = 8 / this.view.scale;
     const half = handleSize / 2;
@@ -796,23 +821,47 @@ export class DrawingEngine {
     }
   }
 
-  private renderSingleStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, area?: Bounds): void {
+  private renderSingleStroke(
+    ctx: CanvasRenderingContext2D, stroke: Stroke, area?: Bounds, setOffset?: (dx: number, dy: number) => void,
+  ): void {
     if (stroke.points.length < 1) return;
-    const bounds = this.outlineBounds.get(stroke);
+    const translation = strokeTranslation(stroke);
+    const bounds = area && this.strokeOutlineBounds(stroke);
     if (area && bounds && !intersects(area, bounds)) return;
-    const path = this.strokePath(stroke);
-    const computedBounds = bounds ?? this.outlineBounds.get(stroke);
+    const path = this.strokePath(translation?.source ?? stroke);
+    const computedBounds = area && (bounds ?? this.strokeOutlineBounds(stroke));
     if (area && computedBounds && !intersects(area, computedBounds)) return;
     ctx.globalAlpha = stroke.opacity;
     ctx.fillStyle = stroke.color;
+    if (setOffset) {
+      setOffset(translation?.dx ?? 0, translation?.dy ?? 0);
+    } else if (translation) {
+      ctx.save();
+      ctx.translate(translation.dx, translation.dy);
+      ctx.fill(path);
+      ctx.restore();
+      return;
+    }
     ctx.fill(path);
   }
 
+  private strokeOutlineBounds(stroke: Stroke): Bounds | undefined {
+    const known = this.outlineBounds.get(stroke.points);
+    if (known) return known;
+    const translation = strokeTranslation(stroke);
+    const source = translation?.source ?? stroke;
+    const bounds = this.outlineBounds.get(source.points);
+    if (!bounds || !translation) return bounds;
+    const moved = { ...bounds, x: bounds.x + translation.dx, y: bounds.y + translation.dy };
+    this.outlineBounds.set(stroke.points, moved);
+    return moved;
+  }
+
   private strokePath(stroke: Stroke): Path2D {
-    const cached = this.paths.get(stroke);
+    const cached = this.paths.get(stroke.points);
     if (cached) {
-      this.paths.delete(stroke);
-      this.paths.set(stroke, cached);
+      this.paths.delete(stroke.points);
+      this.paths.set(stroke.points, cached);
       return cached.path;
     }
 
@@ -822,14 +871,10 @@ export class DrawingEngine {
       this.cachePrecisionPath(stroke, path);
       return path;
     }
-    const outlinePoints = getStroke(stroke.points, {
-      size: stroke.size,
-      thinning: 0.5,
-      simulatePressure: !stroke.hasPressure,
-    });
+    const outlinePoints = classicOutline(stroke.points, stroke.size, stroke.hasPressure);
 
     const path = this.makePath(outlinePoints);
-    if (!this.outlineBounds.has(stroke) && outlinePoints.length > 0) {
+    if (!this.outlineBounds.has(stroke.points) && outlinePoints.length > 0) {
       let minX = Infinity;
       let minY = Infinity;
       let maxX = -Infinity;
@@ -841,7 +886,7 @@ export class DrawingEngine {
         maxY = Math.max(maxY, y);
       }
       if (Number.isFinite(minX + minY + maxX + maxY)) {
-        this.outlineBounds.set(stroke, { x: minX, y: minY, width: maxX - minX, height: maxY - minY });
+        this.outlineBounds.set(stroke.points, { x: minX, y: minY, width: maxX - minX, height: maxY - minY });
       }
     }
     this.cachePath(stroke, path, outlinePoints.length);
@@ -850,7 +895,7 @@ export class DrawingEngine {
 
   private cachePrecisionPath(stroke: Stroke, path: Path2D): void {
     const bounds = strokeBounds(stroke);
-    if (bounds) this.outlineBounds.set(stroke, bounds);
+    if (bounds) this.outlineBounds.set(stroke.points, bounds);
     this.cachePath(stroke, path, stroke.points.length * 8);
   }
 
@@ -861,7 +906,7 @@ export class DrawingEngine {
         this.pathPoints -= this.paths.get(oldest)!.cost;
         this.paths.delete(oldest);
       }
-      this.paths.set(stroke, { path, cost });
+      this.paths.set(stroke.points, { path, cost });
       this.pathPoints += cost;
     }
   }

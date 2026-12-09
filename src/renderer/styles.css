@@ -356,6 +356,9 @@ button.ghost { background: transparent; }
   display: flex;
   flex-direction: column;
   min-width: 240px;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+  overflow: auto;
   padding: 4px;
   background: var(--panel-2);
   border: 1px solid var(--line);
@@ -372,7 +375,7 @@ button.ghost { background: transparent; }
   text-align: left;
   padding: 6px 8px;
 }
-.aether-selection-menu button:hover:not(:disabled) { background: var(--hover); }
+.aether-selection-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }
 .aether-selection-menu kbd { color: var(--muted); font-size: 11px; }
 
 .document-bar {

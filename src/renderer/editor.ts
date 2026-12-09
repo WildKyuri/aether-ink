@@ -14,6 +14,7 @@ import { enableInputDebug, logInput, toggleInputDebug } from './input-diagnostic
 const FIT_MARGIN = 16;
 
 export interface EditorOptions {
+  canEdit?(): boolean;
   onChange(): void;
   onToolChange(state: ToolState): void;
   onSelectionChange(): void;
@@ -61,9 +62,13 @@ export class Editor {
     this.engine.setDisplaySize(host.clientWidth || 800, host.clientHeight || 600);
 
     this.selection = new SelectionController(this.doc, host, this.engine, {
-      isActive: () => this.tools.activeTool === 'selection' && !this.handActive,
-      isSurfaceActive: () => true,
-      activate: () => {},
+      isActive: () => this.tools.activeTool === 'selection' && !this.handActive && (options.canEdit?.() ?? true),
+      isSurfaceActive: () => options.canEdit?.() ?? true,
+      activate: () => { this.userInteracted = true; },
+      activateForPaste: () => {
+        if (this.tools.activeTool !== 'selection') this.setTool('selection');
+        this.userInteracted = true;
+      },
       commit: () => this.commit(),
       undo: () => options.undo(),
       redo: () => options.redo(),
@@ -517,7 +522,10 @@ export class Editor {
   }
 
   private onKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && !this.doc.querySelector('dialog[open]')) {
+    const target = event.target as HTMLElement | null;
+    if (event.defaultPrevented || this.doc.querySelector('dialog[open]') || target?.isContentEditable ||
+        target?.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (event.key === 'Escape') {
       this.endGestures(true);
       return;
     }

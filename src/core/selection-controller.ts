@@ -10,14 +10,16 @@ import {
   oppositeCorner,
   pointInBounds,
   scaleSelected,
-  strokeIdsInBounds,
+  selectionHandleBounds,
+  strokeAtPoint,
+  strokeIdsInArea,
+  type SelectionPoint as Point2,
 } from './selection-geometry';
 import type { DrawingEngine } from './drawing-engine';
 import { sharedVectorClipboard, type VectorClipboard } from './vector-clipboard';
 import { performanceDiagnostics } from './performance-diagnostics';
 import { isPrimaryContact } from './pointer-samples';
 
-type Point2 = { x: number; y: number };
 let liveSelectionControllers = 0;
 
 interface TransformGesture {
@@ -34,6 +36,8 @@ type Gesture =
       start: Point2;
       current: Point2;
       additive: boolean;
+      lasso: Point2[] | null;
+      bounds: Bounds | null;
     }
   | (TransformGesture & { kind: 'move' })
   | (TransformGesture & { kind: 'scale'; anchor: Point2 });
@@ -42,6 +46,7 @@ export interface SelectionControllerOptions {
   isActive(): boolean;
   isSurfaceActive?(): boolean;
   activate(): void;
+  activateForPaste?(): void;
   commit(): void;
   undo?(): void;
   redo?(): void;
@@ -55,6 +60,7 @@ export interface SelectionControllerOptions {
  * space and remain correct under pan, zoom and Obsidian Canvas CSS transforms.
  */
 export class SelectionController {
+  lasso = false;
   private selected = new Set<string>();
   private gesture: Gesture | null = null;
   private contextMenu: HTMLElement | null = null;
@@ -95,7 +101,7 @@ export class SelectionController {
 
   /** Detached vector snapshot. Group expansion happens before cloning. */
   snapshotSelectedStrokes(): Stroke[] {
-    return this.selectedStrokes();
+    return cloneStrokes(this.selectedStrokes());
   }
 
   pointerDown(event: PointerEvent): boolean {
@@ -103,8 +109,9 @@ export class SelectionController {
     this.options.activate();
     const point = this.point(event);
     const bounds = this.bounds();
-    const tolerance = 10 / this.engine.getViewTransform().scale;
-    const corner = bounds ? cornerAtPoint(point.x, point.y, bounds, tolerance) : null;
+    const scale = this.engine.getViewTransform().scale;
+    const handles = !event.shiftKey && bounds ? selectionHandleBounds(bounds, scale) : null;
+    const corner = handles ? cornerAtPoint(point.x, point.y, handles, 9 / scale) : null;
     if (bounds && corner) {
       this.gesture = {
         kind: 'scale',
@@ -114,7 +121,7 @@ export class SelectionController {
         bounds,
         preview: null,
       };
-    } else if (bounds && pointInBounds(point.x, point.y, bounds)) {
+    } else if (bounds && handles && pointInBounds(point.x, point.y, handles)) {
       this.gesture = {
         kind: 'move',
         pointerId: event.pointerId,
@@ -129,6 +136,8 @@ export class SelectionController {
         start: point,
         current: point,
         additive: event.shiftKey,
+        lasso: this.lasso ? [point] : null,
+        bounds,
       };
     }
     try {
@@ -143,9 +152,21 @@ export class SelectionController {
   pointerMove(event: PointerEvent): boolean {
     const gesture = this.gesture;
     if (!gesture || gesture.pointerId !== event.pointerId) return false;
-    const point = this.point(event);
+    this.updateGesture(gesture, this.point(event));
+    if (gesture.kind !== 'marquee' && gesture.preview) {
+      this.engine.setSelectionTransform({ ids: this.selected, view: gesture.preview });
+    }
+    this.refreshOverlay();
+    return true;
+  }
+
+  private updateGesture(gesture: Gesture, point: Point2, final = false): void {
     if (gesture.kind === 'marquee') {
       gesture.current = point;
+      const last = gesture.lasso?.at(-1);
+      if (last && (final || Math.hypot(point.x - last.x, point.y - last.y) >= 2 / this.engine.getViewTransform().scale)) {
+        gesture.lasso!.push(point);
+      }
     } else if (gesture.kind === 'move') {
       const dx = point.x - gesture.start.x;
       const dy = point.y - gesture.start.y;
@@ -167,11 +188,6 @@ export class SelectionController {
         };
       }
     }
-    if (gesture.kind !== 'marquee' && gesture.preview) {
-      this.engine.setSelectionTransform({ ids: this.selected, view: gesture.preview });
-    }
-    this.refreshOverlay();
-    return true;
   }
 
   pointerEnd(event: PointerEvent): boolean {
@@ -181,20 +197,36 @@ export class SelectionController {
       this.interrupt();
       return true;
     }
-    if (gesture.kind === 'marquee') {
-      const area = normalizedBounds(
-        gesture.start.x,
-        gesture.start.y,
-        gesture.current.x,
-        gesture.current.y,
-      );
-      const found = expandGroupedStrokeIds(
-        this.engine.strokeManager.strokes,
-        strokeIdsInBounds(this.engine.strokeManager.strokes, area),
-      );
-      if (!gesture.additive) this.selected.clear();
-      for (const id of found) this.selected.add(id);
-      this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
+    const point = this.point(event);
+    this.updateGesture(gesture, point, true);
+    const tolerance = 4 / this.engine.getViewTransform().scale;
+    const click = Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < tolerance;
+    const strokes = this.engine.strokeManager.strokes;
+    if (gesture.kind === 'marquee' || (gesture.kind === 'move' && click)) {
+      const path = gesture.kind === 'marquee' ? gesture.lasso : null;
+      let area = normalizedBounds(gesture.start.x, gesture.start.y, point.x, point.y);
+      if (path) {
+        let minX = area.x, minY = area.y, maxX = area.x + area.width, maxY = area.y + area.height;
+        for (const { x, y } of path) {
+          minX = Math.min(minX, x);
+          minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x);
+          maxY = Math.max(maxY, y);
+        }
+        area = normalizedBounds(minX, minY, maxX, maxY);
+      }
+      const isClick = area.width < tolerance && area.height < tolerance;
+      const hit = isClick ? strokeAtPoint(strokes, point, tolerance) : undefined;
+      const ids = isClick ? new Set(hit ? [hit.id] : []) : strokeIdsInArea(strokes, area, path ?? undefined);
+      const found = expandGroupedStrokeIds(strokes, ids);
+      if (gesture.kind === 'marquee' && gesture.additive) {
+        for (const id of found) {
+          if (this.selected.has(id)) this.selected.delete(id);
+          else this.selected.add(id);
+        }
+      } else if (gesture.kind !== 'move' || !hit || !this.selected.has(hit.id)) {
+        this.selected = found;
+      }
     } else if (gesture.preview) {
       const { scale, offsetX, offsetY } = gesture.preview;
       const before = this.engine.strokeManager.strokes;
@@ -202,7 +234,10 @@ export class SelectionController {
         this.engine.strokeManager.setStrokes(gesture.kind === 'move'
           ? moveSelected(before, this.selected, offsetX, offsetY)
           : scaleSelected(before, this.selected, gesture.anchor, scale));
-        if (this.engine.strokeManager.commitReplace(before)) this.options.commit();
+        if (this.engine.strokeManager.commitReplace(before)) {
+          this.repaint();
+          this.options.commit();
+        }
       }
     }
     this.releaseGesture();
@@ -264,6 +299,7 @@ export class SelectionController {
     const pasted = this.clipboard.paste();
     if (pasted.length === 0) return false;
     if (this.gesture) this.interrupt();
+    this.options.activateForPaste?.();
     const before = this.engine.strokeManager.strokes;
     this.engine.strokeManager.setStrokes([...this.engine.strokeManager.strokes, ...pasted]);
     return this.commitReplacement(before, new Set(pasted.map((stroke) => stroke.id)));
@@ -279,8 +315,7 @@ export class SelectionController {
   }
 
   groupSelected(): boolean {
-    this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
-    if (this.selected.size < 2) return false;
+    if (!this.canGroupSelected()) return false;
     const before = this.engine.strokeManager.strokes;
     const groupId = crypto.randomUUID();
     this.engine.strokeManager.setStrokes(this.engine.strokeManager.strokes.map((stroke) =>
@@ -289,7 +324,9 @@ export class SelectionController {
   }
 
   canGroupSelected(): boolean {
-    return expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected).size > 1;
+    if (this.selected.size < 2) return false;
+    const groupIds = new Set(this.selectedStrokes().map(stroke => stroke.groupId));
+    return groupIds.size > 1 || groupIds.has(undefined);
   }
 
   ungroupSelected(): boolean {
@@ -327,7 +364,13 @@ export class SelectionController {
   }
 
   private keyDown(event: KeyboardEvent): void {
-    if (this.isTextInput(event.target)) return;
+    if (event.defaultPrevented || this.doc.querySelector('dialog[open]') || this.isTextInput(event.target)) return;
+    if (event.key === 'Escape' && this.contextMenu) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.closeContextMenu(true);
+      return;
+    }
     if (
       (event.ctrlKey || event.metaKey) &&
       !event.altKey &&
@@ -346,25 +389,33 @@ export class SelectionController {
         return;
       }
     }
-    if (!this.options.isActive()) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+      if (this.gesture || event.repeat || !this.options.isSurfaceActive?.()) return;
+      if (event.code === 'KeyV' && !event.shiftKey) {
+        if (this.paste()) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+      if (!this.options.isActive()) return;
       const operation = event.code === 'KeyC' && !event.shiftKey
         ? () => this.copySelected()
         : event.code === 'KeyX' && !event.shiftKey
           ? () => this.cutSelected()
-          : event.code === 'KeyV' && !event.shiftKey
-            ? () => this.paste()
-            : event.code === 'KeyD' && !event.shiftKey
+          : event.code === 'KeyD' && !event.shiftKey
               ? () => this.duplicateSelected()
-              : null;
-      if (operation) {
+              : event.code === 'KeyG'
+                ? () => event.shiftKey ? this.ungroupSelected() : this.groupSelected()
+                : null;
+      if (operation?.()) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        operation();
         return;
       }
     }
-    if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+    if (!this.options.isActive() || event.altKey || event.ctrlKey || event.metaKey ||
+        (event.key !== 'Delete' && event.key !== 'Backspace')) return;
     if (this.selected.size === 0 || this.gesture) return;
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -382,10 +433,7 @@ export class SelectionController {
   }
 
   private selectedStrokes(): Stroke[] {
-    this.selected = expandGroupedStrokeIds(this.engine.strokeManager.strokes, this.selected);
-    return cloneStrokes(
-      this.engine.strokeManager.strokes.filter((stroke) => this.selected.has(stroke.id)),
-    );
+    return this.engine.strokeManager.strokes.filter((stroke) => this.selected.has(stroke.id));
   }
 
   private commitReplacement(before: Stroke[], selected: Set<string>): boolean {
@@ -399,9 +447,14 @@ export class SelectionController {
   }
 
   private showContextMenu(event: MouseEvent): void {
-    if (!this.options.isActive() || this.selected.size === 0) return;
+    if (!this.options.isActive() || this.selected.size === 0 || this.gesture) return;
     const target = event.target as Node | null;
     if (!target || !this.container.contains(target)) return;
+    const bounds = this.bounds();
+    const keyboard = event.button === 0 && event.clientX === 0 && event.clientY === 0;
+    const scale = this.engine.getViewTransform().scale;
+    const point = this.point(event);
+    if (!bounds || (!keyboard && !pointInBounds(point.x, point.y, selectionHandleBounds(bounds, scale)))) return;
     event.preventDefault();
     event.stopPropagation();
     this.options.activate();
@@ -409,8 +462,6 @@ export class SelectionController {
     const menu = this.doc.createElement('div');
     menu.className = 'aether-selection-menu';
     menu.setAttribute('role', 'menu');
-    menu.style.left = `${event.clientX}px`;
-    menu.style.top = `${event.clientY}px`;
     const commands: Array<{
       label: string;
       shortcut?: string;
@@ -423,14 +474,17 @@ export class SelectionController {
       { label: 'Duplicar', shortcut: 'Ctrl+D', enabled: true, run: () => this.duplicateSelected() },
       {
         label: 'Agrupar',
+        shortcut: 'Ctrl+G',
         enabled: this.canGroupSelected(),
         run: () => this.groupSelected(),
       },
       {
         label: 'Desagrupar',
+        shortcut: 'Ctrl+Shift+G',
         enabled: this.canUngroupSelected(),
         run: () => this.ungroupSelected(),
       },
+      { label: 'Eliminar', shortcut: 'Supr', enabled: true, run: () => this.deleteSelected() },
       {
         label: 'Convertir selección a Markdown',
         enabled: !!this.options.convertSelection,
@@ -454,21 +508,39 @@ export class SelectionController {
         button.appendChild(shortcut);
       }
       button.addEventListener('click', () => {
+        this.closeContextMenu(true);
         command.run();
-        this.closeContextMenu();
       });
       menu.appendChild(button);
     }
     this.doc.body.appendChild(menu);
     this.contextMenu = menu;
+    const viewport = this.doc.documentElement;
+    const rect = menu.getBoundingClientRect();
+    const surface = this.container.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(keyboard ? surface.left + 12 : event.clientX, viewport.clientWidth - rect.width - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(keyboard ? surface.top + 12 : event.clientY, viewport.clientHeight - rect.height - 4))}px`;
+    menu.querySelector('button')?.focus();
+    menu.addEventListener('keydown', (key) => {
+      const buttons = Array.from(menu.querySelectorAll('button:not(:disabled)')) as HTMLButtonElement[];
+      const current = buttons.indexOf(this.doc.activeElement as HTMLButtonElement);
+      const delta = key.key === 'ArrowDown' ? 1 : key.key === 'ArrowUp' ? -1 : 0;
+      if (delta) {
+        key.preventDefault();
+        buttons[(current + delta + buttons.length) % buttons.length]?.focus();
+      } else if (key.key === 'Tab') {
+        this.closeContextMenu(true);
+      }
+    });
   }
 
-  private closeContextMenu(): void {
+  private closeContextMenu(restoreFocus = false): void {
+    if (restoreFocus && this.contextMenu) this.container.focus({ preventScroll: true });
     this.contextMenu?.remove();
     this.contextMenu = null;
   }
 
-  private point(event: PointerEvent): Point2 {
+  private point(event: Pick<MouseEvent, 'clientX' | 'clientY'>): Point2 {
     const [x, y] = this.engine.screenToDrawing(event.clientX, event.clientY, this.container);
     return { x, y };
   }
@@ -479,7 +551,7 @@ export class SelectionController {
 
   private refreshOverlay(): void {
     const gesture = this.gesture;
-    const marquee = gesture?.kind === 'marquee'
+    const marquee = gesture?.kind === 'marquee' && !gesture.lasso
       ? normalizedBounds(
           gesture.start.x,
           gesture.start.y,
@@ -487,7 +559,7 @@ export class SelectionController {
           gesture.current.y,
         )
       : null;
-    let bounds = gesture && gesture.kind !== 'marquee' ? gesture.bounds : this.bounds();
+    let bounds = gesture ? gesture.bounds : this.bounds();
     if (bounds && gesture && gesture.kind !== 'marquee' && gesture.preview) {
       const { scale, offsetX, offsetY } = gesture.preview;
       bounds = {
@@ -497,7 +569,7 @@ export class SelectionController {
         height: bounds.height * scale,
       };
     }
-    this.engine.setSelectionOverlay(bounds, marquee);
+    this.engine.setSelectionOverlay(bounds, marquee, gesture?.kind === 'marquee' ? gesture.lasso : null);
   }
 
   private repaint(): void {

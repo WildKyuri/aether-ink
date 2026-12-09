@@ -72,7 +72,7 @@
             </button>
             <div id="toolbar-tools" class="toolbar-tools">
               <div class="group" role="group" aria-label="Herramientas">
-                <button type="button" class="icon" data-tool="selection" title="Selección (V; Escape para deseleccionar)" aria-label="Selección">
+                <button type="button" class="icon" data-tool="selection" title="Selección rectangular (V; Shift para alternar; Escape para deseleccionar)" aria-label="Selección">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>
                 </button>
                 <button type="button" class="icon" data-tool="pen" title="Lápiz (1)" aria-label="Lápiz">
@@ -92,7 +92,7 @@
                 </button>
               </div>
 
-              <div class="group" role="group" aria-label="Tinta">
+              <div id="ink-controls" class="group" role="group" aria-label="Tinta">
                 <label class="swatch">
                   <input id="color" type="color" title="Color de la herramienta" aria-label="Color" />
                 </label>
@@ -101,6 +101,7 @@
                   <input id="size" type="number" min="0.5" max="128" step="0.5" title="Grosor de la herramienta" aria-label="Grosor" />
                 </label>
               </div>
+              <button id="selection-lasso" type="button" class="action" title="Alternar lazo (L)" aria-pressed="false" hidden>Lazo</button>
 
               <div class="group" role="group" aria-label="Historial">
                 <button id="undo" type="button" class="icon" title="Deshacer (Ctrl+Z)" aria-label="Deshacer">

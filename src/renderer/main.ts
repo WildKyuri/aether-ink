@@ -67,6 +67,7 @@ const tools = new ToolManager();
 const editor = new Editor(
   surface,
   {
+    canEdit: () => !!current && !current.readonly,
     onChange: () => scheduleSave(),
     onToolChange: () => syncToolbar(),
     onSelectionChange: () => {},
@@ -131,7 +132,13 @@ function syncToolbar(): void {
     if (pressed) activeButton = button;
   }
   panButton.setAttribute('aria-pressed', String(pan));
-  toolbarCurrentTool.textContent = activeButton.getAttribute('aria-label');
+  const selecting = tool === 'selection';
+  const lasso = el('selection-lasso');
+  el('ink-controls').hidden = selecting;
+  lasso.hidden = !selecting;
+  lasso.setAttribute('aria-pressed', String(editor.selection.lasso));
+  toolbarCurrentTool.textContent = selecting && editor.selection.lasso && !pan
+    ? 'Lazo' : activeButton.getAttribute('aria-label');
   colorInput.disabled = pan || (tool !== 'pen' && tool !== 'highlighter');
   sizeInput.disabled = pan || tool === 'selection';
   colorInput.value = tools.activeColor;
@@ -444,9 +451,16 @@ function bindUi(): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) {
     button.addEventListener('click', () => {
       const tool = button.dataset.tool as 'selection' | 'pen' | 'highlighter' | 'eraser';
+      if (tool === 'selection') editor.selection.lasso = false;
       editor.setTool(tool);
     });
   }
+  el('selection-lasso').addEventListener('click', () => {
+    editor.selection.interrupt();
+    editor.selection.lasso = !editor.selection.lasso;
+    syncToolbar();
+    surface.focus({ preventScroll: true });
+  });
 
   colorInput.addEventListener('change', () => {
     tools.setColor(colorInput.value);
@@ -572,10 +586,15 @@ function bindUi(): void {
     }
     if (!mod && !event.altKey && !event.shiftKey) {
       const key = event.key.toLowerCase();
-      const mapped = { v: 'selection', 1: 'pen', 2: 'eraser', 3: 'highlighter' } as const;
+      const mapped = { v: 'selection', l: 'selection', 1: 'pen', 2: 'eraser', 3: 'highlighter' } as const;
       const tool = mapped[key as keyof typeof mapped];
       if (tool) {
         event.preventDefault();
+        if (event.repeat) return;
+        if (tool === 'selection') {
+          editor.selection.interrupt();
+          editor.selection.lasso = key === 'l' && (tools.activeTool !== 'selection' || !editor.selection.lasso);
+        }
         editor.setTool(tool);
         surface.focus({ preventScroll: true });
       }

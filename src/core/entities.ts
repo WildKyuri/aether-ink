@@ -21,7 +21,7 @@ export interface Stroke {
   color: string;
   size: number;
   opacity: number;
-  points: Point[];
+  readonly points: readonly Point[];
   hasPressure: boolean;
   /** Omitted on classic strokes and on older Blackboard files. */
   ink?: PrecisionInk;

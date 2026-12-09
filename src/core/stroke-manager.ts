@@ -1,6 +1,7 @@
-import type { Point, Stroke } from './entities';
+import type { Stroke } from './entities';
 import type { Bounds } from './geometry';
 import { StrokeIndex } from './stroke-index';
+import { translateStroke } from './selection-geometry';
 
 export interface Command {
   execute(): void;
@@ -41,10 +42,8 @@ export class StrokeManager {
     if (index === -1) return;
     const before = this.strokes.slice();
     const stroke = before[index];
-    this.strokes[index] = {
-      ...stroke,
-      points: stroke.points.map(([x, y, pressure]): Point => [x + dx, y + dy, pressure]),
-    };
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) return;
+    this.strokes[index] = translateStroke(stroke, dx, dy);
     this.indexDirty = true;
     this.commitReplace(before);
   }

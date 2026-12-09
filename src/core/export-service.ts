@@ -1,4 +1,4 @@
-import { getStroke } from 'perfect-freehand';
+import { classicOutline } from './classic-ink';
 import type { Stroke, Background } from './entities';
 import { tracePrecisionInk, type PrecisionInk } from './precision-ink';
 
@@ -62,11 +62,8 @@ export function exportSvg(strokes: Stroke[], background: Background): string {
   }
 
   const paths = strokes.map((stroke) => {
-    const d = stroke.ink ? precisionSvgPath(stroke, stroke.ink) : getSvgPathFromStroke(getStroke(stroke.points, {
-      size: stroke.size,
-      thinning: 0.5,
-      simulatePressure: !stroke.hasPressure,
-    }));
+    const d = stroke.ink ? precisionSvgPath(stroke, stroke.ink)
+      : getSvgPathFromStroke(classicOutline(stroke.points, stroke.size, stroke.hasPressure));
     return `<path d="${d}" fill="${stroke.color}" opacity="${stroke.opacity}"/>`;
   });
 
