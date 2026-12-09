@@ -499,9 +499,9 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
       bubbles: true, cancelable: true, pointerId: 7, pointerType: 'pen', isPrimary: true,
       pressure: 0.6, clientX: rect.left + x, clientY: rect.top + y, buttons: type === 'pointerup' ? 0 : 1,
     }));
-    fire('pointerdown', 120, 120);
-    for (let i = 1; i <= 6; i++) fire('pointermove', 120 + i * 12, 120 + i * 8);
-    fire('pointerup', 192, 168);
+    fire('pointerdown', 240, 120);
+    for (let i = 1; i <= 6; i++) fire('pointermove', 240 + i * 12, 120 + i * 8);
+    fire('pointerup', 312, 168);
 
     // Exercise a generic event target, concurrent pointers, unpressed hover, and barrel clicks.
     const surface = document.getElementById('surface');
@@ -555,7 +555,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     pageGuide.value = 'free';
     pageGuide.dispatchEvent(new Event('change', { bubbles: true }));
     const deviceScale = ink.width / surface.clientWidth;
-    const cropX = Math.floor(85 * deviceScale), cropY = Math.floor(80 * deviceScale);
+    const cropX = Math.floor(205 * deviceScale), cropY = Math.floor(80 * deviceScale);
     const comparisonCanvas = document.createElement('canvas');
     comparisonCanvas.width = Math.ceil(200 * deviceScale);
     comparisonCanvas.height = Math.ceil(145 * deviceScale);
@@ -568,30 +568,51 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
       return comparisonCtx.getImageData(0, 0, width, height).data;
     };
     const samePixels = (a, b) => a.every((value, index) => value === b[index]);
+    const pixelDifference = (a, b) => {
+      let count = 0, max = 0;
+      let left = comparisonCanvas.width, top = comparisonCanvas.height, right = 0, bottom = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        let delta = 0;
+        for (let channel = 0; channel < 4; channel++) {
+          delta = Math.max(delta, Math.abs(a[i + channel] - b[i + channel]));
+        }
+        if (!delta) continue;
+        count++;
+        max = Math.max(max, delta);
+        const x = (i / 4) % comparisonCanvas.width;
+        const y = Math.floor(i / 4 / comparisonCanvas.width);
+        left = Math.min(left, x); top = Math.min(top, y);
+        right = Math.max(right, x); bottom = Math.max(bottom, y);
+      }
+      return { count, max, left, top, right, bottom };
+    };
     const beforeMarker = await frameImage();
     document.querySelector('[data-tool="highlighter"]').click();
-    // Keep the overlapping pen outline inside the clip: software AA can differ at a clipped edge.
-    fire('pointerdown', 135, 119);
-    for (let x = 150; x <= 240; x += 15) fire('pointermove', x, 119 + (x - 135) * 0.7);
-    fire('pointerup', 240, 192.5);
+    // Isolate the overlapping ink from the long stroke drawn through the toolbar gap.
+    fire('pointerdown', 230, 119);
+    for (let x = 245; x <= 365; x += 15) fire('pointermove', x, 119 + (x - 230) * 0.55);
+    fire('pointerup', 365, 193.25);
     const withMarker = await frameImage();
     document.querySelector('[data-tool="eraser"]').click();
     // A fast lift with no intermediate move still erases across the whole sweep.
-    fire('pointerdown', 182, 105);
-    fire('pointerup', 182, 210);
+    fire('pointerdown', 302, 105);
+    fire('pointerup', 302, 210);
     const erasedRegion = await frameImage();
     const undo = document.getElementById('undo');
     const redo = document.getElementById('redo');
     undo.click();
-    const originalRestored = samePixels(await frameImage(), withMarker);
+    const restoredDiff = pixelDifference(await frameImage(), withMarker);
+    const originalRestored = restoredDiff.count === 0;
     redo.click();
-    const fullRepaintMatches = samePixels(await frameImage(), erasedRegion);
+    const erasedDiff = pixelDifference(await frameImage(), erasedRegion);
+    const fullRepaintMatches = erasedDiff.count === 0;
+    if (!originalRestored || !fullRepaintMatches) console.warn('SMOKE píxeles', JSON.stringify({ restoredDiff, erasedDiff, deviceScale }));
     undo.click();
     undo.click();
     const damageOk = !samePixels(withMarker, beforeMarker) && !samePixels(erasedRegion, withMarker) &&
       originalRestored && fullRepaintMatches && samePixels(await frameImage(), beforeMarker);
-    fire('pointerdown', 182, 105);
-    fire('pointermove', 182, 210);
+    fire('pointerdown', 302, 105);
+    fire('pointermove', 302, 210);
     const previewErasesInk = !samePixels(await frameImage(), beforeMarker);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
     await api.documents.flush(target.id);
@@ -607,6 +628,33 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const penOk = pen?.hasPressure && pen.points.length === 2 &&
       pen.points.every((point) => Math.abs(point[2] - 0.42) < 0.001);
     const previewNotSaved = previewErasesInk && escapeRestoredInk && reopened.file.strokes[0]?.points.length === 7;
+
+    document.getElementById('settings').click();
+    const mode = document.getElementById('set-writing-mode');
+    const smoothing = document.getElementById('set-writing-smoothing');
+    const curve = document.getElementById('set-writing-pressure');
+    const saveSettings = async (accept) => {
+      document.getElementById('settings-save').click();
+      for (let i = 0; i < 50; i++) {
+        if (accept(await api.settings.get())) return true;
+        await sleep(20);
+      }
+      return false;
+    };
+    smoothing.value = '0.4';
+    curve.value = '1.3';
+    const customSaved = await saveSettings(value => value.writingSmoothing === 0.4 && value.writingPressureCurve === 1.3);
+    mode.value = 'classic';
+    mode.dispatchEvent(new Event('change'));
+    const classicSaved = smoothing.disabled && curve.disabled &&
+      await saveSettings(value => value.writingMode === 'classic');
+    document.getElementById('settings-reset-writing').click();
+    const defaultsSaved = !smoothing.disabled && !curve.disabled && await saveSettings(value =>
+      value.writingMode === 'precision' && value.writingSmoothing === 0 && value.writingPressureCurve === 1);
+    document.getElementById('settings-dialog').close();
+    const unchanged = await api.documents.open(target.id);
+    const writingOk = customSaved && classicSaved && defaultsSaved && pen?.ink?.version === 1 &&
+      JSON.stringify(unchanged.file.strokes) === JSON.stringify(reopened.file.strokes);
 
     const other = await api.documents.create('Humo vacío');
     const otherOpen = await api.documents.open(other.id);
@@ -641,13 +689,13 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
 
     return {
       ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0 &&
-        !!penOk && debugOk && uiOk && previewNotSaved,
+        !!penOk && debugOk && uiOk && previewNotSaved && writingOk,
       penOk,
       debugOk,
       ui: { brandOk, sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
       interaction: { penFocusOk, handHeld, handRestored },
       rendering: { damageOk, originalRestored, fullRepaintMatches },
-      persistence: { previewNotSaved },
+      persistence: { previewNotSaved, writingOk },
       toolbar: { centered, cancelOk, dragOk, collapsed, gapOk, buttonHit },
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,
