@@ -6,7 +6,8 @@ import { SelectionController } from '../core/selection-controller';
 import { SpacePan } from '../core/space-pan';
 import { ScrubbyZoom } from '../core/scrubby-zoom';
 import { eraseSweep } from '../core/eraser-service';
-import { isInContact, isPrimaryContact, pressureOf, strokeSamples } from '../core/pointer-samples';
+import { hasContactPressure, isInContact, isPrimaryContact, pressureOf, strokeSamples } from '../core/pointer-samples';
+import { DEFAULT_PRECISION_INK, type PrecisionInk } from '../core/precision-ink';
 import { enableInputDebug, logInput, toggleInputDebug } from './input-diagnostics';
 
 /** Screen-px margin kept around the drawing when fitting it into the pane. */
@@ -32,6 +33,7 @@ export class Editor {
   readonly selection: SelectionController;
   /** Captures every coalesced pointer sample instead of the rAF-aligned subset. */
   highFidelityInput = true;
+  writingInk: PrecisionInk | undefined = DEFAULT_PRECISION_INK;
 
   private readonly host: HTMLElement;
   private readonly options: EditorOptions;
@@ -302,6 +304,7 @@ export class Editor {
       return;
     }
     const tool = this.tools.activeTool;
+    const precision = this.engine.precisionStroke;
     const rect = this.host.getBoundingClientRect();
     for (const sample of samples) {
       const [x, y] = this.engine.screenToDrawing(sample.clientX, sample.clientY, this.host, rect);
@@ -310,7 +313,8 @@ export class Editor {
       } else if (!this.engine.strokeInProgress) {
         logInput('punto descartado por el motor: no hay trazo activo');
       } else {
-        this.engine.addPoint([x, y, pressureOf(sample)]);
+        const reported = precision && hasContactPressure(sample);
+        this.engine.addPoint([x, y, reported ? sample.pressure : pressureOf(sample)], reported);
       }
     }
   }
@@ -378,7 +382,7 @@ export class Editor {
       this.eraseBefore = this.engine.strokeManager.strokes.slice();
       this.eraseLast = null;
     } else {
-      this.engine.beginStroke(event.pointerType);
+      this.engine.beginStroke(this.tools.activeTool === 'pen' ? this.writingInk : undefined);
     }
     this.handlePoint(event);
   }
@@ -444,9 +448,10 @@ export class Editor {
       logInput(`up #${event.pointerId} ignorado: el trazo es de #${this.strokePointerId}`);
       return;
     }
-    if (this.eraseBefore && event.type === 'pointerup') {
+    if (event.type === 'pointerup' && (this.eraseBefore || this.engine.precisionStroke)) {
       const [x, y] = this.engine.screenToDrawing(event.clientX, event.clientY, this.host);
-      this.eraseSegment(x, y);
+      if (this.eraseBefore) this.eraseSegment(x, y);
+      else this.engine.addReleasePoint(x, y);
     }
     this.finishStroke();
   }

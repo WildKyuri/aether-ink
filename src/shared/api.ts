@@ -42,6 +42,9 @@ export interface AppSettings {
   readonly eraserSize: number;
   readonly paletteColors: string[];
   readonly defaultPageGuide: PageGuideMode;
+  readonly writingMode: 'precision' | 'classic';
+  readonly writingSmoothing: number;
+  readonly writingPressureCurve: number;
   readonly ollamaBaseUrl: string;
   readonly ollamaModel: string;
   readonly ollamaTimeoutSeconds: number;

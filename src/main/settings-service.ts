@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { AppSettings } from '../shared/api';
 import { atomicWrite } from './fs-repository';
+import { DEFAULT_PRECISION_INK } from '../core/precision-ink';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const MODEL = /^[A-Za-z0-9._:/-]{1,120}$/;
@@ -14,6 +15,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   eraserSize: 8,
   paletteColors: ['#f2f4f8', '#ff5c5c', '#7bd88f', '#6cb6ff', '#ffd166', '#c792ea', '#22d3ee', '#9aa4b2'],
   defaultPageGuide: 'a4-cornell',
+  writingMode: 'precision',
+  writingSmoothing: DEFAULT_PRECISION_INK.smoothing,
+  writingPressureCurve: DEFAULT_PRECISION_INK.pressureCurve,
   ollamaBaseUrl: 'http://127.0.0.1:11434',
   ollamaModel: 'glm-ocr:q8_0',
   ollamaTimeoutSeconds: 180,
@@ -67,6 +71,10 @@ export function validateSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
     defaultPageGuide: modes.includes(value.defaultPageGuide as typeof modes[number])
       ? (value.defaultPageGuide as AppSettings['defaultPageGuide'])
       : base.defaultPageGuide,
+    writingMode: value.writingMode === 'classic' || value.writingMode === 'precision'
+      ? value.writingMode : base.writingMode,
+    writingSmoothing: clamp(value.writingSmoothing, base.writingSmoothing, 0, 1),
+    writingPressureCurve: clamp(value.writingPressureCurve, base.writingPressureCurve, 0.5, 2),
     ollamaBaseUrl: baseUrl,
     ollamaModel: typeof value.ollamaModel === 'string' && MODEL.test(value.ollamaModel.trim())
       ? value.ollamaModel.trim()

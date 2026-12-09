@@ -35,6 +35,12 @@ export function pressureOf(event: PointerSampleLike): number {
   return pressure > 1 ? 1 : pressure;
 }
 
+/** Zero can be a real light contact when the primary button is still down. */
+export function hasContactPressure(event: PointerSampleLike): boolean {
+  return Number.isFinite(event.pressure) && event.pressure >= 0 && event.pressure <= 1 &&
+    (event.pointerType === 'pen' || (event.pressure > 0 && event.pressure !== 0.5));
+}
+
 /**
  * Coordinates for one pointer event, in order. Chrome's coalesced samples are used when the
  * device provides them; `getCoalescedEvents` can return an empty list (pointerdown, some

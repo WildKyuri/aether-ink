@@ -117,22 +117,23 @@ function erasedFragments(
 
     // Keep every run of consecutive points the rubber did not touch. An edge that crosses
     // the eraser ends the current run even when both of its endpoints are outside.
+    const minimum = stroke.ink ? 1 : 2;
     const runs: Point[][] = [];
     let run: Point[] = [];
     for (let i = 0; i < n; i++) {
       if (pointHit[i]) {
         // The rubber covers this point: whatever run was open stops here.
-        if (run.length >= 2) runs.push(run);
+        if (run.length >= minimum) runs.push(run);
         run = [];
         continue;
       }
       run.push(pts[i]);
       if (i < n - 1 && edgeHit[i]) {
-        if (run.length >= 2) runs.push(run);
+        if (run.length >= minimum) runs.push(run);
         run = [];
       }
     }
-    if (run.length >= 2) runs.push(run);
+    if (run.length >= minimum) runs.push(run);
 
     replacements.set(stroke, runs.map((points, k) => ({
       ...stroke,

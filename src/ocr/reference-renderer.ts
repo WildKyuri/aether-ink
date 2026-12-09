@@ -1,5 +1,6 @@
 import { getStroke } from 'perfect-freehand';
 import type { RecognitionSnapshot, ReferenceImage, ReferenceRenderer } from '../core/recognition';
+import { tracePrecisionInk } from '../core/precision-ink';
 
 const PADDING = 20;
 const MAX_SIDE = 2048;
@@ -46,20 +47,24 @@ export class CanvasReferenceRenderer implements ReferenceRenderer {
     ctx.translate(-bounds.x + PADDING, -bounds.y + PADDING);
     for (const stroke of snapshot.strokes) {
       throwIfAborted(signal);
-      const outline = getStroke(stroke.points.map((point) => [point[0], point[1], point[2]]), {
-        size: stroke.size,
-        thinning: 0.5,
-        simulatePressure: !stroke.hasPressure,
-      });
-      if (outline.length < 2) continue;
       ctx.beginPath();
-      ctx.moveTo(outline[0][0], outline[0][1]);
-      for (let i = 1; i < outline.length - 1; i++) {
-        const current = outline[i];
-        const next = outline[i + 1];
-        ctx.quadraticCurveTo(current[0], current[1], (current[0] + next[0]) / 2, (current[1] + next[1]) / 2);
+      if (stroke.ink) {
+        tracePrecisionInk(ctx, stroke.points, stroke.size, stroke.hasPressure, stroke.ink);
+      } else {
+        const outline = getStroke(stroke.points.map((point) => [point[0], point[1], point[2]]), {
+          size: stroke.size,
+          thinning: 0.5,
+          simulatePressure: !stroke.hasPressure,
+        });
+        if (outline.length < 2) continue;
+        ctx.moveTo(outline[0][0], outline[0][1]);
+        for (let i = 1; i < outline.length - 1; i++) {
+          const current = outline[i];
+          const next = outline[i + 1];
+          ctx.quadraticCurveTo(current[0], current[1], (current[0] + next[0]) / 2, (current[1] + next[1]) / 2);
+        }
+        ctx.closePath();
       }
-      ctx.closePath();
       if (snapshot.scope === 'selection') {
         ctx.globalAlpha = Math.max(0.2, Math.min(1, stroke.opacity)) *
           (stroke.tool === 'highlighter' ? 0.5 : 1);

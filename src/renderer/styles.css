@@ -469,7 +469,8 @@ button.ghost { background: transparent; }
 }
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .settings-grid label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
-.settings-grid input { background: #0a0c0f; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--text); }
+.settings-grid :is(input, select) { background: #0a0c0f; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--text); }
+.settings-grid h3 { margin: 0; }
 .span-2 { grid-column: 1 / -1; }
 
 /* Temporary input diagnostics overlay (AETHER_INPUT_DEBUG=1). */

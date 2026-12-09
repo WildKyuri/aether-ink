@@ -44,6 +44,7 @@ function canonicalPayload(file: BlackboardFile, strokes: readonly SnapshotStroke
       opacity: stroke.opacity,
       points: stroke.points,
       hasPressure: stroke.hasPressure,
+      ink: stroke.ink,
       timestamp: stroke.timestamp,
     })),
   });
@@ -64,6 +65,7 @@ function freezeSnapshot(snapshot: RecognitionSnapshot): RecognitionSnapshot {
   for (const stroke of snapshot.strokes) {
     for (const point of stroke.points) Object.freeze(point);
     Object.freeze(stroke.points);
+    if (stroke.ink) Object.freeze(stroke.ink);
     Object.freeze(stroke);
   }
   Object.freeze(snapshot.strokes);
@@ -89,6 +91,7 @@ export async function createRecognitionSnapshot(
     opacity: finite(stroke.opacity, 1),
     points: stroke.points.map((point) => [finite(point[0]), finite(point[1]), finite(point[2], 0.5)] as const),
     hasPressure: stroke.hasPressure,
+    ...(stroke.ink && { ink: { ...stroke.ink } }),
     timestamp: finite(stroke.timestamp),
   }));
   const fingerprint = await sha256(canonicalPayload(file, strokes));

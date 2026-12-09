@@ -36,7 +36,7 @@
         <ul id="doc-list" class="doc-list" aria-label="Documentos"></ul>
 
         <footer id="sidebar-footer" class="sidebar-footer">
-          <button id="settings" type="button" class="action" title="Ajustes de OCR y Ollama">
+          <button id="settings" type="button" class="action" title="Ajustes de escritura y OCR">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
             <span>Ajustes</span>
           </button>
@@ -209,11 +209,22 @@
           <button type="submit" class="ghost" aria-label="Cerrar">Cerrar</button>
         </header>
         <div class="dialog-body settings-grid">
+          <h3 class="span-2">Escritura</h3>
+          <label>Motor <select id="set-writing-mode">
+            <option value="precision">Precisión</option>
+            <option value="classic">Clásico</option>
+          </select></label>
+          <label>Suavizado de trayectoria <input id="set-writing-smoothing" type="number" min="0" max="1" step="0.1" required /></label>
+          <label>Curva de presión <input id="set-writing-pressure" type="number" min="0.5" max="2" step="0.1" required /></label>
+          <button id="settings-reset-writing" type="button">Restaurar escritura</button>
+          <p class="muted span-2">Solo para trazos nuevos del lápiz. Suavizado 0 conserva las posiciones; curva 1 es lineal, por debajo de 1 engrosa con menos presión.</p>
+          <h3 class="span-2">OCR</h3>
           <label>Ollama URL <input id="set-url" type="text" /></label>
           <label>Modelo <input id="set-model" type="text" /></label>
           <label>Timeout (s) <input id="set-timeout" type="number" min="5" max="600" /></label>
           <label>Reintentos <input id="set-retries" type="number" min="1" max="3" /></label>
           <p id="ocr-status" class="muted span-2"></p>
+          <p id="settings-error" class="muted span-2" role="status" hidden></p>
         </div>
         <footer class="dialog-footer">
           <button id="settings-save" type="button">Guardar ajustes</button>

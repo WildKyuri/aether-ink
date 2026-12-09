@@ -1,5 +1,6 @@
 import type { PageGuide } from './page-guide';
 import { DEFAULT_PAGE_GUIDE, clonePageGuide, pageSize, validatePageGuide } from './page-guide';
+import { readPrecisionInk, type PrecisionInk } from './precision-ink';
 
 /** Native Aether Ink document format. Keeps the Obsidian Blackboard schema (v3). */
 export const FILE_EXTENSION = 'blackboard';
@@ -22,6 +23,8 @@ export interface Stroke {
   opacity: number;
   points: Point[];
   hasPressure: boolean;
+  /** Omitted on classic strokes and on older Blackboard files. */
+  ink?: PrecisionInk;
   timestamp: number;
 }
 
@@ -97,6 +100,11 @@ export function validateFileData(raw: unknown): BlackboardFile | null {
     )
     .map((stroke) => {
       const sanitized = { ...stroke };
+      if (sanitized.ink !== undefined) {
+        const ink = readPrecisionInk(sanitized.ink);
+        if (ink) sanitized.ink = ink;
+        else delete sanitized.ink;
+      }
       if (
         typeof sanitized.groupId !== 'string' ||
         sanitized.groupId.length === 0 ||

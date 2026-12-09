@@ -5,8 +5,9 @@ import { clonePageGuide, pageGuideBounds, pageGuideLines } from './page-guide';
 import { StrokeManager } from './stroke-manager';
 import { ToolManager } from './tool-manager';
 import { fitContentToBox, screenToContent, centerContentInBox, type Bounds, type ViewTransform } from './geometry';
-import { intersects, strokePointBounds } from './selection-geometry';
+import { intersects, strokeBounds, strokePointBounds } from './selection-geometry';
 import { performanceDiagnostics } from './performance-diagnostics';
+import { tracePrecisionInk, type PrecisionInk } from './precision-ink';
 
 /** Zoom limits applied by setView and zoomAt. */
 const MIN_SCALE = 0.1;
@@ -25,6 +26,13 @@ interface SelectionTransform {
   view: ViewTransform;
 }
 
+interface LiveInkPath {
+  readonly size: number;
+  readonly hasPressure: boolean;
+  readonly prefix: Path2D;
+  count: number;
+}
+
 export class DrawingEngine {
   readonly: boolean = false;
   warnings: string[] = [];
@@ -37,7 +45,9 @@ export class DrawingEngine {
   private staticCtx: CanvasRenderingContext2D;
   private activeCtx: CanvasRenderingContext2D;
   private activePoints: Point[] = [];
-  private activePointerType: string = '';
+  private activeInk?: PrecisionInk;
+  private activeHasPressure = false;
+  private liveInkPath?: LiveInkPath;
   private isDrawing: boolean = false;
   staticDirty: boolean = true;
   private readonly damagedStrokes = new Set<Stroke>();
@@ -114,21 +124,36 @@ export class DrawingEngine {
     return this.isDrawing;
   }
 
-  beginStroke(pointerType: string): void {
+  beginStroke(ink?: PrecisionInk): void {
     this.isDrawing = true;
-    this.activePointerType = pointerType;
+    this.activeInk = ink;
+    this.activeHasPressure = false;
+    this.liveInkPath = undefined;
     this.activePoints = [];
   }
 
-  addPoint(point: Point): void {
+  get precisionStroke(): boolean {
+    return this.activeInk !== undefined;
+  }
+
+  addPoint(point: Point, reportedPressure = false): void {
     if (!this.isDrawing) return;
-    // Skip zero-length segments (e.g. the pointerup point landing on the last move
-    // position) so capturing the release point doesn't add a duplicate.
+    if (!Number.isFinite(point[0]) || !Number.isFinite(point[1])) return;
     const last = this.activePoints[this.activePoints.length - 1];
-    if (last && last[0] === point[0] && last[1] === point[1]) return;
+    if (this.activeInk) this.activeHasPressure ||= reportedPressure;
+    if (last && last[0] === point[0] && last[1] === point[1] &&
+        (!this.activeInk || last[2] === point[2])) return;
+    if (!this.activeInk) this.activeHasPressure ||= point[2] !== 0.5;
     this.activePoints.push(point);
     this.activeDirty = true;
     this.requestRender();
+  }
+
+  addReleasePoint(x: number, y: number): void {
+    const last = this.activePoints[this.activePoints.length - 1];
+    // Pointerup reports pressure outside contact. Extend only the geometry, using the last
+    // in-contact width rather than inventing a taper from the release pressure.
+    if (this.activeInk && last) this.addPoint([x, y, last[2]]);
   }
 
   endStroke(): boolean {
@@ -144,10 +169,15 @@ export class DrawingEngine {
         size: this.toolManager.activeSize,
         opacity: this.toolManager.activeOpacity,
         points: [...this.activePoints],
-        hasPressure: this.activePoints.some(p => p[2] !== 0.5),
+        hasPressure: this.activeHasPressure,
+        ...(this.activeInk && { ink: this.activeInk }),
         timestamp: Date.now(),
       };
       this.strokeManager.addStroke(stroke);
+      if (stroke.ink) {
+        const path = this.precisionPreview(stroke.size, stroke.ink);
+        this.cachePrecisionPath(stroke, path);
+      }
       this.invalidateStroke(stroke);
     }
 
@@ -158,6 +188,8 @@ export class DrawingEngine {
   cancelStroke(): void {
     this.isDrawing = false;
     this.activePoints = [];
+    this.activeInk = undefined;
+    this.liveInkPath = undefined;
     this.activeDirty = true;
     this.requestRender();
   }
@@ -680,20 +712,37 @@ export class DrawingEngine {
     ctx.setTransform(dpr * this.view.scale, 0, 0, dpr * this.view.scale, dpr * this.view.offsetX, dpr * this.view.offsetY);
 
     if (this.activePoints.length > 0) {
-      const outlinePoints = getStroke(this.activePoints, {
-        size: this.toolManager.activeSize,
-        thinning: 0.5,
-        simulatePressure: !this.activePoints.some(p => p[2] !== 0.5),
-      });
-
       ctx.globalAlpha = this.toolManager.activeOpacity;
       ctx.fillStyle = this.toolManager.activeColor;
-      ctx.fill(this.makePath(outlinePoints));
+      const size = this.toolManager.activeSize;
+      if (this.activeInk) {
+        ctx.fill(this.precisionPreview(size, this.activeInk));
+      } else {
+        ctx.fill(this.makePath(getStroke(this.activePoints, {
+          size, thinning: 0.5, simulatePressure: !this.activeHasPressure,
+        })));
+      }
     }
 
     this.renderSelectionOverlay(ctx);
 
     ctx.restore();
+  }
+
+  private precisionPreview(size: number, style: PrecisionInk): Path2D {
+    const hasPressure = this.activeHasPressure;
+    let live = this.liveInkPath;
+    if (!live || live.size !== size || live.hasPressure !== hasPressure) {
+      this.liveInkPath = live = { size, hasPressure, prefix: new Path2D(), count: 0 };
+    }
+    // Only the last sample lacks its next neighbour. Keep it provisional, but
+    // paint it now so the visible endpoint follows the pen without a sample of lag.
+    const stableCount = this.activePoints.length - 1;
+    tracePrecisionInk(live.prefix, this.activePoints, size, hasPressure, style, live.count, stableCount);
+    live.count = stableCount;
+    const path = new Path2D(live.prefix);
+    tracePrecisionInk(path, this.activePoints, size, hasPressure, style, stableCount);
+    return path;
   }
 
   private renderSelectionOverlay(ctx: CanvasRenderingContext2D): void {
@@ -767,6 +816,12 @@ export class DrawingEngine {
       return cached.path;
     }
 
+    if (stroke.ink) {
+      const path = new Path2D();
+      tracePrecisionInk(path, stroke.points, stroke.size, stroke.hasPressure, stroke.ink);
+      this.cachePrecisionPath(stroke, path);
+      return path;
+    }
     const outlinePoints = getStroke(stroke.points, {
       size: stroke.size,
       thinning: 0.5,
@@ -789,7 +844,17 @@ export class DrawingEngine {
         this.outlineBounds.set(stroke, { x: minX, y: minY, width: maxX - minX, height: maxY - minY });
       }
     }
-    const cost = outlinePoints.length;
+    this.cachePath(stroke, path, outlinePoints.length);
+    return path;
+  }
+
+  private cachePrecisionPath(stroke: Stroke, path: Path2D): void {
+    const bounds = strokeBounds(stroke);
+    if (bounds) this.outlineBounds.set(stroke, bounds);
+    this.cachePath(stroke, path, stroke.points.length * 8);
+  }
+
+  private cachePath(stroke: Stroke, path: Path2D, cost: number): void {
     if (cost <= PATH_POINT_BUDGET) {
       while (this.pathPoints + cost > PATH_POINT_BUDGET || this.paths.size >= PATH_COUNT_LIMIT) {
         const oldest = this.paths.keys().next().value!;
@@ -799,7 +864,6 @@ export class DrawingEngine {
       this.paths.set(stroke, { path, cost });
       this.pathPoints += cost;
     }
-    return path;
   }
 
   private makePath(points: number[][]): Path2D {

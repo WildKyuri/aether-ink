@@ -16,9 +16,10 @@ escritura en vault.
 
 ## Lorien
 
-Se usó únicamente como referencia de comportamiento (captura de puntero,
-presión y gestos). Lorien es GPLv3: **no se copió código suyo** en este
-proyecto MIT.
+Lorien se usó como referencia funcional y técnica de captura, contornos,
+presión y gestos. La etiqueta `v0.6.0` y el `main` consultado publican
+su código bajo licencia MIT, de Marcus Brummer. **No se copió código
+ni se incorporaron recursos de Lorien** a Aether Ink.
 
 ## Dependencias
 

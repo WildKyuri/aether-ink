@@ -1,6 +1,7 @@
 import type { AppSettings, DocumentSummary, OpenDocument, SaveStatus } from '../shared/api';
 import type { ConversionDraft, ConversionScope } from '../core/recognition';
 import { DEFAULT_CORNELL_PROPORTIONS, type PageGuide, type PageGuideMode } from '../core/page-guide';
+import { DEFAULT_PRECISION_INK } from '../core/precision-ink';
 import { ToolManager } from '../core/tool-manager';
 import { Editor } from './editor';
 import { convertToMarkdown } from './conversion';
@@ -39,6 +40,10 @@ const ocrCancel = el<HTMLButtonElement>('ocr-cancel');
 const ocrExport = el<HTMLButtonElement>('ocr-export');
 
 const settingsDialog = el<HTMLDialogElement>('settings-dialog');
+const writingMode = el<HTMLSelectElement>('set-writing-mode');
+const writingSmoothing = el<HTMLInputElement>('set-writing-smoothing');
+const writingPressure = el<HTMLInputElement>('set-writing-pressure');
+const settingsError = el('settings-error');
 const ocrStatus = el('ocr-status');
 
 const STATUS_LABEL: Record<SaveStatus, string> = {
@@ -384,6 +389,20 @@ function fillSettings(): void {
   el<HTMLInputElement>('set-model').value = settings.ollamaModel;
   el<HTMLInputElement>('set-timeout').value = String(settings.ollamaTimeoutSeconds);
   el<HTMLInputElement>('set-retries').value = String(settings.ollamaMaxRetries);
+  writingMode.value = settings.writingMode;
+  writingSmoothing.value = String(settings.writingSmoothing);
+  writingPressure.value = String(settings.writingPressureCurve);
+  syncWritingFields();
+}
+
+function syncWritingFields(): void {
+  writingSmoothing.disabled = writingPressure.disabled = writingMode.value === 'classic';
+}
+
+function applyWritingSettings(): void {
+  editor.writingInk = settings.writingMode === 'classic' ? undefined : {
+    version: 1, smoothing: settings.writingSmoothing, pressureCurve: settings.writingPressureCurve,
+  };
 }
 
 async function checkOcr(): Promise<void> {
@@ -475,22 +494,39 @@ function bindUi(): void {
   });
 
   el('settings').addEventListener('click', () => {
+    settingsError.hidden = true;
     fillSettings();
     settingsDialog.showModal();
     void checkOcr();
   });
 
+  writingMode.addEventListener('change', syncWritingFields);
+  el('settings-reset-writing').addEventListener('click', () => {
+    writingMode.value = 'precision';
+    writingSmoothing.value = String(DEFAULT_PRECISION_INK.smoothing);
+    writingPressure.value = String(DEFAULT_PRECISION_INK.pressureCurve);
+    syncWritingFields();
+  });
   el('settings-save').addEventListener('click', () => {
+    settingsError.hidden = true;
+    if (!writingSmoothing.reportValidity() || !writingPressure.reportValidity()) return;
     void (async () => {
       settings = await window.aether.settings.update({
+        writingMode: writingMode.value === 'classic' ? 'classic' : 'precision',
+        writingSmoothing: writingSmoothing.valueAsNumber,
+        writingPressureCurve: writingPressure.valueAsNumber,
         ollamaBaseUrl: el<HTMLInputElement>('set-url').value.trim(),
         ollamaModel: el<HTMLInputElement>('set-model').value.trim(),
         ollamaTimeoutSeconds: Number(el<HTMLInputElement>('set-timeout').value),
         ollamaMaxRetries: Number(el<HTMLInputElement>('set-retries').value),
       });
+      applyWritingSettings();
       fillSettings();
       await checkOcr();
-    })().catch((error) => { ocrStatus.textContent = `Error: ${String(error)}`; });
+    })().catch((error) => {
+      settingsError.textContent = `No se guardaron los ajustes: ${String(error)}`;
+      settingsError.hidden = false;
+    });
   });
 
   ocrDialog.addEventListener('close', () => ocrAbort?.abort());
@@ -568,6 +604,7 @@ function bindUi(): void {
 
 async function boot(): Promise<void> {
   settings = await window.aether.settings.get();
+  applyWritingSettings();
   tools.setDefaults({
     activeTool: 'pen',
     penColor: settings.penColor,

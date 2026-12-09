@@ -1,5 +1,6 @@
 import type { BlackboardFile } from './entities';
 import type { PageGuide } from './page-guide';
+import type { PrecisionInk } from './precision-ink';
 
 export interface Rect {
   x: number;
@@ -18,6 +19,7 @@ export interface SnapshotStroke {
   readonly opacity: number;
   readonly points: readonly SnapshotPoint[];
   readonly hasPressure: boolean;
+  readonly ink?: PrecisionInk;
   readonly timestamp: number;
 }
 
