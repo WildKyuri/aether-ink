@@ -621,6 +621,37 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const toolbarOk = centered && cancelOk && dragOk && collapsed && gapOk && buttonHit;
     const uiOk = brandOk && sidebarOk && menuOk && contextOk && renameOk && zoomOk && resetOk && panActive && panMoved &&
       penActive && penFocusOk && handHeld && handRestored && toolbarOk && damageOk;
+    const key = (code, text, ctrlKey = false, type = 'keydown') =>
+      surface.dispatchEvent(new KeyboardEvent(type, { code, key: text, ctrlKey, bubbles: true, cancelable: true }));
+    key('KeyV', 'v');
+    const selectionButton = document.querySelector('[data-tool="selection"]');
+    const vOk = selectionButton.getAttribute('aria-pressed') === 'true';
+    key('KeyL', 'l');
+    const lassoOk = document.getElementById('selection-lasso').getAttribute('aria-pressed') === 'true';
+    key('KeyV', 'v');
+    const mouse = (type, button) => canvas.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 12, button,
+      buttons: type === 'pointerdown' ? 1 : 0, clientX: rect.left + 311, clientY: rect.top + 159,
+    }));
+    mouse('pointerdown', 0);
+    mouse('pointerup', 0);
+    mouse('contextmenu', 2);
+    const selectionMenu = document.querySelector('.aether-selection-menu');
+    const menuOkVector = selectionMenu?.textContent.includes('Eliminar') &&
+      selectionMenu.textContent.includes('Convertir selección a Markdown');
+    key('Escape', 'Escape');
+    key('Space', ' ');
+    fire('pointerdown', 285, 150);
+    fire('pointermove', 310, 175);
+    fire('pointerup', 310, 175);
+    key('Space', ' ', false, 'keyup');
+    const beforeDuplicate = await frameImage();
+    key('KeyD', 'd', true);
+    const duplicateOk = !samePixels(await frameImage(), beforeDuplicate);
+    key('KeyZ', 'z', true);
+    const vectorOk = vOk && lassoOk && menuOkVector && duplicateOk &&
+      selectionButton.getAttribute('aria-pressed') === 'true' &&
+      samePixels(await frameImage(), beforeDuplicate);
     await sleep(900);
     await api.documents.flush(target.id);
     const reopened = await api.documents.open(target.id);
@@ -689,13 +720,14 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
 
     return {
       ok: reopened.file.strokes.length === 2 && otherOpen.file.strokes.length === 0 &&
-        !!penOk && debugOk && uiOk && previewNotSaved && writingOk,
+        !!penOk && debugOk && uiOk && previewNotSaved && writingOk && vectorOk,
       penOk,
       debugOk,
       ui: { brandOk, sidebarOk, menuOk, contextOk, renameOk, zoomOk, resetOk, panActive, panMoved, penActive },
       interaction: { penFocusOk, handHeld, handRestored },
       rendering: { damageOk, originalRestored, fullRepaintMatches },
       persistence: { previewNotSaved, writingOk },
+      vector: { vOk, lassoOk, menuOk: menuOkVector, duplicateOk, vectorOk },
       toolbar: { centered, cancelOk, dragOk, collapsed, gapOk, buttonHit },
       strokesDrawn: reopened.file.strokes.length,
       strokesOther: otherOpen.file.strokes.length,
@@ -735,15 +767,22 @@ async function runReopenSmoke(window: BrowserWindow): Promise<void> {
       canvas = canvas || !!document.querySelector('.aether-canvas-static');
     }
     await document.fonts.ready;
-    // Let the restored window size reach the toolbar's ResizeObserver before checking placement.
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // XWayland may deliver the final window size after the first ResizeObserver pass.
     const area = document.getElementById('drawing-area');
-    const writing = document.getElementById('writing-toolbar').getBoundingClientRect();
-    const view = document.getElementById('view-toolbar').getBoundingClientRect();
+    const toolbar = document.getElementById('writing-toolbar');
+    const view = document.getElementById('view-toolbar');
     const pad = Number.parseFloat(getComputedStyle(area).getPropertyValue('--floating-inset'));
-    const toolbarRestored = document.getElementById('toolbar-tools').hidden &&
-      Math.abs(writing.left - area.getBoundingClientRect().left - pad) < 2 &&
-      Math.abs(writing.bottom + pad - view.top) < 2;
+    const tools = document.getElementById('toolbar-tools');
+    let toolbarRestored = false;
+    let leftGap, bottomGap;
+    for (let frame = 0; frame < 20 && !toolbarRestored; frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const writing = toolbar.getBoundingClientRect();
+      leftGap = writing.left - area.getBoundingClientRect().left;
+      bottomGap = view.getBoundingClientRect().top - writing.bottom;
+      toolbarRestored = tools.hidden && Math.abs(leftGap - pad) < 2 && Math.abs(bottomGap - pad) < 2;
+    }
+    if (!toolbarRestored) console.warn('SMOKE barra restaurada', JSON.stringify({ hidden: tools.hidden, leftGap, bottomGap, pad }));
     return { docs: docs.length, withStrokes, empty, canvas, toolbarRestored };
   })()`);
   const ok = !!(result && result.docs >= 2 && result.withStrokes >= 1 && result.empty >= 1 &&

@@ -10,6 +10,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const root = resolve(process.env.BENCH_ROOT || join(__dirname, '..'));
 const spec = process.env.BENCH_BOARD || 'small';
 const handwriting = process.env.BENCH_HANDWRITING === '1';
+const selection = process.env.BENCH_SELECTION === '1';
 const detailInterval = process.env.BENCH_DETAIL_MS ? Number(process.env.BENCH_DETAIL_MS) : null;
 assert.ok(detailInterval === null || (detailInterval === 8 || detailInterval === 24),
   'BENCH_DETAIL_MS must be 8 or 24');
@@ -58,6 +59,8 @@ function digest() {
 
 async function measure(win) {
   const contents = win.webContents;
+  const keepVisible = process.env.BENCH_KEEP_VISIBLE === '1';
+  if (keepVisible) contents.setBackgroundThrottling(false);
   const debug = contents.debugger;
   debug.attach('1.3');
   await debug.sendCommand('Emulation.setDeviceMetricsOverride', {
@@ -77,7 +80,7 @@ async function measure(win) {
   console.log('SETUP', JSON.stringify({
     sample: inkSample, electron: process.versions.electron, chrome: process.versions.chrome,
     ozone: app.commandLine.getSwitchValue('ozone-platform'), gpu, gpuDevice, gpuInfoError,
-    display: [1440, 900], profile, detailInterval,
+    display: [1440, 900], profile, detailInterval, keepVisible,
   }));
   const round = (n) => Number((n ?? 0).toFixed(2));
   function metrics() {
@@ -96,11 +99,15 @@ async function measure(win) {
     await debug.sendCommand('Profiler.start');
   }
   let lastDigest = digest();
-  for (const phase of [
+  const phases = selection ? [
+    'idle-start', 'select', 'transform', 'undo', 'redo', 'copy', 'duplicate', 'undo', 'paste', 'undo',
+    'select', 'scale', 'undo-scale', 'redo-scale', 'idle-end',
+  ] : [
     'idle-start', 'ink', ...(handwriting ? ['ink-detail', 'ink-quarter'] : []),
     'erase-slow', 'undo', 'redo', 'erase-fast', 'undo',
     'select', 'transform', 'undo', 'redo', 'zoom', 'pan', 'quarter-erase', 'quarter-pan', 'idle-end',
-  ]) {
+  ];
+  for (const phase of phases) {
     const baseline = metrics();
     let peak = 0;
     const monitor = setInterval(() => { peak = Math.max(peak, metrics().Renderer.rss); }, 75);
@@ -122,6 +129,12 @@ async function measure(win) {
       gpuRssMiB: round(after.GPU.rss), browserRssMiB: round(after.Browser.rss),
     }));
     if (result.saveMs !== null) assert.equal(savedChange, true, `${phase}: no change on disk`);
+    if (selection && ['transform', 'scale', 'paste', 'duplicate'].includes(phase)) {
+      const sample = summarizeBoard();
+      const multiplier = phase === 'paste' || phase === 'duplicate' ? 2 : 1;
+      assert.equal(sample.strokes, inkSample.strokes * multiplier);
+      assert.equal(sample.points, inkSample.points * multiplier);
+    }
     if (handwriting && phase.startsWith('ink')) {
       const sample = summarizeBoard();
       const addedPoints = sample.points - inkSample.points;
@@ -245,7 +258,7 @@ async function installWorkload(detailInterval) {
     const sy = surface.clientHeight / height;
     return { left: left * sx, top: top * sy, right: right * sx, bottom: bottom * sy, row: row * sy };
   }
-  let selectionCenter;
+  let selectionCenter, selectionCorner;
   async function handwritingDetails(w, h) {
     // Small x², a fraction bar, radical, closed zero, a subscript and accents.
     const zero = Array.from({ length: 17 }, (_, i) => [
@@ -311,7 +324,14 @@ async function installWorkload(detailInterval) {
       await drag(0, 0, w - 1, h - 1);
     }
     if (phase === 'transform') await drag(...selectionCenter, 30, 18);
-    if (phase === 'undo' || phase === 'redo') record(() => click(`#${phase}`));
+    if (phase === 'scale') await drag(...selectionCorner, 30, 18);
+    if (phase.startsWith('undo') || phase.startsWith('redo')) record(() => click(`#${phase.split('-')[0]}`));
+    if (['copy', 'paste', 'duplicate'].includes(phase)) {
+      const key = { copy: 'c', paste: 'v', duplicate: 'd' }[phase];
+      record(() => surface.dispatchEvent(new KeyboardEvent('keydown', {
+        key, code: `Key${key.toUpperCase()}`, ctrlKey: true, bubbles: true, cancelable: true,
+      })));
+    }
     if (phase === 'zoom' || phase === 'pan' || phase === 'quarter-pan') {
       for (let i = 0; i < 30; i++) {
         if (phase === 'zoom') wheel(w / 2, h / 2, 0, i < 15 ? -4 : 4, true);
@@ -325,9 +345,11 @@ async function installWorkload(detailInterval) {
     if (phase === 'select') {
       const { left, right, top, bottom } = inkRegion(surface.querySelector('.aether-canvas-active'));
       selectionCenter = [(left + right) / 2, (top + bottom) / 2];
+      selectionCorner = [left + 4, top + 4];
     }
     let saveMs = null;
-    if (['ink', 'ink-detail', 'ink-quarter', 'erase-slow', 'erase-fast', 'transform', 'undo', 'redo', 'quarter-erase'].includes(phase)) {
+    if (['ink', 'ink-detail', 'ink-quarter', 'erase-slow', 'erase-fast', 'transform', 'undo', 'redo', 'quarter-erase',
+      'paste', 'duplicate', 'scale', 'undo-scale', 'redo-scale'].includes(phase)) {
       const status = document.getElementById('save-state');
       const saveStart = performance.now();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
