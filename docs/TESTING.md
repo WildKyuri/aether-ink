@@ -21,6 +21,7 @@
 | Eventos de puntero Fase 1.2 | Inyección de ratón y lápiz por DevTools | El agarre captura ambos tipos. Un trazo iniciado en el borde transparente conserva los dos valores de presión inyectados (`0.27`, `0.65`). Se comprobó `Ctrl+Shift+O` y se guardó `letter-cornell` desde el selector |
 | Interacción Fase 1.3 | Electron 43.8.9, humo e inyección vía DevTools en Wayland y XWayland | Toque y escritura inmediata con presión `0.27` y `0.63`, activación con teclado, selección/movimiento/escalado de dos trazos, paneo sin cambiar coordenadas, vuelta a la herramienta anterior, Escape en gestos y menús, y pérdida de foco |
 | AppImage 0.1.0 x86_64 | `npm run appimage`: AppImage montado por FUSE en Wayland automático y extraído en XWayland con renderizado por software | Humo y reapertura en ambos modos, con perfiles temporales y sin `--no-sandbox`. Se validó el archivo `.desktop` |
+| Icono 0.1.1 | Humo y reapertura en Wayland y XWayland por software | El PNG carga en la cabecera. La comparación de repintado usa la guía libre para aislar tinta y marcatextos; en ventanas estrechas una línea Cornell podía cruzar el recorte y alterar los píxeles comparados |
 
 En la Fase 1.3, la reproducción inicial mediante DevTools mostró el botón
 enfocado después del toque de lápiz, con `:active` ya liberado. El arrastre

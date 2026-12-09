@@ -550,7 +550,10 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     const handHeld = surface.classList.contains('pan-mode') && pan.getAttribute('aria-pressed') === 'true';
     surface.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }));
     const handRestored = !surface.classList.contains('pan-mode') && penButton.getAttribute('aria-pressed') === 'true';
-    // Compare the inks without involving Chromium's rasterization of distant guide text/lines.
+    // At narrow window sizes a Cornell line can cross this crop and rasterize differently.
+    const pageGuide = document.getElementById('page-guide');
+    pageGuide.value = 'free';
+    pageGuide.dispatchEvent(new Event('change', { bubbles: true }));
     const deviceScale = ink.width / surface.clientWidth;
     const cropX = Math.floor(85 * deviceScale), cropY = Math.floor(80 * deviceScale);
     const comparisonCanvas = document.createElement('canvas');
