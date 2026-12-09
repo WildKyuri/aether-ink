@@ -1,11 +1,11 @@
 # Pruebas
 
-## Comprobado en esta sesión
+## Historial de comprobaciones
 
 | Prueba | Comando | Resultado |
 | --- | --- | --- |
 | TypeScript estricto | `npm run typecheck` | Sin errores |
-| Unidades | `npm test` | 39 pruebas en 6 archivos, incluidas las regresiones del borrador indexado |
+| Unidades Fase 1.5 | `npm test` | 47 pruebas en 9 archivos, incluidas las regresiones del borrador indexado y de escritura |
 | Build | `npm run build` | `dist/main`, `dist/preload`, `dist/renderer` generados |
 | Humo en Electron | `AETHER_SMOKE=1` con binario del proyecto y binario local de Obsidian | `ok:true`, `strokesDrawn:2`, código 0 en Electron 33 y 43, en ambos backends |
 | Electron fijado a 43.8.9 | `dev:wayland`, `dev:x11` con `AETHER_SMOKE=1` | Ambos humos pasan con el binario npm; también pasa `smoke:reopen` |
@@ -44,6 +44,8 @@ La prueba de humo abre Electron con `AETHER_USER_DATA` temporal y verifica:
   siguen siendo alcanzables y la posición se restaura en un proceso nuevo;
 - un clic de lápiz devuelve el foco al lienzo; Espacio cambia el cursor y
   el estado de la mano hasta soltar la tecla, cuando vuelve el lápiz activo;
+- el panel de escritura guarda un ajuste, alterna a Clásico y restaura
+  los valores de fábrica; los dos trazos guardados siguen iguales;
 - `ocr.status` detecta `glm-ocr:q8_0` y `ocr.run` devuelve Markdown no vacío
   para una imagen con `x = 2 + 3` (transporte real; el ensamblado desde trazos
   se prueba con motor simulado, no con una página manuscrita real);
@@ -67,7 +69,10 @@ Unidades cubiertas:
   liberación del paneo al perder el foco;
 - tamaños A4/Carta y modo libre;
 - cola de escritura, solo lectura, conflicto externo y recuperación con
-  confirmación (con dobles en memoria);
+  confirmación de un trazo con perfil de Precisión (con dobles en memoria);
+- [escritura de Precisión](WRITING.md): lotes de entrada, fin de gesto,
+  contacto puntual, lazo pequeño, rampa y pico de presión, historial,
+  SVG y persistencia de ajustes concurrentes;
 - pipeline de conversión con motor simulado: Markdown plano con LaTeX, SVG
   solo para regiones gráficas y estructura Cornell.
 

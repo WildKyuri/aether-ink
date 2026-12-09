@@ -5,7 +5,7 @@
 | Capa | Ubicación | Responsabilidad |
 | --- | --- | --- |
 | Dominio | `src/core/` | Geometría, trazos, selección, formato de archivo, segmentación y ensamblado de Markdown. Sin Electron ni red. |
-| Motor | `src/core/drawing-engine.ts`, `stroke-manager.ts` | Dos canvas (estático/activo), `perfect-freehand`, transformación de vista, DPR, guías de página. |
+| Motor | `src/core/drawing-engine.ts`, `stroke-manager.ts` | Dos canvas (estático/activo), contornos de Precisión y Clásico, transformación de vista, DPR, guías de página. |
 | Entrada | `src/renderer/editor.ts`, `src/core/pointer-samples.ts` | Captura de puntero/presión, dueño del trazo, borrador por segmento, paneo, zoom, pinza, undo/redo. |
 | Main | `src/main/` | Ventana, biblioteca, cola de escritura, recuperación, conflictos, ajustes, HTTP de Ollama, exportación. |
 | Preload | `src/preload/index.ts` | `contextBridge` con un contrato tipado; nada de `ipcRenderer` en el renderer. |
@@ -28,12 +28,15 @@ no tiene `require`, `fs` ni `fetch` habilitado por CSP (`connect-src 'none'`).
    `button=-1`.
 4. Cada muestra se convierte con `screenToDrawing` y se añade al trazo activo;
    `src/core/pointer-samples.ts` decide las muestras: eventos coalescidos cuando
-   existen (con respaldo si vienen vacíos o lanzan), presión real o `0.5`, y
-   descarte de muestras de lápiz sin contacto.
+   existen (con respaldo si vienen vacíos o lanzan) y descarte de muestras
+   sin contacto. Precisión conserva presión real incluso si el lápiz marca
+   `0` o `0.5` durante el contacto.
 5. El canvas activo dibuja el trazo en curso; el estático conserva lo ya
    confirmado. `Space` y la rueda se resuelven antes que la herramienta.
-6. Al soltar, `endStroke` decide `hasPressure` y `perfect-freehand` simula
-   presión solo cuando el dispositivo no la da.
+6. Al soltar, Precisión registra la posición con la última presión de
+   contacto. `endStroke` confirma el perfil del trazo y su geometría:
+   contorno incremental para [Precisión](WRITING.md) y `perfect-freehand`
+   para Clásico o archivos previos sin perfil.
 7. `Editor.buildFile()` serializa trazos, guía y límites; el renderer lo envía
    a main con un debounce de 400 ms.
 

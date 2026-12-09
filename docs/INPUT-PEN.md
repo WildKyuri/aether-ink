@@ -131,10 +131,12 @@ Se reforzaron estos casos en el renderer:
    `button=-1` si hay contacto. El botón de barril no inicia una línea.
 7. **Hover.** Tanto el lápiz como el dispositivo identificado como ratón
    necesitan el bit de botón principal o presión positiva para aportar puntos.
-8. **Presión.** Se conserva la real (`0 < p ≤ 1`); solo se usa `0.5` cuando el dispositivo no
-   informa presión. La presión 0 se trata como "sin dato", para que los controladores que solo
-   rellenan ceros no generen trazos de anchura cero. Una presión constante de
-   `0.5` no se distingue del valor neutro de Pointer Events.
+8. **Presión.** Clásico sustituye el cero por `0.5` y una presión constante
+    de `0.5` activa la simulación. [Precisión](WRITING.md) conserva el rango
+    `0 ≤ p ≤ 1` del lápiz en contacto. Al levantar conserva la posición
+    y usa la última presión antes de la liberación. En dispositivos que
+    se anuncian como ratón, `0.5` sigue siendo indistinguible del valor
+    neutro de Pointer Events.
 
 Tabletas identificadas como ratón por su controlador: `isDrawingPointer` acepta `pen`, `mouse`
 y cualquier tipo vacío o desconocido; solo `touch` navega.
