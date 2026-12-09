@@ -107,7 +107,8 @@ los scripts ya lo pasan.
   se conservan. Rueda para desplazar; `Ctrl` + rueda, `Z` + arrastrar o pinza táctil para zoom. Los
   controles inferiores muestran el zoom y permiten ajustar la vista o
   cambiar de plantilla, incluidas las Cornell.
-- **Atajos**: `V` selección, `1` lápiz, `2` borrador, `3` marcatextos.
+- **Atajos**: `V` selección rectangular, `L` lazo, `1` lápiz, `2` borrador,
+  `3` marcatextos. `Shift` alterna los trazos o grupos alcanzados.
   `Esc` cancela el gesto en curso y deselecciona sin borrar lo guardado.
   `Ctrl+Z` deshacer,
   `Ctrl+Shift+Z` rehacer, `Ctrl+S` forzar guardado,
@@ -152,6 +153,7 @@ src/shared/    contrato IPC compartido
   mano.
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md): diagnóstico, mediciones y banco reproducible.
 - [docs/WRITING.md](docs/WRITING.md): perfiles de escritura, comparación con Lorien y prueba física.
+- [docs/SELECTION.md](docs/SELECTION.md): selección, portapapeles y rendimiento de transformación.
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md): atribuciones y licencias.
 
 ## Límites conocidos
