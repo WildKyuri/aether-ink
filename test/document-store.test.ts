@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BlackboardFile, Stroke } from '../src/core/entities';
 import type { IDrawingRepository, LoadedDrawing } from '../src/core/ports';
 import { serialize, deserialize } from '../src/core/file-format';
+import { DEFAULT_PRECISION_INK } from '../src/core/precision-ink';
 import { DocumentStore, type RecoveryStore } from '../src/main/document-store';
 
 function pen(id: string): Stroke {
@@ -111,8 +112,9 @@ describe('DocumentStore', () => {
   it('loads a recovery snapshot read-only and only writes after confirmation', async () => {
     const repo = new MemoryRepository();
     repo.content = '';
+    const recovered = { ...pen('recovered'), ink: { ...DEFAULT_PRECISION_INK, pressureCurve: 1.7 } };
     const recovery: RecoveryStore = {
-      load: vi.fn(async () => ({ savedAt: 123, content: serialize(drawing([pen('recovered')])) })),
+      load: vi.fn(async () => ({ savedAt: 123, content: serialize(drawing([recovered])) })),
       save: vi.fn(async () => {}),
       remove: vi.fn(async () => {}),
       rename: vi.fn(async () => {}),
@@ -128,6 +130,7 @@ describe('DocumentStore', () => {
     await store.flushPath(path);
     expect(handle.isReadonly()).toBe(false);
     expect(repo.writes).toBeGreaterThan(0);
+    expect(deserialize(repo.content).file.strokes).toEqual([recovered]);
     handle.release();
   });
 });

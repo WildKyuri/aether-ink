@@ -1,6 +1,6 @@
 import { getStroke } from 'perfect-freehand';
 import type { Stroke, Background } from './entities';
-import { tracePrecisionInk } from './precision-ink';
+import { tracePrecisionInk, type PrecisionInk } from './precision-ink';
 
 export function getSvgPathFromStroke(points: number[][]): string {
   if (points.length < 2) return '';
@@ -44,7 +44,9 @@ export function getStrokeBounds(strokes: Stroke[]): { x: number; y: number; widt
 
 export function exportSvg(strokes: Stroke[], background: Background): string {
   const bounds = getStrokeBounds(strokes);
-  const padding = 20;
+  const padding = strokes.reduce((pad, stroke) => (
+    stroke.ink && Number.isFinite(stroke.size) ? Math.max(pad, stroke.size / 2 + 1) : pad
+  ), 20);
   const vx = bounds.x - padding;
   const vy = bounds.y - padding;
   const vw = bounds.width + padding * 2;
@@ -60,7 +62,7 @@ export function exportSvg(strokes: Stroke[], background: Background): string {
   }
 
   const paths = strokes.map((stroke) => {
-    const d = stroke.ink ? precisionSvgPath(stroke) : getSvgPathFromStroke(getStroke(stroke.points, {
+    const d = stroke.ink ? precisionSvgPath(stroke, stroke.ink) : getSvgPathFromStroke(getStroke(stroke.points, {
       size: stroke.size,
       thinning: 0.5,
       simulatePressure: !stroke.hasPressure,
@@ -71,7 +73,7 @@ export function exportSvg(strokes: Stroke[], background: Background): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}">${defs}${gridRect}${paths.join('')}</svg>`;
 }
 
-function precisionSvgPath(stroke: Stroke): string {
+function precisionSvgPath(stroke: Stroke, style: PrecisionInk): string {
   const commands: string[] = [];
   tracePrecisionInk({
     moveTo: (x, y) => { commands.push(`M${x},${y}`); },
@@ -80,6 +82,6 @@ function precisionSvgPath(stroke: Stroke): string {
       commands.push(`A${r},${r} 0 1,1 ${x - r},${y} A${r},${r} 0 1,1 ${x + r},${y}`);
     },
     closePath: () => { commands.push('Z'); },
-  }, stroke.points, stroke.size, stroke.hasPressure, stroke.ink!);
+  }, stroke.points, stroke.size, stroke.hasPressure, style);
   return commands.join(' ');
 }

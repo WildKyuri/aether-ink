@@ -90,6 +90,7 @@ export function validateSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
 /** Settings are small and non-secret; the file lives next to the library, not inside it. */
 export class SettingsService {
   private current: AppSettings = DEFAULT_SETTINGS;
+  private pendingWrite = Promise.resolve();
 
   constructor(private readonly file: string) {}
 
@@ -106,9 +107,14 @@ export class SettingsService {
     return { ...this.current, paletteColors: [...this.current.paletteColors] };
   }
 
-  async update(patch: Partial<AppSettings>): Promise<AppSettings> {
-    this.current = validateSettings({ ...this.current, ...patch }, this.current);
-    await atomicWrite(this.file, JSON.stringify(this.current, null, 2));
-    return this.get();
+  update(patch: Partial<AppSettings>): Promise<AppSettings> {
+    const save = this.pendingWrite.then(async () => {
+      const next = validateSettings({ ...this.current, ...patch }, this.current);
+      await atomicWrite(this.file, JSON.stringify(next, null, 2));
+      this.current = next;
+      return this.get();
+    });
+    this.pendingWrite = save.then(() => {}, () => {});
+    return save;
   }
 }

@@ -100,6 +100,8 @@ describe('precision writing', () => {
     const background = { type: 'blank', color: '#000', grid: false, gridSize: 20 } as const;
     expect(exportSvg([fresh], background)).toContain(' A');
     expect(exportSvg([classic], background)).toContain(' Q');
+    expect(exportSvg([{ ...stroke([[0, 0, 1]]), size: 64 }], background))
+      .toContain('viewBox="-33 -33 66 66"');
     expect(getStroke(classic.points, { size: classic.size, thinning: 0.5, simulatePressure: false })).not.toHaveLength(0);
 
     const manager = new StrokeManager();
