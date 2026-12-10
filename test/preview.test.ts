@@ -36,4 +36,12 @@ describe('preview renderer', () => {
   it('survives malformed percent escapes in image paths', () => {
     expect(() => renderPreview('![x](assets-test/100%.svg)')).not.toThrow();
   });
+
+  it('hides leading frontmatter but renders the body', () => {
+    const html = renderPreview('---\ncssclasses:\n  - cornell-note\n---\n\n> [!title] Límites\n\nTexto.');
+    expect(html).toContain('Límites');
+    expect(html).toContain('Texto.');
+    expect(html).not.toContain('cssclasses');
+    expect(html).not.toContain('cornell-note');
+  });
 });

@@ -70,8 +70,23 @@ describe('conversion pipeline', () => {
 
     expect(draft.format).toBe('markdown');
     expect(draft.markdown).toContain('x^2 + y^2 = z^2');
-    expect(draft.markdown).toContain('aether_engine: "fake"');
+    expect(draft.markdown).not.toContain('aether_');
+    expect(draft.markdown.startsWith('---')).toBe(false);
     expect(draft.assets).toHaveLength(0);
+  });
+
+  it('drops frontmatter injected by the model into free Markdown', async () => {
+    const useCase = new ConvertBlackboardUseCase(
+      exporter,
+      fakeEngine(() => ({ kind: 'text', text: '---\ncssclasses: [evil]\n---\n\nHola' })),
+    );
+    const draft = await useCase.execute(
+      { getSourcePath: () => 'nota.md', getFile: () => drawing([pen('a', 100, 100)]) },
+      { notePath: 'nota.md', assetFolder: 'assets-test' },
+      new AbortController().signal,
+    );
+
+    expect(draft.markdown).toBe('Hola\n');
   });
 
   it('exports an SVG only for regions the engine classifies as graphic', async () => {
@@ -111,6 +126,7 @@ describe('conversion pipeline', () => {
 
     expect(draft.format).toBe('cornell');
     expect(draft.markdown).toContain('cssclasses:');
+    expect(draft.markdown).not.toContain('aether_');
     expect(draft.markdown).toContain('> [!title] Encabezado de prueba');
     expect(draft.markdown).not.toContain('## Encabezado');
   });

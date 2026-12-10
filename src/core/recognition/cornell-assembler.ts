@@ -4,11 +4,12 @@ import type {
   CornellHeadingLevel,
   OutputAsset,
 } from '../recognition';
-import { placeRegionGraphic } from './markdown-assembler';
+import { normalizeTranscription, placeRegionGraphic, stripLeadingFrontmatter } from './markdown-assembler';
 
 function trimBlock(text: string): string {
   // Cornell expresses hierarchy with emphasis, never with Markdown headings.
-  return text.replace(/\r\n/g, '\n').trim().replace(/^#{1,6}\s+/, '');
+  const value = normalizeTranscription(stripLeadingFrontmatter(text));
+  return value.replace(/^#{1,6}\s+/, '');
 }
 
 function titleText(text: string, level: CornellHeadingLevel): string {

@@ -9,12 +9,14 @@ import { ollamaOrigin } from './ollama-origin';
  */
 const OCR_PROMPT = `Transcribe only the visible content of this handwritten page as Markdown.
 Requirements:
-1. Preserve the reading order and the original text; do not solve, correct, or explain exercises.
-2. Convert mathematical expressions to Obsidian-compatible LaTeX using $...$ or $$...$$.
-3. Preserve headings, lists, procedures and clear tables. Write display math on its own lines.
-4. Do not invent illegible content. Use [ilegible] only where content cannot be read.
-5. Output only Markdown, without commentary or an outer code fence.
-6. If the image contains only a diagram or plot, output [gráfico]. In mixed content use [gráfico] on a separate line where a diagram appears; do not describe or invent it.`;
+1. Preserve the reading order, line breaks and original text. Keep definitions, equations, paragraphs and procedure steps on separate lines; never join them into one paragraph. Do not solve, correct or explain exercises, and keep even wrong operations exactly as written.
+2. Preserve units, upper/lower case of variables, accents, punctuation, signs, subscripts, superscripts, \\boxed and headings exactly as written.
+3. Use Obsidian-compatible LaTeX. Use $...$ inline inside a sentence, and $$...$$ only for equations, matrices, determinants or long formulas on their own lines. Never put descriptive words inside $$...$$: write a definition as $Q=$ calor recibido.
+4. Do not add YAML frontmatter, cssclasses or any metadata. Output only the note body.
+5. Preserve headings, lists, procedures and clear tables.
+6. Do not invent illegible content. Use [ilegible] only where content cannot be read.
+7. Output only Markdown, without commentary or an outer code fence.
+8. If the image contains only a diagram or plot, output [gráfico]. In mixed content use [gráfico] on a separate line where a diagram appears; do not describe or invent it.`;
 
 const MAX_IMAGE_BASE64 = 32 * 1024 * 1024;
 

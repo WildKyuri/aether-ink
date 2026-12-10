@@ -8,24 +8,40 @@ import type {
 } from '../recognition';
 import { effectiveKind, regionAssetFileName, sortedRegions } from './assets';
 
-function quote(value: string): string {
-  return JSON.stringify(value);
-}
-
 function escapeCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
-function frontmatter(recognized: IntermediateDocument): string[] {
-  const lines = [
-    '---',
-    `aether_source: ${quote(recognized.sourcePath)}`,
-    `aether_fingerprint: ${quote(recognized.sourceFingerprint)}`,
-    `aether_engine: ${quote(recognized.engineId)}`,
-  ];
-  if (recognized.simulated) lines.push('aether_simulated: true');
-  lines.push('---');
-  return lines;
+const LEADING_FRONTMATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+/**
+ * The model must never decide note metadata. A leading YAML block is dropped from transcribed
+ * text; user-authored frontmatter stays untouched because this only runs on OCR output.
+ */
+export function stripLeadingFrontmatter(text: string): string {
+  const match = LEADING_FRONTMATTER.exec(text);
+  if (!match || !/^[ \t]*[A-Za-z_][\w-]*[ \t]*:/m.test(match[1])) return text;
+  return text.slice(match[0].length);
+}
+
+// `$var=$ words`: a definition written as display math, which Obsidian renders badly.
+const INLINE_DEFINITION = /^\s*\$\$\s*([A-Za-z][A-Za-z0-9_^{}]*)\s*=\s*([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(?:[ \t]+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)+)\s*\$\$\s*$/;
+
+/**
+ * Conservative Markdown cleanup for transcribed text. It never rewrites LaTeX: the only change
+ * moves a word-based definition out of display math so it renders as inline text.
+ */
+export function normalizeTranscription(text: string): string {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  return lines.map((line) => {
+    const definition = INLINE_DEFINITION.exec(line);
+    if (!definition) return line;
+    const words = definition[2].trim().split(/\s+/);
+    // `a b` are variable symbols, not a definition; only multi-letter words qualify.
+    return words.every((word) => word.length >= 2)
+      ? `$${definition[1]}=$ ${definition[2].trim()}`
+      : line;
+  }).join('\n').trim();
 }
 
 function assetPath(destination: ConversionDestination, fileName: string): string {
@@ -74,7 +90,7 @@ function renderRegion(
 ): string[] {
   switch (kind) {
     case 'text': {
-      const text = content?.text?.trim();
+      const text = normalizeTranscription(stripLeadingFrontmatter(content?.text ?? ''));
       return text ? [text, ''] : pendingBlock(region, destination);
     }
     case 'math': {
@@ -110,7 +126,8 @@ export function assembleMarkdown(
   destination: ConversionDestination,
   latexOverrides?: ReadonlyMap<string, string>,
 ): string {
-  const lines = destination.mode === 'append' ? [] : [...frontmatter(recognized), ''];
+  // Free blackboards and selections carry no frontmatter: metadata stays in diagnostics only.
+  const lines: string[] = [];
   for (const region of sortedRegions(regions)) {
     const kind = effectiveKind(region, classification);
     if (kind === 'unknown') {

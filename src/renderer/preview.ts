@@ -1,6 +1,7 @@
 import MarkdownIt from 'markdown-it';
 import { katex } from '@mdit/plugin-katex';
 import type { OutputAsset } from '../core/recognition';
+import { stripLeadingFrontmatter } from '../core/recognition/markdown-assembler';
 
 /**
  * Preview renderer for the OCR panel. Markdown is parsed with raw HTML disabled and LaTeX is
@@ -39,5 +40,6 @@ export function renderPreview(markdown: string, assets: readonly OutputAsset[] =
     const url = assetDataUrl(asset);
     if (url) byName.set(asset.fileName, url);
   }
-  return md.render(markdown, { assets: byName });
+  // Frontmatter is metadata, not note content: hide it here but keep it in the textarea.
+  return md.render(stripLeadingFrontmatter(markdown), { assets: byName });
 }
