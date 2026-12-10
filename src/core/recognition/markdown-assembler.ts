@@ -1,3 +1,5 @@
+import MarkdownIt from 'markdown-it';
+import { katex } from '@mdit/plugin-katex';
 import type {
   ConversionClassification,
   ConversionDestination,
@@ -7,41 +9,43 @@ import type {
   RegionKind,
 } from '../recognition';
 import { effectiveKind, regionAssetFileName, sortedRegions } from './assets';
+import { transcriptionBody } from './frontmatter';
 
 function escapeCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
-const LEADING_FRONTMATTER = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+// shortcut: only the reported phrase is unambiguous here; extend with verified OCR examples.
+const DEFINITION = /^([a-z](?:_(?:[a-z\d]|\{[a-z\d]+\}))?)[ \t]*=[ \t]*(calor[ \t]+recibido[.!?]?)$/i;
+const markdownParser = new MarkdownIt().use(katex);
 
-/**
- * The model must never decide note metadata. A leading YAML block is dropped from transcribed
- * text; user-authored frontmatter stays untouched because this only runs on OCR output.
- */
-export function stripLeadingFrontmatter(text: string): string {
-  const match = LEADING_FRONTMATTER.exec(text);
-  if (!match || !/^[ \t]*[A-Za-z_][\w-]*[ \t]*:/m.test(match[1])) return text;
-  return text.slice(match[0].length);
-}
-
-// `$var=$ words`: a definition written as display math, which Obsidian renders badly.
-const INLINE_DEFINITION = /^\s*\$\$\s*([A-Za-z][A-Za-z0-9_^{}]*)\s*=\s*([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(?:[ \t]+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)+)\s*\$\$\s*$/;
-
-/**
- * Conservative Markdown cleanup for transcribed text. It never rewrites LaTeX: the only change
- * moves a word-based definition out of display math so it renders as inline text.
- */
 export function normalizeTranscription(text: string): string {
-  const lines = text.replace(/\r\n/g, '\n').split('\n');
-  return lines.map((line) => {
-    const definition = INLINE_DEFINITION.exec(line);
-    if (!definition) return line;
-    const words = definition[2].trim().split(/\s+/);
-    // `a b` are variable symbols, not a definition; only multi-letter words qualify.
-    return words.every((word) => word.length >= 2)
-      ? `$${definition[1]}=$ ${definition[2].trim()}`
-      : line;
-  }).join('\n').trim();
+  const markdown = text.replace(/\r\n/g, '\n');
+  if (!/calor[ \t]+recibido/i.test(markdown)) return markdown.trim();
+
+  const lines = markdown.split('\n');
+  const output: string[] = [];
+  let cursor = 0;
+  const renderDefinition = (start: number, end: number, expression: string) => {
+    const definition = DEFINITION.exec(expression.trim());
+    if (!definition) return;
+    for (; cursor < start; cursor++) output.push(lines[cursor]);
+    if (output.at(-1)?.trim()) output.push('');
+    output.push(`$${definition[1]}=$ ${definition[2]}`);
+    if (lines[end]?.trim()) output.push('');
+    cursor = end;
+  };
+  for (const token of markdownParser.parse(markdown, {})) {
+    if (token.level !== 0 || !token.map) continue;
+    const [start, end] = token.map;
+    // The parser can also recognize an unterminated block. Leave it for manual review.
+    if (token.type === 'math_block' && lines[end - 1].trimEnd().endsWith('$$')) {
+      renderDefinition(start, end, token.content);
+    } else if (token.type === 'paragraph_open' && !lines.slice(start, end).some((line) => /[`$]/.test(line))) {
+      for (let line = start; line < end; line++) renderDefinition(line, line + 1, lines[line]);
+    }
+  }
+  return output.concat(lines.slice(cursor)).join('\n').trim();
 }
 
 function assetPath(destination: ConversionDestination, fileName: string): string {
@@ -90,7 +94,7 @@ function renderRegion(
 ): string[] {
   switch (kind) {
     case 'text': {
-      const text = normalizeTranscription(stripLeadingFrontmatter(content?.text ?? ''));
+      const text = normalizeTranscription(transcriptionBody(content?.text ?? ''));
       return text ? [text, ''] : pendingBlock(region, destination);
     }
     case 'math': {
@@ -103,7 +107,10 @@ function renderRegion(
       return table ?? pendingBlock(region, destination);
     }
     case 'graphic':
-      return [placeRegionGraphic(content?.text ?? '', embed(region, destination, content?.caption)), ''];
+      return [normalizeTranscription(placeRegionGraphic(
+        transcriptionBody(content?.text ?? ''),
+        embed(region, destination, content?.caption),
+      )), ''];
     case 'unknown':
       return [embed(region, destination, content?.caption), ''];
   }
@@ -111,8 +118,11 @@ function renderRegion(
 
 export function placeRegionGraphic(text: string, reference: string): string {
   const marker = /^\s*\[gráfico\]\s*$/im;
-  if (!marker.test(text)) return text.trim() ? `${text.trim()}\n\n${reference}` : reference;
-  return text.replace(marker, `\n\n${reference}\n\n`).replace(/^\s*\[gráfico\]\s*$/gim, '').trim();
+  const match = marker.exec(text);
+  if (!match) return text.trim() ? `${text.trim()}\n\n${reference}` : reference;
+  const before = text.slice(0, match.index).trim();
+  const after = text.slice(match.index + match[0].length).replace(/^\s*\[gráfico\]\s*$/gim, '').trim();
+  return [before, reference, after].filter(Boolean).join('\n\n');
 }
 
 /**

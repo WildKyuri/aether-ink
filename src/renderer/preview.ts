@@ -1,7 +1,7 @@
 import MarkdownIt from 'markdown-it';
 import { katex } from '@mdit/plugin-katex';
 import type { OutputAsset } from '../core/recognition';
-import { stripLeadingFrontmatter } from '../core/recognition/markdown-assembler';
+import { stripLeadingFrontmatter } from '../core/recognition/frontmatter';
 
 /**
  * Preview renderer for the OCR panel. Markdown is parsed with raw HTML disabled and LaTeX is

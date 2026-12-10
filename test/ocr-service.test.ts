@@ -64,6 +64,16 @@ describe('OcrService', () => {
     expect(result.model).toBe(SETTINGS.ollamaModel);
   });
 
+  it('ignores properties even in wrapped OCR output and rejects a reply containing only properties', async () => {
+    const frontmatter = '---\n"cssclasses": [daily]\naether_source: origen\n---\n\n';
+    routes({ chat: () => json({ message: { content: `\`\`\`md\n${frontmatter}Energía (J)\n[gráfico]\n\`\`\`` }, done: true }) });
+    const service = new OcrService(() => SETTINGS);
+    await expect(service.run(request)).resolves.toMatchObject({ markdown: 'Energía (J)\n[gráfico]' });
+
+    routes({ chat: () => json({ message: { content: frontmatter }, done: true }) });
+    await expect(service.run(request)).rejects.toThrow(/vacía/);
+  });
+
   it('rejects an empty or truncated response without retrying', async () => {
     routes({ chat: () => json({ message: { content: '   ' }, done: true }) });
     await expect(new OcrService(() => SETTINGS).run(request)).rejects.toThrow(/vacía/);

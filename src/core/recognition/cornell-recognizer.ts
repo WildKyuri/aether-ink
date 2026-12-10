@@ -9,6 +9,7 @@ import type {
   SnapshotStroke,
 } from '../recognition';
 import { unionRegionBounds, wholePageRegion } from './segmentation';
+import { transcriptionBody } from './frontmatter';
 
 function expand(bounds: Rect, padding: number): Rect {
   return {
@@ -126,8 +127,9 @@ export async function recognizeCornellBlocks(
       simulated ||= recognized.simulated;
       warnings.push(...recognized.warnings.map(warning => `${label}: ${warning}`));
       const content = recognized.regions[0]?.content;
-      if (content?.kind === 'graphic') return content;
-      if (content?.text?.trim()) return { kind: 'text', text: content.text };
+      const text = transcriptionBody(content?.text ?? '');
+      if (content?.kind === 'graphic') return { ...content, text };
+      if (text.trim()) return { kind: 'text', text };
       if (content?.latex?.trim()) return { kind: 'text', text: `$$\n${content.latex}\n$$` };
     } catch (error) {
       signal.throwIfAborted();

@@ -10,10 +10,9 @@ export function resolveConversionFormat(
   snapshot: RecognitionSnapshot,
   requested: ConversionFormat = 'auto',
 ): ResolvedConversionFormat {
-  if (requested === 'markdown') return 'markdown';
+  if (requested === 'markdown' || snapshot.scope === 'selection') return 'markdown';
   // Structured output needs real page coordinates. The preview cannot invent dividers for a
   // free canvas, so an explicit Cornell request falls back to normal Markdown when no Cornell
   // guide was captured.
-  if (requested === 'cornell') return snapshot.cornellGeometry ? 'cornell' : 'markdown';
   return snapshot.cornellGeometry ? 'cornell' : 'markdown';
 }

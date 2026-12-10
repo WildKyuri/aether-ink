@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BlackboardFile, Stroke } from '../src/core/entities';
 import type {
   IntermediateDocument,
@@ -14,6 +14,8 @@ import { pageOcrRegions } from '../src/core/recognition/segmentation';
 import { placeRegionGraphic } from '../src/core/recognition/markdown-assembler';
 import { createConversionTarget } from '../src/renderer/conversion';
 import type { Editor } from '../src/renderer/editor';
+import { PageOcrEngine } from '../src/ocr/page-ocr-engine';
+import type { OcrRequest, OcrResult } from '../src/shared/api';
 
 function pen(id: string, x: number, y: number): Stroke {
   return {
@@ -56,7 +58,48 @@ const exporter: RegionAssetExporter = {
   export: (_snapshot, region) => `<svg data-region="${region.id}"/>`,
 };
 
+const guide = {
+  mode: 'a4-cornell',
+  visible: true,
+  cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
+} as const;
+const modelProperties = '---\ncssclasses: [daily]\naether_engine: ollama\n---\n';
+
 describe('conversion pipeline', () => {
+  it('rejects a late OCR response after cancelling its request ID', async () => {
+    const controller = new AbortController();
+    let requestId: string | undefined;
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('window', { aether: { ocr: {
+      cancel,
+      run: (request: OcrRequest): OcrResult => {
+        requestId = request.requestId;
+        controller.abort();
+        return { markdown: 'Respuesta anterior', model: 'glm-ocr:q8_0', durationMs: 1 };
+      },
+    } } });
+
+    try {
+      const engine = new PageOcrEngine({
+        render: async (snapshot) => ({
+          data: new ArrayBuffer(1),
+          width: 1,
+          height: 1,
+          contentBounds: snapshot.contentBounds,
+        }),
+      });
+      await expect(new ConvertBlackboardUseCase(exporter, engine).execute(
+        { getSourcePath: () => 'Origen.md', getFile: () => drawing([pen('a', 100, 100)]) },
+        { notePath: 'Origen.md', assetFolder: 'assets' },
+        controller.signal,
+      )).rejects.toMatchObject({ name: 'AbortError' });
+      expect(requestId).toBeTruthy();
+      expect(cancel.mock.calls).toEqual([[requestId]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('assembles plain Markdown and keeps LaTeX from the engine', async () => {
     const useCase = new ConvertBlackboardUseCase(
       exporter,
@@ -75,18 +118,28 @@ describe('conversion pipeline', () => {
     expect(draft.assets).toHaveLength(0);
   });
 
-  it('drops frontmatter injected by the model into free Markdown', async () => {
+  it('keeps a selection from a Cornell sheet plain, including text beside a graphic', async () => {
+    const file = drawing([pen('notes', 400, 250)], guide);
+    const original = structuredClone(file);
     const useCase = new ConvertBlackboardUseCase(
       exporter,
-      fakeEngine(() => ({ kind: 'text', text: '---\ncssclasses: [evil]\n---\n\nHola' })),
+      fakeEngine(() => ({
+        kind: 'graphic',
+        text: `${modelProperties}\nEnergía en J\n$$Q = calor recibido$$\n[gráfico]`,
+      })),
     );
     const draft = await useCase.execute(
-      { getSourcePath: () => 'nota.md', getFile: () => drawing([pen('a', 100, 100)]) },
+      { getSourcePath: () => 'nota.md', getFile: () => file, getScope: () => 'selection' },
       { notePath: 'nota.md', assetFolder: 'assets-test' },
       new AbortController().signal,
+      undefined,
+      { format: 'cornell' },
     );
 
-    expect(draft.markdown).toBe('Hola\n');
+    expect(draft.format).toBe('markdown');
+    expect(draft.markdown).toBe(`Energía en J\n\n$Q=$ calor recibido\n\n![Trazos de ${draft.regions[0].id}](assets-test/${draft.assets[0].fileName})\n`);
+    expect(file).toEqual(original);
+    expect(draft.diagnostics).toMatchObject({ engineId: 'fake', strokeCount: 1 });
   });
 
   it('exports an SVG only for regions the engine classifies as graphic', async () => {
@@ -106,29 +159,42 @@ describe('conversion pipeline', () => {
     expect(draft.assets[0].data).toContain('<svg');
   });
 
-  it('uses Cornell structure when the page guide has Cornell geometry', async () => {
+  it('uses only the Cornell class and retains the ordered cues, notes and summary', async () => {
+    const responses = new Map([
+      ['cornell-001', `${modelProperties}\n## Calor y energía`],
+      ['cornell-002', `${modelProperties}\nDefinición\n\nCálculo`],
+      ['cornell-003', `${modelProperties}\n$$\nQ = calor recibido\n$$\n\n$$\\boxed{5^2=20}$$`],
+      ['cornell-006', 'Energía en J.'],
+    ]);
     const useCase = new ConvertBlackboardUseCase(
       exporter,
-      fakeEngine(() => ({ kind: 'text', text: '## Encabezado de prueba' })),
+      fakeEngine((id) => ({ kind: 'text', text: responses.get(id) })),
     );
     const draft = await useCase.execute(
       {
         getSourcePath: () => 'cornell.md',
-        getFile: () => drawing([pen('a', 100, 40)], {
-          mode: 'a4-cornell',
-          visible: true,
-          cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
-        }),
+        getFile: () => drawing([
+          pen('title', 100, 80), pen('cue1', 100, 250), pen('note1', 400, 250),
+          pen('cue2', 100, 400), pen('note2', 400, 400), pen('summary', 400, 1050),
+        ], guide),
       },
       { notePath: 'cornell.md', assetFolder: 'assets-test' },
       new AbortController().signal,
     );
 
     expect(draft.format).toBe('cornell');
-    expect(draft.markdown).toContain('cssclasses:');
-    expect(draft.markdown).not.toContain('aether_');
-    expect(draft.markdown).toContain('> [!title] Encabezado de prueba');
-    expect(draft.markdown).not.toContain('## Encabezado');
+    expect(draft.markdown).toBe([
+      '---\ncssclasses:\n  - cornell-note\n---',
+      '> [!title] Calor y energía',
+      '---',
+      '> [!cue] Definición',
+      '$Q=$ calor recibido',
+      '---',
+      '> [!cue] Cálculo',
+      '$$\\boxed{5^2=20}$$',
+      '> [!summary] Resumen\n> Energía en J.',
+    ].join('\n\n') + '\n');
+    expect(draft.plainMarkdown).not.toMatch(/cssclasses|aether_engine|\[!cue\]/);
   });
 });
 

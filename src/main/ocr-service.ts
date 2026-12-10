@@ -1,6 +1,7 @@
 import type { AppSettings, OcrRequest, OcrResult, OcrStatus } from '../shared/api';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ollamaOrigin } from './ollama-origin';
+import { transcriptionBody } from '../core/recognition/frontmatter';
 
 /**
  * Prompt and bounded retry policy adapted from kkbin505/pdf-to-md (MIT), commit b0de779, and
@@ -11,7 +12,7 @@ const OCR_PROMPT = `Transcribe only the visible content of this handwritten page
 Requirements:
 1. Preserve the reading order, line breaks and original text. Keep definitions, equations, paragraphs and procedure steps on separate lines; never join them into one paragraph. Do not solve, correct or explain exercises, and keep even wrong operations exactly as written.
 2. Preserve units, upper/lower case of variables, accents, punctuation, signs, subscripts, superscripts, \\boxed and headings exactly as written.
-3. Use Obsidian-compatible LaTeX. Use $...$ inline inside a sentence, and $$...$$ only for equations, matrices, determinants or long formulas on their own lines. Never put descriptive words inside $$...$$: write a definition as $Q=$ calor recibido.
+3. Use Obsidian-compatible LaTeX. Use $...$ inline inside a sentence, and $$...$$ only for equations, matrices, determinants or long formulas on their own lines. Keep prose outside display math: write a definition as $Q=$ calor recibido. Keep labels and units that are part of the formula in valid LaTeX.
 4. Do not add YAML frontmatter, cssclasses or any metadata. Output only the note body.
 5. Preserve headings, lists, procedures and clear tables.
 6. Do not invent illegible content. Use [ilegible] only where content cannot be read.
@@ -32,8 +33,9 @@ function normalizeMarkdown(value: unknown): string {
   let markdown = value.trim();
   const fenced = markdown.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i);
   if (fenced) markdown = fenced[1].trim();
-  if (!markdown) throw new OcrError('Ollama devolvió una respuesta vacía.', false);
   if (markdown.length > 1_000_000) throw new OcrError('La respuesta excede el tamaño permitido.', false);
+  markdown = transcriptionBody(markdown).trimEnd();
+  if (!markdown) throw new OcrError('Ollama devolvió una transcripción vacía.', false);
   return markdown;
 }
 

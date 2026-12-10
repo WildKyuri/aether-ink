@@ -25,13 +25,17 @@ describe('markdown export', () => {
   it('never overwrites the note or the asset folder', async () => {
     const dir = await folder();
     try {
-      const first = (await exportMarkdown(request(), dir))!;
-      const second = (await exportMarkdown(request(), dir))!;
-      expect(first.notePath).toBe(join(dir, 'Distribuciones.md'));
-      expect(second.notePath).toBe(join(dir, 'Distribuciones 2.md'));
-      expect(first.assetFolder).toBe('assets');
-      expect(second.assetFolder).toBe('assets-2');
-      expect(await readFile(second.notePath, 'utf8')).toContain('assets-2/region-1.svg');
+      const markdown = '---\ncssclasses: [cornell-note, tema-personal]\ntitle: Energía\n---\n\n$Q=$ calor recibido\n\n![Trazos](assets/region-1.svg)';
+      const results = (await Promise.all([
+        exportMarkdown(request({ markdown }), dir),
+        exportMarkdown(request({ markdown }), dir),
+      ])).map((result) => result!);
+      expect(new Set(results.map((result) => result.notePath)))
+        .toEqual(new Set([join(dir, 'Distribuciones.md'), join(dir, 'Distribuciones 2.md')]));
+      expect(new Set(results.map((result) => result.assetFolder))).toEqual(new Set(['assets', 'assets-2']));
+      for (const { notePath, assetFolder } of results) {
+        expect(await readFile(notePath, 'utf8')).toBe(`${markdown.replace('assets/', `${assetFolder}/`)}\n`);
+      }
       expect(new Set(await readdir(dir))).toEqual(new Set([
         'Distribuciones.md', 'Distribuciones 2.md', 'assets', 'assets-2',
       ]));

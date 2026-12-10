@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  normalizeTranscription,
-  stripLeadingFrontmatter,
-} from '../src/core/recognition/markdown-assembler';
+import { normalizeTranscription } from '../src/core/recognition/markdown-assembler';
+import { stripLeadingFrontmatter } from '../src/core/recognition/frontmatter';
 
 describe('frontmatter in OCR text', () => {
   it('drops metadata the model may emit', () => {
@@ -11,7 +9,7 @@ describe('frontmatter in OCR text', () => {
   });
 
   it('keeps a horizontal rule that is not frontmatter', () => {
-    const text = '---\n\nTexto separado.';
+    const text = '---\n\nTexto separado.\n\nPaso: conservarlo.\n\n---\n\nFin.';
     expect(stripLeadingFrontmatter(text)).toBe(text);
   });
 
@@ -24,10 +22,19 @@ describe('frontmatter in OCR text', () => {
 describe('transcription normalization', () => {
   it('moves a word-based definition to inline math', () => {
     expect(normalizeTranscription('$$Q = calor recibido$$')).toBe('$Q=$ calor recibido');
+    expect(normalizeTranscription('Energía (J)\n$$\nQ = Calor recibido.\n$$\nProcedimiento:'))
+      .toBe('Energía (J)\n\n$Q=$ Calor recibido.\n\nProcedimiento:');
+    expect(normalizeTranscription('Energía y procedimiento\nQ = calor recibido\nUnidad de energía: J'))
+      .toBe('Energía y procedimiento\n\n$Q=$ calor recibido\n\nUnidad de energía: J');
   });
 
-  it('does not touch equations between single-letter symbols', () => {
-    const text = '$$a = b c$$';
+  it.each([
+    '$$a = b c$$',
+    '$$x = ab cd$$',
+    '$$\nQ = calor recibido', // falta el cierre
+    '```md\n$$Q = calor recibido$$\n```',
+    '$$\n\\begin{array}{l}\nQ = calor recibido\n\\end{array}\n$$',
+  ])('preserves ambiguous or literal content: %s', (text) => {
     expect(normalizeTranscription(text)).toBe(text);
   });
 
@@ -43,9 +50,13 @@ describe('transcription normalization', () => {
       '\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}',
       '$$',
       '',
+      '$$\\begin{pmatrix} C & c \\\\ a_1 & b^2 \\end{pmatrix}$$',
+      '',
       '$$\\text{calor recibido}$$',
       '',
-      '5^2=20 y 2/4=0.75, x^3+C',
+      '$$5^2=20$$',
+      '$$2/4=0.75$$',
+      '$$x^3+C$$',
       '',
       'Procedimiento:',
       '1. Paso uno',

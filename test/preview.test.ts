@@ -44,4 +44,16 @@ describe('preview renderer', () => {
     expect(html).not.toContain('cssclasses');
     expect(html).not.toContain('cornell-note');
   });
+
+  it('renders a matrix and determinant as separate display formulas', () => {
+    const html = renderPreview([
+      '$$\\begin{pmatrix} C & c \\\\ a_1 & b^2 \\end{pmatrix}$$',
+      '',
+      '$$',
+      '\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}',
+      '$$',
+    ].join('\n'));
+    expect(html.match(/<math[^>]*display="block"/g)).toHaveLength(2);
+    expect(html.match(/<mtable/g)).toHaveLength(2);
+  });
 });
