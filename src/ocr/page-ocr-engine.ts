@@ -15,32 +15,59 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
  * in the main process behind the typed IPC bridge, so no network or Node access leaks here.
  */
 export class PageOcrEngine implements RecognitionEngine {
-  readonly id = 'ollama-local';
+  readonly id = 'ollama';
   readonly inputMode = 'page' as const;
 
-  constructor(private readonly renderer: ReferenceRenderer) {}
+  constructor(
+    private readonly renderer: ReferenceRenderer,
+    private readonly reference?: (label: string, png: string) => void,
+  ) {}
 
   async recognize(
     snapshot: RecognitionSnapshot,
     regions: readonly RecognitionRegion[],
     signal: AbortSignal,
   ): Promise<IntermediateDocument> {
-    const region = regions[0];
-    if (!region) throw new Error('La superficie no contiene una región reconocible.');
-    if (signal.aborted) throw new DOMException('Conversión cancelada.', 'AbortError');
-    const image = await this.renderer.render(snapshot, signal);
-    if (signal.aborted) throw new DOMException('Conversión cancelada.', 'AbortError');
-    const result = await window.aether.ocr.run({
-      pngBase64: arrayBufferToBase64(image.data),
-      sourcePath: snapshot.sourcePath,
-    });
+    const recognized: IntermediateDocument['regions'][number][] = [];
+    const warnings: string[] = [];
+    for (const region of regions) {
+      signal.throwIfAborted();
+      try {
+        const ids = new Set(region.strokeIds);
+        const image = await this.renderer.render({
+          ...snapshot, contentBounds: region.bounds, strokes: snapshot.strokes.filter(stroke => ids.has(stroke.id)),
+        }, signal);
+        signal.throwIfAborted();
+        const pngBase64 = arrayBufferToBase64(image.data);
+        this.reference?.(region.id, pngBase64);
+        const requestId = crypto.randomUUID();
+        const cancel = () => { void window.aether.ocr.cancel(requestId).catch(() => {}); };
+        signal.addEventListener('abort', cancel, { once: true });
+        try {
+          signal.throwIfAborted();
+          const { markdown } = await window.aether.ocr.run({ pngBase64, sourcePath: snapshot.sourcePath, requestId });
+          signal.throwIfAborted();
+          const graphic = /^\s*\[gráfico\]\s*$/im.test(markdown);
+          recognized.push({ regionId: region.id, content: { kind: graphic ? 'graphic' : 'text', text: markdown } });
+          if (graphic && markdown.trim() !== '[gráfico]') {
+            warnings.push(`${region.id}: el SVG de este gráfico conserva también su región de origen.`);
+          }
+        } finally {
+          signal.removeEventListener('abort', cancel);
+        }
+      } catch (error) {
+        signal.throwIfAborted();
+        warnings.push(`${region.id}: ${error instanceof Error ? error.message : String(error)}`);
+        recognized.push({ regionId: region.id, content: { kind: 'unknown' } });
+      }
+    }
     return {
       sourcePath: snapshot.sourcePath,
       sourceFingerprint: snapshot.fingerprint,
       engineId: this.id,
       simulated: false,
-      regions: [{ regionId: region.id, content: { kind: 'text', text: result.markdown } }],
-      warnings: [],
+      regions: recognized,
+      warnings,
     };
   }
 }

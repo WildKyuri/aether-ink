@@ -60,6 +60,7 @@ export interface OcrStatus {
 }
 
 export interface OcrRequest {
+  readonly requestId?: string;
   readonly pngBase64: string;
   readonly sourcePath: string;
 }
@@ -122,6 +123,7 @@ export interface AetherApi {
   readonly ocr: {
     status(): Promise<OcrStatus>;
     run(request: OcrRequest): Promise<OcrResult>;
+    cancel(requestId: string): Promise<void>;
   };
   readonly export: {
     pickFolder(): Promise<string | null>;

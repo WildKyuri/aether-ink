@@ -38,6 +38,7 @@ let library: Library;
 let settings: SettingsService;
 let store: DocumentStore;
 let ocr: OcrService;
+let ocrRequest: { id: string; controller: AbortController } | null = null;
 let exportsDir = '';
 let selectedExportFolder: string | null = null;
 let flushed = false;
@@ -285,11 +286,25 @@ function registerIpc(): void {
 
   ipcMain.handle('ocr:run', async (event, request: unknown) => {
     guard(event);
-    const value = (request ?? {}) as { pngBase64?: unknown; sourcePath?: unknown };
+    const value = (request ?? {}) as { pngBase64?: unknown; sourcePath?: unknown; requestId?: unknown };
     if (typeof value.pngBase64 !== 'string' || typeof value.sourcePath !== 'string') {
       throw new Error('Solicitud de OCR inválida.');
     }
-    return ocr.run({ pngBase64: value.pngBase64, sourcePath: value.sourcePath });
+    const id = value.requestId ?? randomUUID();
+    if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error('ID de OCR inválido.');
+    if (ocrRequest) throw new Error('Ya hay un reconocimiento en curso.');
+    const controller = new AbortController();
+    ocrRequest = { id, controller };
+    try {
+      return await ocr.run({ pngBase64: value.pngBase64, sourcePath: value.sourcePath }, controller.signal);
+    } finally {
+      ocrRequest = null;
+    }
+  });
+
+  ipcMain.handle('ocr:cancel', (event, id: unknown) => {
+    guard(event);
+    if (ocrRequest?.id === id) ocrRequest?.controller.abort();
   });
 
   ipcMain.handle('export:pickFolder', async (event) => {

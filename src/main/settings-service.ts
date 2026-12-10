@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { AppSettings } from '../shared/api';
 import { atomicWrite } from './fs-repository';
 import { DEFAULT_PRECISION_INK } from '../core/precision-ink';
+import { ollamaOrigin } from './ollama-origin';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const MODEL = /^[A-Za-z0-9._:/-]{1,120}$/;
@@ -25,18 +26,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastDocumentId: null,
 };
 
-function localUrl(value: string): string {
-  const url = new URL(value);
-  const path = url.pathname.replace(/\/+$/, '');
-  if (url.protocol !== 'http:') throw new Error('La URL debe usar http://');
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
-    throw new Error('Ollama debe ser local (127.0.0.1 o localhost).');
-  }
-  if (url.port && url.port !== '11434') throw new Error('Ollama debe usar el puerto 11434.');
-  if (path !== '' && path !== '/v1') throw new Error('La ruta debe estar vacía o ser /v1.');
-  return url.origin;
-}
-
 function clamp(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));
@@ -52,7 +41,7 @@ export function validateSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
   let baseUrl = base.ollamaBaseUrl;
   if (typeof value.ollamaBaseUrl === 'string') {
     try {
-      baseUrl = localUrl(value.ollamaBaseUrl.trim());
+      baseUrl = ollamaOrigin(value.ollamaBaseUrl);
     } catch {
       baseUrl = DEFAULT_SETTINGS.ollamaBaseUrl;
     }
@@ -109,6 +98,11 @@ export class SettingsService {
 
   update(patch: Partial<AppSettings>): Promise<AppSettings> {
     const save = this.pendingWrite.then(async () => {
+      if (patch.ollamaBaseUrl !== undefined) ollamaOrigin(patch.ollamaBaseUrl);
+      if (patch.ollamaModel !== undefined &&
+          (typeof patch.ollamaModel !== 'string' || !MODEL.test(patch.ollamaModel.trim()))) {
+        throw new Error('Introduce un nombre de modelo válido de Ollama.');
+      }
       const next = validateSettings({ ...this.current, ...patch }, this.current);
       await atomicWrite(this.file, JSON.stringify(next, null, 2));
       this.current = next;

@@ -9,7 +9,7 @@ import type {
 import { effectiveKind, regionAssetFileName, sortedRegions } from './assets';
 
 function quote(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  return JSON.stringify(value);
 }
 
 function escapeCell(value: string): string {
@@ -87,10 +87,16 @@ function renderRegion(
       return table ?? pendingBlock(region, destination);
     }
     case 'graphic':
-      return [embed(region, destination, content?.caption), ''];
+      return [placeRegionGraphic(content?.text ?? '', embed(region, destination, content?.caption)), ''];
     case 'unknown':
       return [embed(region, destination, content?.caption), ''];
   }
+}
+
+export function placeRegionGraphic(text: string, reference: string): string {
+  const marker = /^\s*\[gráfico\]\s*$/im;
+  if (!marker.test(text)) return text.trim() ? `${text.trim()}\n\n${reference}` : reference;
+  return text.replace(marker, `\n\n${reference}\n\n`).replace(/^\s*\[gráfico\]\s*$/gim, '').trim();
 }
 
 /**

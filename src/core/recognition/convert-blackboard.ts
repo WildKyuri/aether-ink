@@ -15,7 +15,7 @@ import type {
   RegionKind,
 } from '../recognition';
 import { createRecognitionSnapshot } from './snapshot';
-import { segmentSnapshot, wholePageRegion } from './segmentation';
+import { segmentSnapshot, pageOcrRegions } from './segmentation';
 import { buildRegionAssets } from './assets';
 import { assembleMarkdown } from './markdown-assembler';
 import { initialClassification } from './render-conversion';
@@ -92,10 +92,13 @@ export class ConvertBlackboardUseCase {
     const startedAt = Date.now();
     report({ stage: 'snapshot', completed: 0, total: 4, message: 'Capturando trazos…' });
     throwIfAborted(signal);
+    const scope = target.getScope?.() ?? 'full';
+    const file = scope === 'selection' && target.getSelectionFile ? target.getSelectionFile() : target.getFile();
+    if (!file) throw new Error('No hay trazos seleccionados.');
     const snapshot = await createRecognitionSnapshot(
       target.getSourcePath(),
-      target.getFile(),
-      target.getScope?.() ?? 'full',
+      file,
+      scope,
     );
 
     if (snapshot.strokes.length === 0) {
@@ -137,7 +140,7 @@ export class ConvertBlackboardUseCase {
     report({ stage: 'segment', completed: 1, total: 4, message: 'Separando regiones…' });
     throwIfAborted(signal);
     const regions = this.engine.inputMode === 'page'
-      ? wholePageRegion(snapshot)
+      ? pageOcrRegions(snapshot)
       : segmentSnapshot(snapshot);
 
     report({ stage: 'recognize', completed: 2, total: 4, message: `Ejecutando ${this.engine.id}…` });
@@ -272,9 +275,7 @@ export class ConvertBlackboardUseCase {
         simulated: recognized.simulated,
         regions: recognized.blocks.map((block) => ({
           regionId: block.blockId,
-          content: block.kind === 'text'
-            ? { kind: 'text' as const, text: block.text }
-            : { kind: block.kind },
+          content: { kind: block.kind, text: block.text },
         })),
         warnings,
       },

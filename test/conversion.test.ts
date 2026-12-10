@@ -9,6 +9,8 @@ import type {
   RegionRecognition,
 } from '../src/core/recognition';
 import { ConvertBlackboardUseCase } from '../src/core/recognition/convert-blackboard';
+import { createConversionTarget } from '../src/renderer/conversion';
+import type { Editor } from '../src/renderer/editor';
 
 function pen(id: string, x: number, y: number): Stroke {
   return {
@@ -107,5 +109,44 @@ describe('conversion pipeline', () => {
     expect(draft.format).toBe('cornell');
     expect(draft.markdown).toContain('cssclasses:');
     expect(draft.markdown).toContain('Encabezado de prueba');
+  });
+});
+
+describe('conversion target', () => {
+  function fakeEditor(file: BlackboardFile, selected: Set<string>): Editor {
+    return {
+      buildFile: () => file,
+      selection: {
+        getSelectedIds: () => new Set(selected),
+        snapshotSelectedStrokes: () => file.strokes.filter((stroke) => selected.has(stroke.id)),
+      },
+    } as unknown as Editor;
+  }
+
+  it('freezes the page at click time so later edits never reach the conversion', () => {
+    const file = drawing([pen('a', 100, 100)]);
+    const editor = fakeEditor(file, new Set());
+    const target = createConversionTarget({ documentId: 'doc', documentName: 'Nota', editor, scope: 'full' });
+    file.strokes.push(pen('b', 200, 200));
+    file.strokes[0].points[0][0] = 999;
+    const captured = target.getFile();
+    expect(captured.strokes.map((stroke) => stroke.id)).toEqual(['a']);
+    expect(captured.strokes[0].points[0][0]).toBe(100);
+  });
+
+  it('keeps only the selected group and its own bounds', () => {
+    const file = drawing([pen('a', 100, 100), pen('b', 400, 400)]);
+    const editor = fakeEditor(file, new Set(['b']));
+    const target = createConversionTarget({ documentId: 'doc', documentName: 'Nota', editor, scope: 'selection' });
+    file.strokes.push(pen('c', 700, 700));
+    expect(target.getScope?.()).toBe('selection');
+    expect(target.getSelectionFile!()!.strokes.map((stroke) => stroke.id)).toEqual(['b']);
+    expect(target.getFile().strokes.map((stroke) => stroke.id)).toEqual(['b']);
+  });
+
+  it('reports the source note name for the draft', () => {
+    const editor = fakeEditor(drawing([pen('a', 100, 100)]), new Set());
+    const target = createConversionTarget({ documentId: 'doc', documentName: 'Clase 3', editor, scope: 'full' });
+    expect(target.getSourcePath()).toBe('Clase 3.md');
   });
 });

@@ -1,6 +1,6 @@
 import type { RecognitionRegion, RecognitionSnapshot, Rect, SnapshotStroke } from '../recognition';
 
-function strokeBounds(stroke: SnapshotStroke): Rect {
+export function snapshotStrokeBounds(stroke: SnapshotStroke): Rect {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const point of stroke.points) {
     minX = Math.min(minX, point[0]); minY = Math.min(minY, point[1]);
@@ -16,17 +16,18 @@ function near(a: Rect, b: Rect, gap: number): boolean {
     a.y <= b.y + b.height + gap && b.y <= a.y + a.height + gap;
 }
 
-function union(rects: readonly Rect[]): Rect {
-  const left = Math.min(...rects.map((rect) => rect.x));
-  const top = Math.min(...rects.map((rect) => rect.y));
-  const right = Math.max(...rects.map((rect) => rect.x + rect.width));
-  const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+export function unionRegionBounds(rects: readonly Rect[]): Rect {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const rect of rects) {
+    left = Math.min(left, rect.x); top = Math.min(top, rect.y);
+    right = Math.max(right, rect.x + rect.width); bottom = Math.max(bottom, rect.y + rect.height);
+  }
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 /** Deterministic connected-component segmenter. It is scaffolding, not handwriting analysis. */
 export function segmentSnapshot(snapshot: RecognitionSnapshot, gap = 40): RecognitionRegion[] {
-  const boxes = snapshot.strokes.map(strokeBounds);
+  const boxes = snapshot.strokes.map(snapshotStrokeBounds);
   const visited = new Set<number>();
   const components: number[][] = [];
   for (let start = 0; start < snapshot.strokes.length; start++) {
@@ -46,17 +47,45 @@ export function segmentSnapshot(snapshot: RecognitionSnapshot, gap = 40): Recogn
     components.push(component);
   }
   components.sort((a, b) => {
-    const aa = union(a.map((index) => boxes[index]));
-    const bb = union(b.map((index) => boxes[index]));
+    const aa = unionRegionBounds(a.map((index) => boxes[index]));
+    const bb = unionRegionBounds(b.map((index) => boxes[index]));
     return aa.y - bb.y || aa.x - bb.x;
   });
   return components.map((indices, index) => ({
     id: `region-${String(index + 1).padStart(3, '0')}`,
-    bounds: union(indices.map((i) => boxes[i])),
+    bounds: unionRegionBounds(indices.map((i) => boxes[i])),
     strokeIds: indices.map((i) => snapshot.strokes[i].id),
     kind: 'unknown',
     readingOrder: index,
   }));
+}
+
+/** Use whitespace to split a long page without cutting or duplicating any stroke. */
+export function pageOcrRegions(snapshot: RecognitionSnapshot): RecognitionRegion[] {
+  const targetHeight = Math.max(900, snapshot.contentBounds.width * 1.4);
+  if (snapshot.contentBounds.height <= targetHeight) return wholePageRegion(snapshot);
+  const strokes = snapshot.strokes.map(stroke => ({ stroke, bounds: snapshotStrokeBounds(stroke) }))
+    .sort((a, b) => a.bounds.y - b.bounds.y);
+  const regions: RecognitionRegion[] = [];
+  let batch: typeof strokes = [];
+  let bottom = -Infinity;
+  const append = (): void => {
+    regions.push({
+      id: `page-${String(regions.length + 1).padStart(3, '0')}`,
+      bounds: unionRegionBounds(batch.map(entry => entry.bounds)),
+      strokeIds: batch.map(entry => entry.stroke.id), kind: 'unknown', readingOrder: regions.length,
+    });
+    batch = [];
+    bottom = -Infinity;
+  };
+  for (const entry of strokes) {
+    if (batch.length > 0 && regions.length < 30 &&
+        entry.bounds.y > bottom + 16 && entry.bounds.y - batch[0].bounds.y >= targetHeight * 0.75) append();
+    batch.push(entry);
+    bottom = Math.max(bottom, entry.bounds.y + entry.bounds.height);
+  }
+  if (batch.length) append();
+  return regions;
 }
 
 /** One lossless page region for multimodal OCR models that understand layout themselves. */

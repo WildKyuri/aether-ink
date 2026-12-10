@@ -38,6 +38,7 @@ const api: AetherApi = {
   ocr: {
     status: () => ipcRenderer.invoke('ocr:status'),
     run: (request) => ipcRenderer.invoke('ocr:run', request),
+    cancel: (requestId) => ipcRenderer.invoke('ocr:cancel', requestId),
   },
   export: {
     pickFolder: () => ipcRenderer.invoke('export:pickFolder'),

@@ -1,0 +1,114 @@
+# Fase 2.0 — OCR, selección y vista previa
+
+Base: `f687cc1` (Fase 1.6 cerrada, 51 pruebas). Electron 43.8.9 se mantiene.
+El OCR es opcional: sin Ollama la app sigue editando, exportando y abriendo
+documentos; la conversión falla con un mensaje, nunca deja el lienzo bloqueado.
+
+## Flujo
+
+1. `createConversionTarget` congela el archivo de trazos en el instante del
+   clic. En selección usa `snapshotSelectedStrokes()`, que expande grupos y
+   clona; los originales no se tocan.
+2. `createRecognitionSnapshot` copia los trazos, calcula la huella SHA-256 y
+   los límites del contenido.
+3. `PageOcrEngine` rasteriza cada región (tinta oscura sobre blanco, margen de
+   20 px) y llama a `window.aether.ocr.run` con `requestId`.
+4. El proceso principal valida origen, PNG y tamaño, consulta `/api/tags` y
+   llama a `/api/chat`. La petición viaja con `AbortSignal`.
+5. El ensamblador convierte texto, matemáticas y gráficos a Markdown; los
+   gráficos conservan su SVG.
+
+La página completa se parte por espacios en blanco (`pageOcrRegions`), sin
+cortar ni duplicar trazos: como máximo 30 regiones de altura cercana a 1,4
+veces el ancho. Si una región falla, se marca `unknown` y se informa en
+avisos; nunca se presenta como transcripción completa.
+
+## Origen de Ollama
+
+`ollamaOrigin()` acepta:
+
+- `http://127.0.0.1`, `http://localhost` y `http://[::1]`;
+- cualquier origen `https://`.
+
+Rechaza HTTP remoto, credenciales, query, hash y rutas distintas de vacío o
+`/v1`. El renderer nunca habla con la red: todo pasa por IPC tipado.
+
+## Cancelación y errores
+
+- `ocr.run` acepta `requestId`; `ocr.cancel` aborta solo esa petición.
+- Cancelar en la vista previa aborta el `fetch` en curso y no deja peticiones
+  huérfanas en Ollama.
+- Respuesta vacía, JSON inválido, `done:false`, `done_reason:"length"`, PNG no
+  válido o imagen mayor de 32 MB se rechazan explícitamente.
+- Un fallo de red o HTTP 5xx/429 se reintenta (1 a 3 intentos); un 4xx o una
+  respuesta inválida no.
+- El timeout de ajustes se aplica a cada petición.
+
+## Vista previa
+
+El panel OCR no es modal (`dialog.show()`): el lienzo sigue recibiendo
+entrada mientras se reconoce o se revisa. Contiene:
+
+- Markdown editable (textarea);
+- renderizado con `markdown-it` y `@mdit/plugin-katex`, con LaTeX convertido a
+  MathML (sin fuentes externas ni estilos inline bajo la CSP);
+- comparación con la imagen procesada: miniaturas de las regiones rasterizadas;
+- copiar Markdown, exportar y cerrar sin modificar el documento.
+
+El resultado queda ligado al documento de origen: si se cambia de pizarra
+mientras se reconoce, exportar usa el nombre original, no el documento
+activo. Nada se añade al documento automáticamente.
+
+`aligned` no se implementa. El modelo no debe resolver ni corregir ejercicios:
+solo transcribe lo visible, usa `[ilegible]` cuando no puede leer y
+`[gráfico]` donde hay un diagrama.
+
+## Exportación
+
+`exportMarkdown` escribe la nota al final, con `link` y `wx`, para no
+sobrescribir nunca un archivo existente. Si el nombre de la nota o la carpeta
+de recursos ya existen, usa `nombre 2.md` y `assets-2`, y reescribe las rutas
+relativas del Markdown. Los SVG se validan contra el formato que genera el
+exportador vectorial (solo `path` con relleno y opacidad); cualquier marcado
+ejecutable se rechaza. La carpeta debe elegirse con `export.pickFolder` en la
+misma sesión.
+
+## Ejemplo de salida
+
+```markdown
+---
+aether_source: "Clase 3.md"
+aether_fingerprint: "…"
+aether_engine: "ollama"
+---
+
+## Procedimiento
+
+Planteamos la ecuación:
+
+$$
+\frac{x+1}{2} = 3
+$$
+
+Multiplicamos por 2 y despejamos $x$.
+```
+
+## Pruebas
+
+- Simuladas (sin red): `ollamaOrigin`, respuestas vacías/truncadas, PNG
+  inválido, reintentos, cancelación, exportación sin sobrescritura y vista
+  previa MathML. `npm test` incluye estos casos.
+- Reales contra Ollama: el humo `AETHER_SMOKE=1` comprobó `glm-ocr:q8_0`,
+  `ocrOk:true` y respuesta no vacía para `x = 2 + 3` (9 caracteres).
+- Visual: panel no modal y renderizado con fracción/integral verificado por
+  CDP y captura en Wayland.
+- **Pendiente / sin verificar**: calidad real con apuntes manuscritos
+  académicos, fórmulas complejas y tablas; sensación de escritura en hardware
+  físico. Los resultados del humo no demuestran calidad de OCR.
+
+## Límites conocidos
+
+- Solo una conversión a la vez en el proceso principal.
+- La selección usa sus propios límites y márgenes; no incluye guías ni
+  overlays.
+- Sin cuadernos multipágina, anotación de PDF ni sincronización.
