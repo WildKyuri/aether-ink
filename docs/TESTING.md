@@ -26,6 +26,7 @@
 | Humo OCR Fase 2.0 | `AETHER_SMOKE=1` bajo `opencode-gui`, Wayland, Ollama local | `ok:true`; `ocrAvailable:true`, `ocrOk:true` con `glm-ocr:q8_0`; `export.markdown` creó la nota en la carpeta temporal. La página rasterizada sintética no valida calidad manuscrita |
 | Vista previa Fase 2.0 | CDP sobre Electron 43.8.9 en Wayland | Panel no modal (`:modal=false`), MathML sin estilos inline, copiar habilitado y lienzo visible; captura guardada en `/tmp/opencode/aether-ocr-panel.png` |
 | Reapertura Fase 2.0 | `AETHER_SMOKE=1 AETHER_SMOKE_REOPEN=1` bajo `opencode-gui`, Wayland | `docs:2, withStrokes:1, empty:1, canvas:true, toolbarRestored:true` en un proceso nuevo |
+| Correcciones tras validación física | `npm run check` | Sin errores de tipos; 84 pruebas en 14 archivos. Nuevas regresiones: sin `aether_*` en pizarra libre/selección, frontmatter Cornell mínimo, bloque YAML del modelo descartado, frontmatter oculto en la vista previa y definiciones inline (`$Q=$ calor recibido`) sin dañar matrices, `\text{}`, unidades ni errores matemáticos originales |
 
 En la Fase 1.3, la reproducción inicial mediante DevTools mostró el botón
 enfocado después del toque de lápiz, con `:active` ya liberado. El arrastre
@@ -78,7 +79,8 @@ Unidades cubiertas:
   contacto puntual, lazo pequeño, rampa y pico de presión, historial,
   SVG y persistencia de ajustes concurrentes;
 - pipeline de conversión con motor simulado: Markdown plano con LaTeX, SVG
-  solo para regiones gráficas y estructura Cornell.
+  solo para regiones gráficas, estructura Cornell, ausencia de frontmatter
+  automático y normalización conservadora de definiciones inline.
 
 El humo no dibuja texto legible: un trazo suelto produce una imagen casi vacía y
 Ollama puede devolver una respuesta vacía, que la aplicación muestra como error.
@@ -104,9 +106,11 @@ pruebas detalladas de regresión que siguen aún no se han completado:
 8. Importación de un `.blackboard` real del vault y comprobación de que el
    original no cambia.
 9. OCR de una página manuscrita real, revisión de LaTeX y exportación de los
-   SVG.
+   SVG. Validado físicamente antes de las correcciones de frontmatter,
+   definiciones inline y saltos; repetir tras ellas.
 10. Cornell: clasificación de encabezado, pistas, notas y resumen; qué pasa con
-    trazos que cruzan divisorias.
+    trazos que cruzan divisorias. Validado físicamente antes de las
+    correcciones; repetir tras ellas.
 11. Repetir con la XP-Pen física: tocar un botón y escribir de inmediato,
     seleccionar dos trazos con `V`, mantener Espacio y arrastrar sobre los
     trazos, soltar Espacio y mover la misma selección. Comprobar presión

@@ -73,15 +73,32 @@ exportador vectorial (solo `path` con relleno y opacidad); cualquier marcado
 ejecutable se rechaza. La carpeta debe elegirse con `export.pickFolder` en la
 misma sesión.
 
+## Frontmatter
+
+La pizarra libre y la conversión por selección no escriben frontmatter: los
+datos de origen, huella y motor viven solo en `ConversionDiagnostics`, en
+memoria. El modelo tampoco decide metadatos: si devuelve un bloque YAML al
+inicio de un texto, el ensamblador lo descarta. Cornell es la única salida con
+frontmatter, y siempre el mínimo (`cssclasses: [cornell-note]`).
+
+En la vista previa el frontmatter inicial se oculta porque es metadato, no
+contenido; el texto del editor lo conserva y la exportación no lo recorta.
+
+## Texto y LaTeX
+
+El prompt exige conservar saltos de línea, unidades, mayúsculas/minúsculas,
+acentos, signos, subíndices, exponentes, `\boxed` y los errores originales.
+`$...$` va dentro de una oración; `$$...$$` solo para ecuaciones, matrices,
+determinantes o fórmulas extensas en línea propia; nunca frases descriptivas
+dentro de `$$`. Una definición se escribe `$Q=$ calor recibido`.
+
+El ensamblador aplica un único ajuste conservador: un `$$variable = palabras$$`
+con palabras de dos o más letras se convierte a `$variable=$ palabras`. No
+reescribe LaTeX, no toca `\text{}`, matrices ni operaciones incorrectas.
+
 ## Ejemplo de salida
 
 ```markdown
----
-aether_source: "Clase 3.md"
-aether_fingerprint: "…"
-aether_engine: "ollama"
----
-
 ## Procedimiento
 
 Planteamos la ecuación:
@@ -90,21 +107,34 @@ $$
 \frac{x+1}{2} = 3
 $$
 
-Multiplicamos por 2 y despejamos $x$.
+Multiplicamos por 2 y despejamos $x$. La energía se mide en J.
+
+$Q=$ calor recibido
+
+$$
+\begin{vmatrix} a & b \\ c & d \end{vmatrix}
+$$
 ```
 
 ## Pruebas
 
 - Simuladas (sin red): `ollamaOrigin`, respuestas vacías/truncadas, PNG
-  inválido, reintentos, cancelación, exportación sin sobrescritura y vista
-  previa MathML. `npm test` incluye estos casos.
+  inválido, reintentos, cancelación, exportación sin sobrescritura, vista
+  previa MathML y frontmatter determinista (sin `aether_*`, sin clases del
+  modelo, oculto en la vista previa). `npm test` incluye estos casos.
 - Reales contra Ollama: el humo `AETHER_SMOKE=1` comprobó `glm-ocr:q8_0`,
   `ocrOk:true` y respuesta no vacía para `x = 2 + 3` (9 caracteres).
 - Visual: panel no modal y renderizado con fracción/integral verificado por
   CDP y captura en Wayland.
-- **Pendiente / sin verificar**: calidad real con apuntes manuscritos
-  académicos, fórmulas complejas y tablas; sensación de escritura en hardware
-  físico. Los resultados del humo no demuestran calidad de OCR.
+- **Validación física (previa a estas correcciones)**: el usuario confirmó
+  buena calidad de `glm-ocr:q8_0` en fracciones, radicales, exponentes,
+  subíndices, integrales, derivadas, matrices, determinantes, procedimientos,
+  Cornell y exportación doble. Los defectos detectados fueron de ensamblado y
+  prompt (metadatos, frases dentro de `$$`, saltos), no del modelo.
+- **Pendiente / sin verificar**: repetir la validación física con apuntes
+  manuscritos tras estos cambios. La mejora de reconocimiento (unidades,
+  `\boxed`, mayúsculas, acentos, signos) depende del modelo y no se puede
+  afirmar solo con pruebas simuladas.
 
 ## Límites conocidos
 

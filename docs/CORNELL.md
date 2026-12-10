@@ -87,7 +87,9 @@ $$
 ```
 
 La salida de Aether usa solo `cornell-note` en el frontmatter; no inventa las
-clases visuales del vault (`daily`, `sakura`, `medium-font`).
+clases visuales del vault (`daily`, `sakura`, `medium-font`). Si el modelo
+devuelve un bloque YAML o `cssclasses` al inicio de un bloque, el ensamblador
+lo descarta: la clase la decide el contrato, nunca el OCR.
 
 ## Ejemplo generado
 
