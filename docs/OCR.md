@@ -98,29 +98,40 @@ acentos, signos, subíndices, exponentes, `\boxed` y los errores originales.
 determinantes o fórmulas extensas en línea propia; nunca frases descriptivas
 dentro de `$$`. Una definición se escribe `$Q=$ calor recibido`.
 
-El ensamblador corrige la frase observada, `calor recibido`, si aparece tras
-una variable en una línea de prosa simple o en un bloque `$$` propio, con
-delimitadores en la misma línea o en líneas separadas. Detectar prosa solo
-por la longitud de sus palabras también alteraba productos válidos de
-variables. La regla deja intactos los casos ambiguos, `\text{}`, los
-entornos matemáticos y los bloques de código.
+La validación manuscrita del 10 de diciembre confirmó el frontmatter, el OCR
+por selección y la fidelidad de las operaciones. Detectó dos casos que el
+ensamblador anterior dejaba intactos: definiciones dentro de `$...$` y
+ecuaciones solas en un renglón con delimitadores inline.
+
+El normalizador compartido por pizarra libre, selección y Cornell separa las
+definiciones con prosa reconocible, vengan como texto simple, con `$...$` o con
+`$$...$$`. Conserva la variable, incluidos subíndices, letras griegas y
+prefijos como `\Delta`. Solo promueve una expresión inline a bloque si ocupa
+el renglón completo y tiene una igualdad fuera de los grupos LaTeX.
+Las expresiones dentro de una oración conservan su formato inline.
+
+La detección de prosa combina varias palabras y señales del español. Si el
+texto es ambiguo, se conserva como fórmula. Tampoco se reescribe el contenido
+de comandos como `\text{}` ni se cambia el prompt de `glm-ocr:q8_0`.
 
 Antes:
 
 ```markdown
-Energía en J
-$$Q = calor recibido$$
-$$5^2=20$$
+$$\Delta U = Q - W$$
+$Q = calor recibido$
+$W = Trabajo realizado por el sistema$
 ```
 
 Después:
 
 ```markdown
-Energía en J
+$$
+\Delta U = Q - W
+$$
 
 $Q=$ calor recibido
 
-$$5^2=20$$
+$W=$ Trabajo realizado por el sistema
 ```
 
 ## Ejemplo de salida

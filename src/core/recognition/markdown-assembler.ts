@@ -15,34 +15,74 @@ function escapeCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
-// shortcut: only the reported phrase is unambiguous here; extend with verified OCR examples.
-const DEFINITION = /^([a-z](?:_(?:[a-z\d]|\{[a-z\d]+\}))?)[ \t]*=[ \t]*(calor[ \t]+recibido[.!?]?)$/i;
+const SYMBOL = String.raw`(?:\p{L}|\\(?:alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|mu|nu|xi|pi|varpi|rho|varrho|sigma|varsigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega))`;
+const DEFINITION = new RegExp(String.raw`^((?:\\Delta[ \t]+)?${SYMBOL}(?:_(?:[\p{L}\d]|\{[\p{L}\d]+\}))?)[ \t]*=[ \t]*([\p{L}\p{M}]+(?:[ \t]+[\p{L}\p{M}]+)+[.,;:!?]?)$`, 'u');
+const INLINE_MATH_LINE = /^\$([^$]+)(?<!\\)\$(?:[ \t]+(.+))?$/;
+// shortcut: only normalize clear Spanish prose; extend the cues with verified OCR examples.
+const PROSE_CUE = /[áéíóúüñ]|\b(?:recibid[oa]s?|realizad[oa]s?|inicial(?:es)?|final(?:es)?|absolut[oa]s?|relativ[oa]s?|total(?:es)?|promedio|de|del|por el|por la)\b/i;
 const markdownParser = new MarkdownIt().use(katex);
+
+function inlineDefinition(expression: string): string | undefined {
+  const definition = DEFINITION.exec(expression);
+  if (!definition) return;
+  const [, symbol, prose] = definition;
+  const words = prose.match(/\p{L}{3,}/gu) ?? [];
+  if (words.length < 2 || !words.some((word) => word.length >= 4) || !PROSE_CUE.test(prose)) return;
+  return `$${symbol}=$ ${prose}`;
+}
+
+function isEquation(latex: string): boolean {
+  let depth = 0;
+  for (const { 0: mark, index } of latex.matchAll(/\\.|[{}=]/g)) {
+    if (mark === '{') depth++;
+    else if (mark === '}') depth--;
+    else if (mark === '=' && depth === 0 && latex.slice(0, index).trim() && latex.slice(index + 1).trim()) return true;
+  }
+  return false;
+}
+
+function normalizeMathLine(line: string): string | undefined {
+  const inline = INLINE_MATH_LINE.exec(line);
+  if (!inline) return inlineDefinition(line);
+
+  const latex = inline[1].trim();
+  const prose = inline[2];
+  if (prose !== undefined) return latex.endsWith('=') ? inlineDefinition(`${latex} ${prose}`) : undefined;
+  return inlineDefinition(latex) ?? (isEquation(latex) ? `$$\n${latex}\n$$` : undefined);
+}
 
 export function normalizeTranscription(text: string): string {
   const markdown = text.replace(/\r\n/g, '\n');
-  if (!/calor[ \t]+recibido/i.test(markdown)) return markdown.trim();
+  if (!markdown.includes('=')) return markdown.trim();
 
   const lines = markdown.split('\n');
   const output: string[] = [];
   let cursor = 0;
-  const renderDefinition = (start: number, end: number, expression: string) => {
-    const definition = DEFINITION.exec(expression.trim());
-    if (!definition) return;
+  const replaceLines = (start: number, end: number, replacement: string | undefined) => {
+    if (replacement === undefined) return;
     for (; cursor < start; cursor++) output.push(lines[cursor]);
     if (output.at(-1)?.trim()) output.push('');
-    output.push(`$${definition[1]}=$ ${definition[2]}`);
+    output.push(replacement);
     if (lines[end]?.trim()) output.push('');
     cursor = end;
   };
-  for (const token of markdownParser.parse(markdown, {})) {
+  const tokens = markdownParser.parse(markdown, {});
+  for (const [index, token] of tokens.entries()) {
     if (token.level !== 0 || !token.map) continue;
     const [start, end] = token.map;
     // The parser can also recognize an unterminated block. Leave it for manual review.
     if (token.type === 'math_block' && lines[end - 1].trimEnd().endsWith('$$')) {
-      renderDefinition(start, end, token.content);
-    } else if (token.type === 'paragraph_open' && !lines.slice(start, end).some((line) => /[`$]/.test(line))) {
-      for (let line = start; line < end; line++) renderDefinition(line, line + 1, lines[line]);
+      const latex = token.content.trim();
+      const next = tokens[index + 1];
+      const attachedToParagraph = end === start + 1 && next?.type === 'paragraph_open' && next.map?.[0] === end;
+      const definition = inlineDefinition(latex);
+      replaceLines(start, end, definition ?? (attachedToParagraph && isEquation(latex) ? `$$\n${latex}\n$$` : undefined));
+    } else if (token.type === 'paragraph_open') {
+      const inline = tokens[index + 1];
+      // Leave literal spans and unclosed display delimiters in the original paragraph.
+      if (inline.content.includes('`') || /^ {0,3}\$\$/m.test(inline.content) || inline.children?.some((child) =>
+        child.type === 'math_inline' && child.content.includes('\n'))) continue;
+      for (let line = start; line < end; line++) replaceLines(line, line + 1, normalizeMathLine(lines[line].trim()));
     }
   }
   return output.concat(lines.slice(cursor)).join('\n').trim();

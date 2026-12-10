@@ -90,8 +90,8 @@ La salida de página completa usa solo `cornell-note`. Una selección de
 trazos en una hoja Cornell se convierte a Markdown de cuerpo, sin clases.
 Si el modelo devuelve un bloque YAML, se descarta antes de contar párrafos
 para que las propiedades no desplacen la asociación entre claves y apuntes.
-La definición inline se ajusta después de asociar los bloques, sin alterar
-los callouts ni separadores.
+Las definiciones inline y las ecuaciones independientes se normalizan
+después de asociar los bloques, sin alterar los callouts ni separadores.
 
 ## Ejemplo generado
 

@@ -13,9 +13,11 @@ import { createRecognitionSnapshot } from '../src/core/recognition/snapshot';
 import { pageOcrRegions } from '../src/core/recognition/segmentation';
 import { placeRegionGraphic } from '../src/core/recognition/markdown-assembler';
 import { createConversionTarget } from '../src/renderer/conversion';
+import { renderPreview } from '../src/renderer/preview';
 import type { Editor } from '../src/renderer/editor';
 import { PageOcrEngine } from '../src/ocr/page-ocr-engine';
 import type { OcrRequest, OcrResult } from '../src/shared/api';
+import { equations, thermodynamics } from './fixtures/ocr-latex';
 
 function pen(id: string, x: number, y: number): Stroke {
   return {
@@ -66,6 +68,35 @@ const guide = {
 const modelProperties = '---\ncssclasses: [daily]\naether_engine: ollama\n---\n';
 
 describe('conversion pipeline', () => {
+  it.each(['free', 'selection', 'cornell'] as const)(
+    'assembles and renders the reported OCR formulas in %s',
+    async (mode) => {
+      const useCase = new ConvertBlackboardUseCase(exporter, fakeEngine(() => ({
+        kind: 'text',
+        text: `${thermodynamics.ocr}\n\n${equations.ocr}\n\nUsamos $Q=2$ en la fórmula.`,
+      })));
+      const draft = await useCase.execute(
+        {
+          getSourcePath: () => 'nota.md',
+          getFile: () => drawing([pen('notes', 400, 250)], mode === 'free' ? undefined : guide),
+          getScope: () => mode === 'selection' ? 'selection' : 'full',
+        },
+        { notePath: 'nota.md', assetFolder: 'assets-test' },
+        new AbortController().signal,
+      );
+      const frontmatter = mode === 'cornell' ? '---\ncssclasses:\n  - cornell-note\n---\n\n' : '';
+      expect(draft.markdown).toBe(`${frontmatter}${thermodynamics.markdown}\n\n${equations.markdown}\n\nUsamos $Q=2$ en la fórmula.\n`);
+
+      const html = renderPreview(draft.markdown);
+      expect(html.match(/<math[^>]*display="block"/g)).toHaveLength(4);
+      expect(html).toContain('<mfrac>');
+      expect(html).not.toMatch(/katex-error|cssclasses/);
+      expect(html).toMatch(/<p>[^\n]+<annotation encoding="application\/x-tex">Q=<\/annotation>[^\n]+ calor recibido<\/p>/);
+      expect(html).toMatch(/<p>[^\n]+<annotation encoding="application\/x-tex">W=<\/annotation>[^\n]+ Trabajo realizado por el sistema<\/p>/);
+      expect(html).toMatch(/<p>Usamos [^\n]+<annotation encoding="application\/x-tex">Q=2<\/annotation>[^\n]+ en la fórmula\.<\/p>/);
+    },
+  );
+
   it('rejects a late OCR response after cancelling its request ID', async () => {
     const controller = new AbortController();
     let requestId: string | undefined;

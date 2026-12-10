@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeTranscription } from '../src/core/recognition/markdown-assembler';
 import { stripLeadingFrontmatter } from '../src/core/recognition/frontmatter';
+import { equations, thermodynamics } from './fixtures/ocr-latex';
 
 describe('frontmatter in OCR text', () => {
   it('drops metadata the model may emit', () => {
@@ -20,6 +21,48 @@ describe('frontmatter in OCR text', () => {
 });
 
 describe('transcription normalization', () => {
+  it.each(['Q = calor recibido', '$$Q = calor recibido$$', '$Q = calor recibido$'])(
+    'normalizes the definition %s',
+    (text) => expect(normalizeTranscription(text)).toBe('$Q=$ calor recibido'),
+  );
+
+  it.each([
+    thermodynamics,
+    equations,
+    {
+      ocr: String.raw`$P =$ presión absoluta
+$T_1 =$ temperatura inicial
+$\Delta U =$ cambio de energía interna
+$\rho =$ densidad del fluido`,
+      markdown: String.raw`$P=$ presión absoluta
+
+$T_1=$ temperatura inicial
+
+$\Delta U=$ cambio de energía interna
+
+$\rho=$ densidad del fluido`,
+    },
+    {
+      ocr: String.raw`Tomamos $P=2$.
+$$T_1 = temperatura inicial$$
+R = resistencia total
+$\rho = densidad del fluido$
+La relación $F = m \cdot a$ sigue en línea.`,
+      markdown: String.raw`Tomamos $P=2$.
+
+$T_1=$ temperatura inicial
+
+$R=$ resistencia total
+
+$\rho=$ densidad del fluido
+
+La relación $F = m \cdot a$ sigue en línea.`,
+    },
+  ])('normalizes independent formulas without moving inline math in sentences %#', ({ ocr, markdown }) => {
+    expect(normalizeTranscription(ocr)).toBe(markdown);
+    expect(normalizeTranscription(markdown)).toBe(markdown);
+  });
+
   it('moves a word-based definition to inline math', () => {
     expect(normalizeTranscription('$$Q = calor recibido$$')).toBe('$Q=$ calor recibido');
     expect(normalizeTranscription('Energía (J)\n$$\nQ = Calor recibido.\n$$\nProcedimiento:'))
@@ -31,8 +74,16 @@ describe('transcription normalization', () => {
   it.each([
     '$$a = b c$$',
     '$$x = ab cd$$',
+    '$$x = sin cos$$',
+    '$$x = sin de cos$$',
+    '$$x = kg mol$$',
+    String.raw`$x=3\$`,
     '$$\nQ = calor recibido', // falta el cierre
     '```md\n$$Q = calor recibido$$\n```',
+    'Código `en varias líneas\n$x=2$\nseguido`.',
+    '$x = y\nQ = calor recibido\n$',
+    String.raw`$\text{calor recibido = energía}$`,
+    String.raw`$$Q = \text{calor recibido}$$`,
     '$$\n\\begin{array}{l}\nQ = calor recibido\n\\end{array}\n$$',
   ])('preserves ambiguous or literal content: %s', (text) => {
     expect(normalizeTranscription(text)).toBe(text);
@@ -66,7 +117,7 @@ describe('transcription normalization', () => {
   });
 
   it('keeps definitions on their own lines instead of joining paragraphs', () => {
-    const text = '$Q=$ calor recibido\n$F = m \\cdot a$\nProcedimiento:\n1. Paso uno';
+    const text = '$Q=$ calor recibido\n\nUsamos $F = m \\cdot a$.\nProcedimiento:\n1. Paso uno';
     expect(normalizeTranscription(text)).toBe(text);
   });
 });
