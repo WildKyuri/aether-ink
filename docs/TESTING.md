@@ -22,6 +22,9 @@
 | Interacción Fase 1.3 | Electron 43.8.9, humo e inyección vía DevTools en Wayland y XWayland | Toque y escritura inmediata con presión `0.27` y `0.63`, activación con teclado, selección/movimiento/escalado de dos trazos, paneo sin cambiar coordenadas, vuelta a la herramienta anterior, Escape en gestos y menús, y pérdida de foco |
 | AppImage 0.1.0 x86_64 | `npm run appimage`: AppImage montado por FUSE en Wayland automático y extraído en XWayland con renderizado por software | Humo y reapertura en ambos modos, con perfiles temporales y sin `--no-sandbox`. Se validó el archivo `.desktop` |
 | Icono 0.1.1 | Humo y reapertura en Wayland y XWayland por software | El PNG carga en la cabecera. La comparación de repintado usa la guía libre para aislar tinta y marcatextos; en ventanas estrechas una línea Cornell podía cruzar el recorte y alterar los píxeles comparados |
+| Unidades Fase 2.0 | `npm run typecheck` y `npm test` | Sin errores de tipos; 71 pruebas en 13 archivos, incluidas vista previa MathML, origen de Ollama, cancelación, respuestas vacías/truncadas, copia congelada de selección y exportación sin sobrescritura |
+| Humo OCR Fase 2.0 | `AETHER_SMOKE=1` bajo `opencode-gui`, Wayland, Ollama local | `ok:true`; `ocrAvailable:true`, `ocrOk:true` con `glm-ocr:q8_0`; `export.markdown` creó la nota en la carpeta temporal. La página rasterizada sintética no valida calidad manuscrita |
+| Vista previa Fase 2.0 | CDP sobre Electron 43.8.9 en Wayland | Panel no modal (`:modal=false`), MathML sin estilos inline, copiar habilitado y lienzo visible; captura guardada en `/tmp/opencode/aether-ocr-panel.png` |
 
 En la Fase 1.3, la reproducción inicial mediante DevTools mostró el botón
 enfocado después del toque de lápiz, con `:active` ya liberado. El arrastre
