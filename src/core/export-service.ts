@@ -2,6 +2,8 @@ import { classicOutline } from './classic-ink';
 import type { Stroke, Background } from './entities';
 import { tracePrecisionInk, type PrecisionInk } from './precision-ink';
 
+export const svgColor = /^(?:#[\da-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d\s.,%+-]+\))$/i;
+
 export function getSvgPathFromStroke(points: number[][]): string {
   if (points.length < 2) return '';
 
@@ -64,7 +66,9 @@ export function exportSvg(strokes: Stroke[], background: Background): string {
   const paths = strokes.map((stroke) => {
     const d = stroke.ink ? precisionSvgPath(stroke, stroke.ink)
       : getSvgPathFromStroke(classicOutline(stroke.points, stroke.size, stroke.hasPressure));
-    return `<path d="${d}" fill="${stroke.color}" opacity="${stroke.opacity}"/>`;
+    const color = svgColor.test(stroke.color) ? stroke.color : 'black';
+    const opacity = Number.isFinite(stroke.opacity) ? Math.min(1, Math.max(0, stroke.opacity)) : 1;
+    return `<path d="${d}" fill="${color}" opacity="${opacity}"/>`;
   });
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}">${defs}${gridRect}${paths.join('')}</svg>`;

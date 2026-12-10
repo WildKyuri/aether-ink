@@ -1,11 +1,28 @@
-import { mkdir } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { link, mkdir, mkdtemp, open, realpath, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import type { MarkdownExportRequest, MarkdownExportResult } from '../shared/api';
-import { atomicWrite } from './fs-repository';
-import { isInside, sanitizeName, uniquePath } from './names';
+import { svgColor } from '../core/export-service';
+import { sanitizeName } from './names';
 
 const MAX_MARKDOWN = 2_000_000;
 const MAX_ASSET = 5_000_000;
+const SAFE_FOLDER = /^[a-zA-Z0-9_-]{1,100}$/;
+
+/** The regional exporter emits only a root and plain paths. */
+function isDrawingSvg(data: string): boolean {
+  const opening = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="[-+., \deE]+">/.exec(data);
+  if (!opening || !data.endsWith('</svg>')) return false;
+  let offset = opening[0].length;
+  for (const path of data.matchAll(/<path d="[MLAQZmlaqz0-9eE., +\-]*" fill="([^"<>]+)" opacity="[\d.eE+-]+"\/>/g)) {
+    if (path.index !== offset || !svgColor.test(path[1])) return false;
+    offset += path[0].length;
+  }
+  return offset === data.length - '</svg>'.length;
+}
+
+function alreadyExists(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException)?.code === 'EEXIST';
+}
 
 /**
  * Writes the note and its assets as one logical unit: assets first, note last. A failure
@@ -16,33 +33,80 @@ export async function exportMarkdown(
   request: MarkdownExportRequest,
   defaultFolder: string,
 ): Promise<MarkdownExportResult | null> {
-  const markdown = request.markdown.trim();
+  let markdown = request.markdown.trim();
   if (!markdown) throw new Error('El Markdown está vacío.');
   if (markdown.length > MAX_MARKDOWN) throw new Error('El Markdown excede el tamaño permitido.');
 
-  const folder = resolve(request.folder?.trim() || defaultFolder);
-  await mkdir(folder, { recursive: true });
-
-  const assetFolderName = sanitizeName(basename(request.assetFolder || 'assets'), 'assets');
-  const assetFolder = join(folder, assetFolderName);
-  if (!isInside(folder, assetFolder)) throw new Error('Carpeta de recursos inválida.');
-  if (request.assets.length > 0) await mkdir(assetFolder, { recursive: true });
-
+  const names = new Set<string>();
+  let total = 0;
   for (const asset of request.assets) {
-    const name = basename(asset.fileName);
-    if (!/^[A-Za-z0-9._-]{1,120}\.svg$/.test(name)) throw new Error(`Recurso inválido: ${asset.fileName}`);
+    const name = asset.fileName;
+    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}\.svg$/.test(name) || names.has(name.toLowerCase())) {
+      throw new Error('Nombre de recurso inválido o repetido.');
+    }
+    names.add(name.toLowerCase());
     if (typeof asset.data !== 'string' || asset.data.length > MAX_ASSET) {
       throw new Error(`El recurso ${name} excede el tamaño permitido.`);
     }
-    await atomicWrite(join(assetFolder, name), asset.data);
+    total += asset.data.length;
+    if (total > 30_000_000) throw new Error('Los recursos exceden el tamaño total permitido.');
+    if (!isDrawingSvg(asset.data)) throw new Error(`El recurso ${name} no es un SVG vectorial válido.`);
   }
 
-  const noteBase = sanitizeName(request.documentName, 'Aether Ink');
-  const notePath = uniquePath(folder, noteBase, 'md');
-  await atomicWrite(notePath, `${markdown}\n`);
-  return {
-    notePath,
-    assetFolder: request.assets.length > 0 ? assetFolderName : null,
-    created: true,
-  };
+  const folder = await realpath(resolve(request.folder?.trim() || defaultFolder));
+  const base = request.assetFolder;
+  if (names.size && !SAFE_FOLDER.test(base)) throw new Error('Carpeta de recursos inválida.');
+  const stagingDir = await mkdtemp(join(folder, '.aether-export-'));
+  const temporaryNote = join(stagingDir, 'note');
+  let assetFolder: string | null = null;
+  const written: string[] = [];
+  try {
+    if (names.size) {
+      for (let suffix = 1; ; suffix++) {
+        const name = suffix === 1 ? base : `${base}-${suffix}`;
+        const candidate = join(folder, name);
+        try {
+          await mkdir(candidate);
+          assetFolder = name;
+        } catch (error) {
+          if (alreadyExists(error)) continue;
+          throw error;
+        }
+        for (const asset of request.assets) {
+          const path = join(candidate, asset.fileName);
+          const handle = await open(path, 'wx');
+          written.push(path);
+          try {
+            await handle.writeFile(asset.data, 'utf8');
+            await handle.sync();
+          } finally {
+            await handle.close();
+          }
+          if (name !== base) {
+            const fileName = encodeURIComponent(asset.fileName);
+            markdown = markdown.replaceAll(`](${base}/${fileName})`, `](${name}/${fileName})`);
+          }
+        }
+        break;
+      }
+    }
+    await writeFile(temporaryNote, `${markdown}\n`, { flag: 'wx', flush: true });
+    const noteBase = sanitizeName(request.documentName, 'Aether Ink');
+    for (let suffix = 1; ; suffix++) {
+      const notePath = join(folder, `${suffix === 1 ? noteBase : `${noteBase} ${suffix}`}.md`);
+      try {
+        await link(temporaryNote, notePath);
+        return { notePath, assetFolder, created: true };
+      } catch (error) {
+        if (!alreadyExists(error)) throw error;
+      }
+    }
+  } catch (error) {
+    for (const file of written) await unlink(file).catch(() => {});
+    if (assetFolder) await rmdir(join(folder, assetFolder)).catch(() => {});
+    throw error;
+  } finally {
+    await unlink(temporaryNote).catch(() => {});
+    await rmdir(stagingDir).catch(() => {});
+  }
 }

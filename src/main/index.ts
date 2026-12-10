@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { unwatchFile, watchFile } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppInfo, DocumentSummary, OpenDocument, SaveResult } from '../shared/api';
 import { deserialize } from '../core/file-format';
@@ -39,6 +39,7 @@ let settings: SettingsService;
 let store: DocumentStore;
 let ocr: OcrService;
 let exportsDir = '';
+let selectedExportFolder: string | null = null;
 let flushed = false;
 
 interface Session {
@@ -293,13 +294,18 @@ function registerIpc(): void {
 
   ipcMain.handle('export:pickFolder', async (event) => {
     guard(event);
-    if (SMOKE) return exportsDir;
+    if (SMOKE) {
+      await mkdir(exportsDir, { recursive: true });
+      selectedExportFolder = exportsDir;
+      return exportsDir;
+    }
     const result = await dialog.showOpenDialog(win!, {
       title: 'Carpeta de exportación',
       properties: ['openDirectory', 'createDirectory'],
       defaultPath: exportsDir,
     });
-    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+    selectedExportFolder = result.canceled ? null : result.filePaths[0] ?? null;
+    return selectedExportFolder;
   });
 
   ipcMain.handle('export:markdown', async (event, request: unknown) => {
@@ -311,18 +317,22 @@ function registerIpc(): void {
         typeof value.assetFolder !== 'string' || !Array.isArray(value.assets)) {
       throw new Error('Solicitud de exportación inválida.');
     }
-    const assets = value.assets
-      .filter((asset): asset is { fileName: string; data: string } =>
+    if (!selectedExportFolder || value.folder !== selectedExportFolder) {
+      throw new Error('Elige la carpeta de exportación.');
+    }
+    if (!value.assets.every((asset): asset is { fileName: string; mimeType: 'image/svg+xml'; data: string } =>
         !!asset && typeof asset === 'object' &&
         typeof (asset as { fileName?: unknown }).fileName === 'string' &&
-        typeof (asset as { data?: unknown }).data === 'string')
-      .map((asset) => ({ fileName: asset.fileName, mimeType: 'image/svg+xml' as const, data: asset.data }));
+        (asset as { mimeType?: unknown }).mimeType === 'image/svg+xml' &&
+        typeof (asset as { data?: unknown }).data === 'string')) {
+      throw new Error('La exportación contiene un recurso inválido.');
+    }
     return exportMarkdown({
       documentName: value.documentName,
       markdown: value.markdown,
-      assets,
+      assets: value.assets,
       assetFolder: value.assetFolder,
-      folder: typeof value.folder === 'string' ? value.folder : undefined,
+      folder: selectedExportFolder,
     }, exportsDir);
   });
 }
@@ -711,7 +721,7 @@ async function runSmoke(window: BrowserWindow): Promise<void> {
     try {
       const res = await api.export.markdown({
         documentName: 'Humo export', markdown: ['# Prueba', '', 'Texto.'].join(String.fromCharCode(10)), assets: [],
-        assetFolder: 'assets-humo', folder: info.libraryPath + '/../exports',
+        assetFolder: 'assets-humo', folder: await api.export.pickFolder(),
       });
       exported = res ? res.notePath : '';
     } catch (error) {
