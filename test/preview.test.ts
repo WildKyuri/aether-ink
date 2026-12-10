@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import type { OutputAsset } from '../src/core/recognition';
+import { renderPreview } from '../src/renderer/preview';
+
+describe('preview renderer', () => {
+  it('renders LaTeX as MathML without external styles or fonts', () => {
+    const html = renderPreview('La fracción $\\frac{a}{b}$ y el bloque:\n\n$$x^2$$');
+    expect(html).toContain('<math');
+    expect(html).toContain('<mfrac');
+    expect(html).not.toContain('style=');
+  });
+
+  it('escapes raw HTML instead of injecting it', () => {
+    const html = renderPreview('<img src=x onerror="alert(1)">');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;img');
+  });
+
+  it('resolves exported SVG links to in-memory data URLs', () => {
+    const asset: OutputAsset = {
+      key: 'region-1',
+      fileName: 'region-1.svg',
+      mimeType: 'image/svg+xml',
+      data: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    };
+    const html = renderPreview('![Trazos](assets-test/region-1.svg)', [asset]);
+    expect(html).toContain('data:image/svg+xml');
+    expect(html).not.toContain('assets-test/region-1.svg');
+  });
+
+  it('keeps unknown image links untouched', () => {
+    const html = renderPreview('![x](assets-test/missing.svg)');
+    expect(html).toContain('assets-test/missing.svg');
+  });
+});

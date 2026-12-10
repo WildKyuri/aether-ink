@@ -1,0 +1,38 @@
+import MarkdownIt from 'markdown-it';
+import { katex } from '@mdit/plugin-katex';
+import type { OutputAsset } from '../core/recognition';
+
+/**
+ * Preview renderer for the OCR panel. Markdown is parsed with raw HTML disabled and LaTeX is
+ * converted to MathML, so no inline styles or external fonts are needed under the app's CSP.
+ */
+const md = new MarkdownIt({ html: false, linkify: false, breaks: true });
+katex(md, { output: 'mathml', throwOnError: false, strict: 'ignore' });
+
+const fallbackImage = md.renderer.rules.image
+  ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  const src = String(token.attrGet('src') ?? '');
+  const name = decodeURIComponent(src.split('/').pop() ?? '');
+  const assets = (env as { assets?: ReadonlyMap<string, string> } | null)?.assets;
+  const dataUrl = assets?.get(name);
+  if (dataUrl) token.attrSet('src', dataUrl);
+  return fallbackImage(tokens, idx, options, env, self);
+};
+
+function assetDataUrl(asset: OutputAsset): string | null {
+  if (typeof asset.data !== 'string') return null;
+  return `data:${asset.mimeType};charset=utf-8,${encodeURIComponent(asset.data)}`;
+}
+
+/** Renders the editable draft. Asset links resolve to the in-memory SVG that will be exported. */
+export function renderPreview(markdown: string, assets: readonly OutputAsset[] = []): string {
+  const byName = new Map<string, string>();
+  for (const asset of assets) {
+    const url = assetDataUrl(asset);
+    if (url) byName.set(asset.fileName, url);
+  }
+  return md.render(markdown, { assets: byName });
+}

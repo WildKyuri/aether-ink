@@ -5,6 +5,7 @@ import { DEFAULT_PRECISION_INK } from '../core/precision-ink';
 import { ToolManager } from '../core/tool-manager';
 import { Editor } from './editor';
 import { convertToMarkdown } from './conversion';
+import { renderPreview } from './preview';
 import { bindFloatingToolbar } from './floating-toolbar';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string): T => {
@@ -38,6 +39,10 @@ const ocrMeta = el('ocr-meta');
 const ocrRun = el<HTMLButtonElement>('ocr-run');
 const ocrCancel = el<HTMLButtonElement>('ocr-cancel');
 const ocrExport = el<HTMLButtonElement>('ocr-export');
+const ocrCopy = el<HTMLButtonElement>('ocr-copy');
+const ocrRendered = el('ocr-rendered');
+const ocrReferences = el('ocr-references');
+const ocrReferencesBox = el<HTMLDetailsElement>('ocr-references-box');
 
 const settingsDialog = el<HTMLDialogElement>('settings-dialog');
 const writingMode = el<HTMLSelectElement>('set-writing-mode');
@@ -58,6 +63,9 @@ const STATUS_LABEL: Record<SaveStatus, string> = {
 let settings: AppSettings;
 let current: OpenDocument | null = null;
 let draft: ConversionDraft | null = null;
+/** The document the draft belongs to; switching documents never rebinds an OCR result. */
+let draftSource: { id: string; name: string } | null = null;
+let draftReferences: Array<{ label: string; png: string }> = [];
 let pendingSaves = 0;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let ocrAbort: AbortController | null = null;
@@ -167,7 +175,6 @@ function guideFor(mode: PageGuideMode): PageGuide {
 
 async function applyDocument(doc: OpenDocument): Promise<void> {
   current = doc;
-  draft = null;
   editor.selection.clearSelection();
   editor.open(doc.file);
   guideSelect.value = doc.file.pageGuide?.mode ?? 'free';
@@ -306,9 +313,46 @@ function openOcr(scope?: ConversionScope): void {
   ocrWarnings.textContent = '';
   ocrMeta.textContent = '';
   ocrExport.disabled = true;
+  ocrCopy.disabled = true;
+  ocrRendered.replaceChildren();
+  draftReferences = [];
+  renderReferences();
   ocrProgress.textContent = 'Listo. El texto se puede editar antes de exportar.';
   draft = null;
-  ocrDialog.showModal();
+  draftSource = null;
+  // Non-modal: the panel never blocks the canvas, so editing can continue during OCR.
+  if (!ocrDialog.open) ocrDialog.show();
+}
+
+function draftMarkdown(): string {
+  return ocrPreview.value.trim();
+}
+
+function paintPreview(): void {
+  ocrRendered.innerHTML = renderPreview(ocrPreview.value, draft?.assets ?? []);
+  ocrCopy.disabled = !draftMarkdown();
+}
+
+function renderReferences(): void {
+  ocrReferences.replaceChildren();
+  for (const reference of draftReferences) {
+    const figure = document.createElement('figure');
+    const image = document.createElement('img');
+    image.src = `data:image/png;base64,${reference.png}`;
+    image.alt = `Imagen procesada de ${reference.label}`;
+    const caption = document.createElement('figcaption');
+    caption.textContent = reference.label;
+    figure.append(image, caption);
+    ocrReferences.append(figure);
+  }
+  ocrReferencesBox.hidden = draftReferences.length === 0;
+  ocrReferencesBox.open = false;
+}
+
+function captureReference(label: string, png: string): void {
+  if (draftReferences.length >= 24) return;
+  draftReferences.push({ label, png });
+  renderReferences();
 }
 
 function selectedScope(): ConversionScope {
@@ -328,17 +372,23 @@ async function runOcr(): Promise<void> {
   ocrRun.disabled = true;
   ocrCancel.hidden = false;
   ocrExport.disabled = true;
+  ocrCopy.disabled = true;
   ocrWarnings.hidden = true;
   ocrMeta.textContent = '';
+  draftReferences = [];
+  renderReferences();
   ocrProgress.textContent = 'Preparando la imagen…';
   try {
     const result = await convertToMarkdown(
       { documentId: doc.id, documentName: doc.name, editor, scope: selectedScope() },
       controller.signal,
       (message) => { ocrProgress.textContent = message; },
+      captureReference,
     );
     draft = result;
+    draftSource = { id: doc.id, name: doc.name };
     ocrPreview.value = result.markdown;
+    paintPreview();
     const warnings = result.diagnostics.warnings;
     if (warnings.length > 0) {
       ocrWarnings.textContent = warnings.join('\n');
@@ -346,9 +396,11 @@ async function runOcr(): Promise<void> {
     }
     ocrMeta.textContent =
       `${result.format === 'cornell' ? 'Cornell' : 'Markdown'} · ${result.diagnostics.strokeCount} trazos · ` +
-      `${result.regions.length} región(es) · ${(result.diagnostics.durationMs / 1000).toFixed(1)} s`;
+      `${result.regions.length} región(es) · ${(result.diagnostics.durationMs / 1000).toFixed(1)} s · ` +
+      `origen: ${doc.name}`;
     ocrProgress.textContent = 'Reconocimiento terminado. Revisa y edita el texto.';
     ocrExport.disabled = false;
+    ocrCopy.disabled = !draftMarkdown();
   } catch (error) {
     const aborted = error instanceof DOMException && error.name === 'AbortError';
     ocrProgress.textContent = aborted
@@ -361,8 +413,22 @@ async function runOcr(): Promise<void> {
   }
 }
 
+async function copyMarkdown(): Promise<void> {
+  const markdown = ocrPreview.value;
+  if (!markdown.trim()) {
+    ocrProgress.textContent = 'El Markdown está vacío; no hay nada que copiar.';
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(markdown);
+    ocrProgress.textContent = 'Markdown copiado al portapapeles.';
+  } catch (error) {
+    ocrProgress.textContent = `No se pudo copiar: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 async function exportDraft(): Promise<void> {
-  if (!current || !draft) return;
+  if (!draft || !draftSource) return;
   const markdown = ocrPreview.value.trim();
   if (!markdown) {
     ocrProgress.textContent = 'El Markdown está vacío; no se exportó nada.';
@@ -372,7 +438,7 @@ async function exportDraft(): Promise<void> {
     const folder = await window.aether.export.pickFolder();
     if (!folder) return;
     const result = await window.aether.export.markdown({
-      documentName: current.name,
+      documentName: draftSource.name,
       markdown,
       assetFolder: draft.destination.assetFolder,
       assets: draft.assets.map((asset) => ({
@@ -544,13 +610,25 @@ function bindUi(): void {
   });
 
   ocrDialog.addEventListener('close', () => ocrAbort?.abort());
+  ocrDialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      ocrDialog.close();
+    }
+  });
+  ocrPreview.addEventListener('input', paintPreview);
+  ocrRendered.addEventListener('click', (event) => {
+    const anchor = (event.target as Element | null)?.closest('a');
+    if (anchor) event.preventDefault();
+  });
   ocrRun.addEventListener('click', () => { void runOcr(); });
   ocrCancel.addEventListener('click', () => ocrAbort?.abort());
+  ocrCopy.addEventListener('click', () => { void copyMarkdown(); });
   ocrExport.addEventListener('click', () => { void exportDraft(); });
 
   document.addEventListener('keydown', (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    if (event.defaultPrevented || document.querySelector('dialog[open]') ||
+    if (event.defaultPrevented || document.querySelector('dialog[open]:modal') ||
         target?.closest('input, textarea, select, [contenteditable="true"]')) return;
     const mod = event.ctrlKey || event.metaKey;
     if (mod && event.key.toLowerCase() === 'b') {

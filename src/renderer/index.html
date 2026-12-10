@@ -179,7 +179,7 @@
       </form>
     </dialog>
 
-    <dialog id="ocr-dialog" class="dialog">
+    <dialog id="ocr-dialog" class="dialog ocr-panel">
       <form method="dialog" class="dialog-frame">
         <header class="dialog-header">
           <h2>Reconocimiento OCR</h2>
@@ -194,10 +194,18 @@
           </div>
           <p id="ocr-progress" class="muted">Listo. El texto se puede editar antes de exportar.</p>
           <div id="ocr-warnings" class="warnings" hidden></div>
-          <textarea id="ocr-preview" class="preview" spellcheck="false" placeholder="El Markdown reconocido aparecerá aquí…"></textarea>
+          <div class="ocr-split">
+            <textarea id="ocr-preview" class="preview" spellcheck="false" placeholder="El Markdown reconocido aparecerá aquí…"></textarea>
+            <div id="ocr-rendered" class="preview-rendered" aria-live="polite"></div>
+          </div>
+          <details id="ocr-references-box" class="ocr-references" hidden>
+            <summary>Imagen procesada</summary>
+            <div id="ocr-references" class="ocr-ref-list"></div>
+          </details>
         </div>
         <footer class="dialog-footer">
           <span id="ocr-meta" class="muted"></span>
+          <button id="ocr-copy" type="button" disabled>Copiar Markdown</button>
           <button id="ocr-export" type="button" disabled>Exportar Markdown</button>
         </footer>
       </form>
