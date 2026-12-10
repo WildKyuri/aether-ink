@@ -25,6 +25,7 @@
 | Unidades Fase 2.0 | `npm run typecheck` y `npm test` | Sin errores de tipos; 74 pruebas en 13 archivos, incluidas vista previa MathML, origen de Ollama, cancelación, respuestas vacías/truncadas, copia congelada de selección y exportación sin sobrescritura |
 | Humo OCR Fase 2.0 | `AETHER_SMOKE=1` bajo `opencode-gui`, Wayland, Ollama local | `ok:true`; `ocrAvailable:true`, `ocrOk:true` con `glm-ocr:q8_0`; `export.markdown` creó la nota en la carpeta temporal. La página rasterizada sintética no valida calidad manuscrita |
 | Vista previa Fase 2.0 | CDP sobre Electron 43.8.9 en Wayland | Panel no modal (`:modal=false`), MathML sin estilos inline, copiar habilitado y lienzo visible; captura guardada en `/tmp/opencode/aether-ocr-panel.png` |
+| Reapertura Fase 2.0 | `AETHER_SMOKE=1 AETHER_SMOKE_REOPEN=1` bajo `opencode-gui`, Wayland | `docs:2, withStrokes:1, empty:1, canvas:true, toolbarRestored:true` en un proceso nuevo |
 
 En la Fase 1.3, la reproducción inicial mediante DevTools mostró el botón
 enfocado después del toque de lápiz, con `:active` ya liberado. El arrastre

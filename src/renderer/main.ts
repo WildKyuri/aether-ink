@@ -398,7 +398,10 @@ async function runOcr(): Promise<void> {
       `${result.format === 'cornell' ? 'Cornell' : 'Markdown'} · ${result.diagnostics.strokeCount} trazos · ` +
       `${result.regions.length} región(es) · ${(result.diagnostics.durationMs / 1000).toFixed(1)} s · ` +
       `origen: ${doc.name}`;
-    ocrProgress.textContent = 'Reconocimiento terminado. Revisa y edita el texto.';
+    const incomplete = result.diagnostics.regions.some((region) => region.kind === 'unknown');
+    ocrProgress.textContent = incomplete
+      ? 'Reconocimiento terminado con regiones pendientes. Revisa los avisos antes de exportar.'
+      : 'Reconocimiento terminado. Revisa y edita el texto.';
     ocrExport.disabled = false;
     ocrCopy.disabled = !draftMarkdown();
   } catch (error) {
