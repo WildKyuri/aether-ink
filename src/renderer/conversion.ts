@@ -1,5 +1,5 @@
 import type { BlackboardFile } from '../core/entities';
-import type { ConversionDraft, ConversionScope, ConversionTarget } from '../core/recognition';
+import type { ConversionDraft, ConversionFormat, ConversionScope, ConversionTarget, MathGrouping } from '../core/recognition';
 import { ConvertBlackboardUseCase } from '../core/recognition/convert-blackboard';
 import type { Editor } from './editor';
 import { CanvasReferenceRenderer } from '../ocr/reference-renderer';
@@ -11,6 +11,7 @@ export interface ConversionInput {
   readonly documentName: string;
   readonly editor: Editor;
   readonly scope: ConversionScope;
+  readonly mathGrouping?: MathGrouping;
 }
 
 /**
@@ -38,7 +39,7 @@ export function convertToMarkdown(
   signal: AbortSignal,
   report: (message: string) => void,
   reference?: (label: string, png: string) => void,
-  format: import('../core/recognition').ConversionFormat = 'auto',
+  format: ConversionFormat = 'auto',
 ): Promise<ConversionDraft> {
   const useCase = new ConvertBlackboardUseCase(
     new SvgRegionExporter(),
@@ -53,6 +54,6 @@ export function convertToMarkdown(
     },
     signal,
     (progress) => report(progress.message),
-    { format },
+    { format, mathGrouping: input.mathGrouping },
   );
 }

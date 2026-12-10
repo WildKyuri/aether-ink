@@ -189,6 +189,12 @@
           <div class="row">
             <label><input type="radio" name="scope" value="full" checked /> Página completa</label>
             <label><input type="radio" name="scope" value="selection" /> Selección</label>
+            <label>Procedimientos
+              <select id="ocr-math-grouping" title="Se aplica al iniciar el reconocimiento">
+                <option value="auto">Automático</option>
+                <option value="separate">Separado</option>
+              </select>
+            </label>
             <button id="ocr-run" type="button" class="primary">Reconocer</button>
             <button id="ocr-cancel" type="button" class="ghost" hidden>Cancelar</button>
           </div>

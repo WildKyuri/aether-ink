@@ -36,7 +36,7 @@ function drawing(strokes: Stroke[], guide?: BlackboardFile['pageGuide']): Blackb
   return { version: 3, width: 840, height: 1188, strokes, background: { color: 'transparent' }, pageGuide: guide };
 }
 
-function fakeEngine(text: (regionId: string) => RegionRecognition['content']): RecognitionEngine {
+function fakeEngine(text: (regionId: string, snapshot: RecognitionSnapshot) => RegionRecognition['content']): RecognitionEngine {
   return {
     id: 'fake',
     inputMode: 'page',
@@ -49,7 +49,7 @@ function fakeEngine(text: (regionId: string) => RegionRecognition['content']): R
         sourceFingerprint: snapshot.fingerprint,
         engineId: 'fake',
         simulated: true,
-        regions: regions.map((region) => ({ regionId: region.id, content: text(region.id) })),
+        regions: regions.map((region) => ({ regionId: region.id, content: text(region.id, snapshot) })),
         warnings: [],
       };
     },
@@ -66,8 +66,81 @@ const guide = {
   cornell: { header: 0.12, cue: 0.28, summary: 0.18, margin: 0.05 },
 } as const;
 const modelProperties = '---\ncssclasses: [daily]\naether_engine: ollama\n---\n';
+const firstSteps = '$$3x+8=23$$\n\n$$3x=23-8$$';
+const lastSteps = '$$3x=15$$\n\n$$x=\\frac{15}{3}$$\n\n$$x=5$$';
 
 describe('conversion pipeline', () => {
+  it.each(['full', 'selection'] as const)('uses frozen ink geometry and honors Separate (%s)', async (scope) => {
+    const file = drawing(Array.from({ length: 5 }, (_, row) => pen(`row-${row}`, 350, 100 + row * 27)));
+    const input = `${firstSteps}\n\n${lastSteps}`;
+    const useCase = new ConvertBlackboardUseCase(exporter, fakeEngine(() => ({ kind: 'text', text: input })));
+    const target = { getSourcePath: () => 'nota.md', getFile: () => file, getScope: () => scope };
+    const destination = { notePath: 'nota.md', assetFolder: 'assets-test' };
+    const signal = new AbortController().signal;
+
+    const grouped = await useCase.execute(target, destination, signal);
+    expect(grouped.markdown).toContain('\\begin{aligned}\n3x+8 &= 23');
+    expect(renderPreview(grouped.markdown).match(/<mtr>/g)).toHaveLength(5);
+
+    const separate = await useCase.execute(target, destination, signal, undefined, { mathGrouping: 'separate' });
+    expect(separate.markdown).toBe(`${input}\n`);
+    expect(separate.snapshot.strokes).toEqual(grouped.snapshot.strokes);
+  });
+
+  it('does not trust OCR adjacency across columns or page regions', async () => {
+    const destination = { notePath: 'nota.md', assetFolder: 'assets-test' };
+    const signal = new AbortController().signal;
+    const columns = drawing([
+      pen('left-1', 100, 100), pen('left-2', 100, 155), pen('right-1', 400, 126), pen('right-2', 400, 182),
+    ]);
+    const equations = `${firstSteps}\n\n$$3x=15$$\n\n$$x=\\frac{15}{3}$$`;
+    const useCase = new ConvertBlackboardUseCase(exporter, fakeEngine(() => ({ kind: 'text', text: equations })));
+    const draft = await useCase.execute({ getSourcePath: () => 'columnas.md', getFile: () => columns }, destination, signal);
+    expect(draft.regions).toHaveLength(1);
+    expect(draft.markdown).toBe(`${equations}\n`);
+
+    const tall = drawing([pen('top', 100, 100), pen('bottom', 100, 1600)]);
+    const regions = new ConvertBlackboardUseCase(exporter, fakeEngine((id) => ({
+      kind: 'text',
+      text: id === 'page-001' ? '$$3x+8=23$$' : '$$3x=23-8$$',
+    })));
+    const split = await regions.execute({ getSourcePath: () => 'larga.md', getFile: () => tall }, destination, signal);
+    expect(split.regions).toHaveLength(2);
+    expect(split.markdown).toBe(`${firstSteps}\n`);
+  });
+
+  it('groups only within each Cornell notes block, preserving its cue and summary', async () => {
+    const responses = new Map([
+      ['cornell-001', 'Álgebra'],
+      ['cornell-002', 'Primer ejercicio\n\nSegundo ejercicio'],
+      ['cornell-003', firstSteps],
+      ['cornell-005', lastSteps],
+      ['cornell-006', '$Q = calor recibido$'],
+    ]);
+    const useCase = new ConvertBlackboardUseCase(exporter, fakeEngine((id, snapshot) => ({
+      kind: 'text',
+      text: id === 'cornell-003' && snapshot.strokes.length > 2
+        ? `${firstSteps}\n\n${lastSteps}` : responses.get(id),
+    })));
+    const file = drawing([
+      pen('header', 100, 80), pen('cue1', 100, 240), pen('cue2', 100, 420),
+      pen('note1a', 360, 240), pen('note1b', 360, 267),
+      pen('note2a', 360, 420), pen('note2b', 360, 447), pen('note2c', 360, 474),
+      pen('summary', 360, 1040),
+    ], guide);
+    const draft = await useCase.execute(
+      { getSourcePath: () => 'cornell.md', getFile: () => file },
+      { notePath: 'cornell.md', assetFolder: 'assets-test' },
+      new AbortController().signal,
+    );
+    expect(draft.markdown).toMatch(/^---\ncssclasses:\n  - cornell-note\n---/);
+    expect(draft.markdown.match(/\\begin\{aligned\}/g)).toHaveLength(2);
+    expect(draft.markdown).toContain('> [!cue] Primer ejercicio\n\n$$\n\\begin{aligned}\n3x+8');
+    expect(draft.markdown).toContain('\\end{aligned}\n$$\n\n---\n\n> [!cue] Segundo ejercicio\n\n$$\n\\begin{aligned}\n3x &= 15');
+    expect(draft.markdown).toContain('> [!summary] Resumen\n> $Q=$ calor recibido');
+    expect(renderPreview(draft.markdown).match(/<mtr>/g)).toHaveLength(5);
+  });
+
   it.each(['free', 'selection', 'cornell'] as const)(
     'assembles and renders the reported OCR formulas in %s',
     async (mode) => {

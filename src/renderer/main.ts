@@ -37,6 +37,7 @@ const ocrProgress = el('ocr-progress');
 const ocrWarnings = el('ocr-warnings');
 const ocrMeta = el('ocr-meta');
 const ocrRun = el<HTMLButtonElement>('ocr-run');
+const ocrGrouping = el<HTMLSelectElement>('ocr-math-grouping');
 const ocrCancel = el<HTMLButtonElement>('ocr-cancel');
 const ocrExport = el<HTMLButtonElement>('ocr-export');
 const ocrCopy = el<HTMLButtonElement>('ocr-copy');
@@ -385,7 +386,10 @@ async function runOcr(): Promise<void> {
   const active = () => ocrAbort === controller && ocrDialog.open;
   try {
     const result = await convertToMarkdown(
-      { documentId: doc.id, documentName: doc.name, editor, scope: selectedScope() },
+      {
+        documentId: doc.id, documentName: doc.name, editor, scope: selectedScope(),
+        mathGrouping: ocrGrouping.value === 'separate' ? 'separate' : 'auto',
+      },
       controller.signal,
       (message) => { if (active()) ocrProgress.textContent = message; },
       (label, png) => { if (active()) captureReference(label, png); },

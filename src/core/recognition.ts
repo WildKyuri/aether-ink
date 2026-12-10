@@ -39,6 +39,7 @@ export interface RecognitionSnapshot {
 }
 
 export type ConversionFormat = 'auto' | 'markdown' | 'cornell';
+export type MathGrouping = 'auto' | 'separate';
 export type CornellRegionKind = 'header' | 'cue' | 'notes' | 'summary' | 'margin';
 export type CornellHeadingLevel = 1 | 2 | 3 | 4;
 
@@ -226,6 +227,7 @@ export interface ConversionDiagnostics {
 }
 
 export interface ConversionDraft {
+  readonly mathGrouping?: MathGrouping;
   readonly destination: ConversionDestination;
   readonly snapshot: RecognitionSnapshot;
   readonly document: IntermediateDocument;

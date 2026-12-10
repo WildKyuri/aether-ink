@@ -5,10 +5,13 @@ import type {
   OutputAsset,
 } from '../recognition';
 import { normalizeTranscription, placeRegionGraphic } from './markdown-assembler';
+import type { MathLayout } from './math-layout';
 
-function trimBlock(text: string): string {
+function trimBlock(block: CornellBlockContent, layout?: MathLayout): string {
   // Cornell expresses hierarchy with emphasis, never with Markdown headings.
-  const value = normalizeTranscription(text);
+  const rows = block.region === 'notes' && block.kind === 'text' && !block.ambiguous
+    ? layout?.(block.strokeIds) : undefined;
+  const value = normalizeTranscription(block.text, rows);
   return value.replace(/^#{1,6}\s+/, '');
 }
 
@@ -44,8 +47,8 @@ function assetLink(assetFolder: string, blockId: string): string {
   return `![Trazos de ${blockId}](${`${prefix}${blockId}.svg`.split('/').map(encodeURIComponent).join('/')})`;
 }
 
-function renderBlock(block: CornellBlockContent, assetFolder: string): string[] {
-  const text = trimBlock(block.text);
+function renderBlock(block: CornellBlockContent, assetFolder: string, layout?: MathLayout): string[] {
+  const text = trimBlock(block, layout);
   if (block.kind === 'graphic' || block.kind === 'unknown') {
     return [placeRegionGraphic(text, assetLink(assetFolder, block.blockId)), ''];
   }
@@ -77,6 +80,7 @@ export function assembleCornellMarkdown(
   cornell: CornellDocument,
   blocks: readonly CornellBlockContent[] = cornell.blocks,
   assetFolder = '',
+  layout?: MathLayout,
 ): string {
   const ordered = sortedBlocks(blocks);
   const notesByCue = new Map<string, CornellBlockContent[]>();
@@ -96,20 +100,20 @@ export function assembleCornellMarkdown(
     if (block.region === 'cue' && lines.length > 0 && lines[lines.length - 1] !== '---') {
       lines.push('---', '');
     }
-    lines.push(...renderBlock(block, assetFolder));
+    lines.push(...renderBlock(block, assetFolder, layout));
     emitted.add(block.blockId);
     if (block.region !== 'cue') continue;
     const notes = notesByCue.get(block.blockId) ?? [];
     for (const note of notes) {
       if (emitted.has(note.blockId)) continue;
-      lines.push(...renderBlock(note, assetFolder));
+      lines.push(...renderBlock(note, assetFolder, layout));
       emitted.add(note.blockId);
     }
   }
   // A deleted or reclassified cue must not make its development disappear.
   for (const block of ordered) {
     if (emitted.has(block.blockId)) continue;
-    lines.push(...renderBlock(block, assetFolder));
+    lines.push(...renderBlock(block, assetFolder, layout));
     emitted.add(block.blockId);
   }
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
@@ -121,10 +125,11 @@ export function assemblePlainMarkdownFromCornell(
   cornell: CornellDocument,
   blocks: readonly CornellBlockContent[] = cornell.blocks,
   assetFolder = '',
+  layout?: MathLayout,
 ): string {
   const lines: string[] = [];
   for (const block of sortedBlocks(blocks)) {
-    const text = trimBlock(block.text);
+    const text = trimBlock(block, layout);
     if (block.kind === 'graphic' || block.kind === 'unknown') {
       lines.push(placeRegionGraphic(text, assetLink(assetFolder, block.blockId)), '');
       continue;

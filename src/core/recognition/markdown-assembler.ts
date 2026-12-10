@@ -5,11 +5,14 @@ import type {
   ConversionDestination,
   IntermediateDocument,
   RecognitionRegion,
+  Rect,
   RegionContent,
   RegionKind,
 } from '../recognition';
 import { effectiveKind, regionAssetFileName, sortedRegions } from './assets';
 import { transcriptionBody } from './frontmatter';
+import type { MathLayout } from './math-layout';
+import { groupMathProcedures } from './math-procedures';
 
 function escapeCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
@@ -51,7 +54,7 @@ function normalizeMathLine(line: string): string | undefined {
   return inlineDefinition(latex) ?? (isEquation(latex) ? `$$\n${latex}\n$$` : undefined);
 }
 
-export function normalizeTranscription(text: string): string {
+function normalizeMathFormatting(text: string): string {
   const markdown = text.replace(/\r\n/g, '\n');
   if (!markdown.includes('=')) return markdown.trim();
 
@@ -73,6 +76,7 @@ export function normalizeTranscription(text: string): string {
     // The parser can also recognize an unterminated block. Leave it for manual review.
     if (token.type === 'math_block' && lines[end - 1].trimEnd().endsWith('$$')) {
       const latex = token.content.trim();
+      if (latex.includes('\\begin{aligned}')) continue;
       const next = tokens[index + 1];
       const attachedToParagraph = end === start + 1 && next?.type === 'paragraph_open' && next.map?.[0] === end;
       const definition = inlineDefinition(latex);
@@ -86,6 +90,12 @@ export function normalizeTranscription(text: string): string {
     }
   }
   return output.concat(lines.slice(cursor)).join('\n').trim();
+}
+
+export function normalizeTranscription(text: string, inkRows?: readonly Rect[]): string {
+  const markdown = normalizeMathFormatting(text);
+  if (!inkRows || inkRows.length < 2 || !markdown.includes('$$')) return markdown;
+  return groupMathProcedures(markdown, markdownParser.parse(markdown, {}), inkRows);
 }
 
 function assetPath(destination: ConversionDestination, fileName: string): string {
@@ -131,10 +141,11 @@ function renderRegion(
   content: RegionContent | undefined,
   destination: ConversionDestination,
   latexOverrides?: ReadonlyMap<string, string>,
+  layout?: MathLayout,
 ): string[] {
   switch (kind) {
     case 'text': {
-      const text = normalizeTranscription(transcriptionBody(content?.text ?? ''));
+      const text = normalizeTranscription(transcriptionBody(content?.text ?? ''), layout?.(region.strokeIds));
       return text ? [text, ''] : pendingBlock(region, destination);
     }
     case 'math': {
@@ -175,6 +186,7 @@ export function assembleMarkdown(
   classification: ConversionClassification,
   destination: ConversionDestination,
   latexOverrides?: ReadonlyMap<string, string>,
+  layout?: MathLayout,
 ): string {
   // Free blackboards and selections carry no frontmatter: metadata stays in diagnostics only.
   const lines: string[] = [];
@@ -184,7 +196,7 @@ export function assembleMarkdown(
       lines.push(...pendingBlock(region, destination));
       continue;
     }
-    lines.push(...renderRegion(region, kind, contentFor(recognized, region.id), destination, latexOverrides));
+    lines.push(...renderRegion(region, kind, contentFor(recognized, region.id), destination, latexOverrides, layout));
   }
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return `${lines.join('\n')}\n`;

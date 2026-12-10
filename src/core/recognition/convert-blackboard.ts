@@ -6,6 +6,7 @@ import type {
   ConversionTarget,
   CornellBlockContent,
   CornellDocument,
+  MathGrouping,
   OutputAsset,
   ProgressReporter,
   RecognitionEngine,
@@ -27,6 +28,7 @@ import {
   cornellFrontmatter,
 } from './cornell-assembler';
 import { resolveConversionFormat } from './cornell-format';
+import { mathLayout } from './math-layout';
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new DOMException('Conversion cancelled.', 'AbortError');
@@ -74,6 +76,7 @@ function classificationOf(blocks: readonly CornellBlockContent[]): Map<string, R
 export interface ConversionOptions {
   /** Requested output format. `auto` follows the captured page geometry. */
   readonly format?: ConversionFormat;
+  readonly mathGrouping?: MathGrouping;
 }
 
 export class ConvertBlackboardUseCase {
@@ -109,6 +112,7 @@ export class ConvertBlackboardUseCase {
       ? { ...destination, idempotencyKey: snapshot.fingerprint }
       : destination;
 
+    const grouping = options.mathGrouping ?? 'auto';
     const format = resolveConversionFormat(snapshot, options.format ?? 'auto');
     if (format === 'cornell') {
       return this.executeCornell(
@@ -117,6 +121,7 @@ export class ConvertBlackboardUseCase {
         signal,
         report,
         startedAt,
+        grouping,
       );
     }
     return this.executeMarkdown(
@@ -126,6 +131,7 @@ export class ConvertBlackboardUseCase {
       report,
       startedAt,
       options.format ?? 'auto',
+      grouping,
     );
   }
 
@@ -136,6 +142,7 @@ export class ConvertBlackboardUseCase {
     report: ProgressReporter,
     startedAt: number,
     requested: ConversionFormat,
+    grouping: MathGrouping,
   ): Promise<ConversionDraft> {
     report({ stage: 'segment', completed: 1, total: 4, message: 'Separando regiones…' });
     throwIfAborted(signal);
@@ -150,7 +157,8 @@ export class ConvertBlackboardUseCase {
     report({ stage: 'assemble', completed: 3, total: 4, message: 'Ensamblando Markdown…' });
     throwIfAborted(signal);
     const classification = initialClassification(recognized);
-    const markdown = assembleMarkdown(recognized, regions, classification, resolvedDestination);
+    const layout = grouping === 'auto' ? mathLayout(snapshot) : undefined;
+    const markdown = assembleMarkdown(recognized, regions, classification, resolvedDestination, undefined, layout);
     const assets: OutputAsset[] = buildRegionAssets(snapshot, regions, classification, this.regionExporter);
 
     const diagnostics: ConversionDiagnostics = {
@@ -181,6 +189,7 @@ export class ConvertBlackboardUseCase {
 
     report({ stage: 'assemble', completed: 4, total: 4, message: 'Vista previa lista.' });
     return {
+      mathGrouping: grouping,
       destination: resolvedDestination,
       snapshot,
       document: recognized,
@@ -200,6 +209,7 @@ export class ConvertBlackboardUseCase {
     signal: AbortSignal,
     report: ProgressReporter,
     startedAt: number,
+    grouping: MathGrouping,
   ): Promise<ConversionDraft> {
     const geometry = snapshot.cornellGeometry ?? null;
     report({ stage: 'segment', completed: 1, total: 4, message: 'Clasificando regiones Cornell…' });
@@ -207,7 +217,7 @@ export class ConvertBlackboardUseCase {
     const blocks = buildCornellBlocks(snapshot, geometry);
     if (blocks.length === 0) {
       // Nothing to structure: keep the legacy whole-page path rather than emit an empty note.
-      return this.executeMarkdown(snapshot, resolvedDestination, signal, report, startedAt, 'cornell');
+      return this.executeMarkdown(snapshot, resolvedDestination, signal, report, startedAt, 'cornell', grouping);
     }
 
     const recognized = await recognizeCornellBlocks(
@@ -234,7 +244,8 @@ export class ConvertBlackboardUseCase {
 
     report({ stage: 'assemble', completed: 3, total: 4, message: 'Ensamblando Cornell…' });
     throwIfAborted(signal);
-    const body = assembleCornellMarkdown(cornell, recognized.blocks, resolvedDestination.assetFolder);
+    const layout = grouping === 'auto' ? mathLayout(snapshot) : undefined;
+    const body = assembleCornellMarkdown(cornell, recognized.blocks, resolvedDestination.assetFolder, layout);
     const markdown = resolvedDestination.mode === 'append'
       ? body
       : `${cornellFrontmatter()}${body}`;
@@ -242,6 +253,7 @@ export class ConvertBlackboardUseCase {
       cornell,
       recognized.blocks,
       resolvedDestination.assetFolder,
+      layout,
     );
     const regions = recognized.blocks.map(blockRegion);
     const classification = classificationOf(recognized.blocks);
@@ -266,6 +278,7 @@ export class ConvertBlackboardUseCase {
 
     report({ stage: 'assemble', completed: 4, total: 4, message: 'Vista previa lista.' });
     return {
+      mathGrouping: grouping,
       destination: resolvedDestination,
       snapshot,
       document: {

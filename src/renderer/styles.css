@@ -479,6 +479,7 @@ button.ghost { background: transparent; }
   margin: 0;
 }
 .ocr-panel .dialog-frame { max-height: calc(100vh - 96px); }
+#ocr-math-grouping { background: #0a0c0f; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; color: var(--text); }
 .ocr-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-height: 320px; }
 .ocr-split .preview { min-height: 320px; height: 100%; }
 .preview-rendered {
@@ -499,6 +500,9 @@ button.ghost { background: transparent; }
 .preview-rendered blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--line); color: #cfd6df; }
 .preview-rendered table { border-collapse: collapse; }
 .preview-rendered td, .preview-rendered th { border: 1px solid var(--line); padding: 3px 6px; }
+/* Chromium centers these MathML cells unless CSS makes the column alignment explicit. */
+.preview-rendered mtable[columnalign="right left"] > mtr > mtd:first-child { text-align: right; }
+.preview-rendered mtable[columnalign="right left"] > mtr > mtd:last-child { text-align: left; }
 .preview-rendered img { max-width: 100%; background: #fff; border-radius: 4px; }
 .ocr-references summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .ocr-ref-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
