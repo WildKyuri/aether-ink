@@ -32,4 +32,8 @@ describe('preview renderer', () => {
     const html = renderPreview('![x](assets-test/missing.svg)');
     expect(html).toContain('assets-test/missing.svg');
   });
+
+  it('survives malformed percent escapes in image paths', () => {
+    expect(() => renderPreview('![x](assets-test/100%.svg)')).not.toThrow();
+  });
 });

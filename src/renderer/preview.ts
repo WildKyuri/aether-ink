@@ -15,7 +15,12 @@ const fallbackImage = md.renderer.rules.image
 md.renderer.rules.image = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
   const src = String(token.attrGet('src') ?? '');
-  const name = decodeURIComponent(src.split('/').pop() ?? '');
+  let name = src.split('/').pop() ?? '';
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // A malformed escape stays literal; it simply will not match an exported asset.
+  }
   const assets = (env as { assets?: ReadonlyMap<string, string> } | null)?.assets;
   const dataUrl = assets?.get(name);
   if (dataUrl) token.attrSet('src', dataUrl);
