@@ -58,6 +58,10 @@ entrada mientras se reconoce o se revisa. Contiene:
 El resultado queda ligado al documento de origen: si se cambia de pizarra
 mientras se reconoce, exportar usa el nombre original, no el documento
 activo. Nada se añade al documento automáticamente.
+Si se vuelve a abrir el panel para otro OCR, se cancela la petición anterior
+y su resultado no puede reemplazar el nuevo borrador. Al pulsar Exportar
+quedan fijados el texto, el nombre de origen y los SVG antes de elegir
+carpeta.
 
 `aligned` no se implementa. El modelo no debe resolver ni corregir ejercicios:
 solo transcribe lo visible, usa `[ilegible]` cuando no puede leer y
@@ -76,10 +80,12 @@ misma sesión.
 ## Frontmatter
 
 La pizarra libre y la conversión por selección no escriben frontmatter: los
-datos de origen, huella y motor viven solo en `ConversionDiagnostics`, en
-memoria. El modelo tampoco decide metadatos: si devuelve un bloque YAML al
-inicio de un texto, el ensamblador lo descarta. Cornell es la única salida con
-frontmatter, y siempre el mínimo (`cssclasses: [cornell-note]`).
+datos de origen, huella y motor se conservan en memoria. El ensamblador
+anterior los serializaba como `aether_*`; además, Ollama podía generar
+sus propias clases. Ollama recibe la instrucción de transcribir solo el
+cuerpo y su respuesta se limpia antes de clasificarla, también cuando
+hay un gráfico. Cornell de página completa es la única salida con
+frontmatter (`cssclasses: [cornell-note]`).
 
 En la vista previa el frontmatter inicial se oculta porque es metadato, no
 contenido; el texto del editor lo conserva y la exportación no lo recorta.
@@ -92,9 +98,30 @@ acentos, signos, subíndices, exponentes, `\boxed` y los errores originales.
 determinantes o fórmulas extensas en línea propia; nunca frases descriptivas
 dentro de `$$`. Una definición se escribe `$Q=$ calor recibido`.
 
-El ensamblador aplica un único ajuste conservador: un `$$variable = palabras$$`
-con palabras de dos o más letras se convierte a `$variable=$ palabras`. No
-reescribe LaTeX, no toca `\text{}`, matrices ni operaciones incorrectas.
+El ensamblador corrige la frase observada, `calor recibido`, si aparece tras
+una variable en una línea de prosa simple o en un bloque `$$` propio, con
+delimitadores en la misma línea o en líneas separadas. Detectar prosa solo
+por la longitud de sus palabras también alteraba productos válidos de
+variables. La regla deja intactos los casos ambiguos, `\text{}`, los
+entornos matemáticos y los bloques de código.
+
+Antes:
+
+```markdown
+Energía en J
+$$Q = calor recibido$$
+$$5^2=20$$
+```
+
+Después:
+
+```markdown
+Energía en J
+
+$Q=$ calor recibido
+
+$$5^2=20$$
+```
 
 ## Ejemplo de salida
 
@@ -122,15 +149,21 @@ $$
   inválido, reintentos, cancelación, exportación sin sobrescritura, vista
   previa MathML y frontmatter determinista (sin `aether_*`, sin clases del
   modelo, oculto en la vista previa). `npm test` incluye estos casos.
-- Reales contra Ollama: el humo `AETHER_SMOKE=1` comprobó `glm-ocr:q8_0`,
-  `ocrOk:true` y respuesta no vacía para `x = 2 + 3` (9 caracteres).
-- Visual: panel no modal y renderizado con fracción/integral verificado por
-  CDP y captura en Wayland.
+- Reales contra Ollama: el humo en Wayland y XWayland devolvió `ocrOk:true`
+  para `x = 2 + 3` (9 caracteres). En otra imagen tipográfica, el mismo
+  `glm-ocr:q8_0` conservó `J`, `C ≠ c`, `5² = 20`, `2/4 = 0.75` y `x³ + C`.
+  Produjo `Q = calor recibido` como texto simple. La conversión de esa línea
+  a `$Q=$ calor recibido` se comprueba en el ensamblador, no en el modelo.
+- Visual en Wayland: el panel mostró la definición en MathML y ocultó las
+  propiedades en el renderizado. Con respuestas controladas se verificó el
+  cambio de pizarra, la cancelación, el borrador nuevo y que tanto la copia
+  como la exportación conservan el YAML editado.
 - **Validación física (previa a estas correcciones)**: el usuario confirmó
   buena calidad de `glm-ocr:q8_0` en fracciones, radicales, exponentes,
   subíndices, integrales, derivadas, matrices, determinantes, procedimientos,
-  Cornell y exportación doble. Los defectos detectados fueron de ensamblado y
-  prompt (metadatos, frases dentro de `$$`, saltos), no del modelo.
+  Cornell y exportación doble. La aparición de `aether_*` se originó en el
+  ensamblador; el formato y la fidelidad de la transcripción dependen también
+  de la respuesta del modelo.
 - **Pendiente / sin verificar**: repetir la validación física con apuntes
   manuscritos tras estos cambios. La mejora de reconocimiento (unidades,
   `\boxed`, mayúsculas, acentos, signos) depende del modelo y no se puede

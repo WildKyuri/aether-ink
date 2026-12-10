@@ -27,6 +27,15 @@
 | Vista previa Fase 2.0 | CDP sobre Electron 43.8.9 en Wayland | Panel no modal (`:modal=false`), MathML sin estilos inline, copiar habilitado y lienzo visible; captura guardada en `/tmp/opencode/aether-ocr-panel.png` |
 | Reapertura Fase 2.0 | `AETHER_SMOKE=1 AETHER_SMOKE_REOPEN=1` bajo `opencode-gui`, Wayland | `docs:2, withStrokes:1, empty:1, canvas:true, toolbarRestored:true` en un proceso nuevo |
 | Correcciones tras validación física | `npm run check` | Sin errores de tipos; 84 pruebas en 14 archivos. Nuevas regresiones: sin `aether_*` en pizarra libre/selección, frontmatter Cornell mínimo, bloque YAML del modelo descartado, frontmatter oculto en la vista previa y definiciones inline (`$Q=$ calor recibido`) sin dañar matrices, `\text{}`, unidades ni errores matemáticos originales |
+| Segunda revisión Fase 2.0 | `npm run check` | 91 pruebas en 14 archivos, tipos y build correctos. Cubre selección en Cornell, gráfico con texto, YAML antes del emparejamiento, matrices y determinantes en MathML, cancelación por ID y exportación concurrente con propiedades editadas |
+| Humo Fase 2.0, segunda revisión | `AETHER_SMOKE=1` con `opencode-gui`, perfiles temporales independientes, Electron 43.8.9, Wayland y XWayland (`--disable-gpu` en XWayland) | `ok:true`, `ocrAvailable:true`, `ocrOk:true`, 9 caracteres en ambos, exportación temporal y `previewNotSaved:true`. Reapertura en Wayland: 2 documentos, uno con tinta y otro vacío |
+| Vista previa y concurrencia, segunda revisión | CDP en Wayland con `opencode-gui`, imagen tipográfica contra Ollama real y respuestas OCR controladas para las carreras | La captura muestra YAML oculto en la vista renderizada y conservado en el editor. Con portapapeles y selector de carpeta simulados se verificaron la copia literal, la respuesta ligada al origen, el descarte de la respuesta tras reabrir y la exportación del borrador inicial aunque se cree otro durante la espera |
+
+Un intento anterior de humo omitió `AETHER_USER_DATA`: usó el perfil habitual
+de Aether Ink, creó `Humo export 2.md` y reportó `toolbar.centered:false`.
+La repetición con un perfil temporal limpio devolvió `ok:true`. En la sonda de
+concurrencia, el primer intento esperaba títulos distintos al abrir dos
+pizarras homónimas; se corrigió el guion renombrando la pizarra de origen.
 
 En la Fase 1.3, la reproducción inicial mediante DevTools mostró el botón
 enfocado después del toque de lápiz, con `:active` ya liberado. El arrastre

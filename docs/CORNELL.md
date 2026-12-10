@@ -86,10 +86,12 @@ P(X=x)=p^x(1-p)^{1-x},\qquad x\in\{0,1\}
 $$
 ```
 
-La salida de Aether usa solo `cornell-note` en el frontmatter; no inventa las
-clases visuales del vault (`daily`, `sakura`, `medium-font`). Si el modelo
-devuelve un bloque YAML o `cssclasses` al inicio de un bloque, el ensamblador
-lo descarta: la clase la decide el contrato, nunca el OCR.
+La salida de página completa usa solo `cornell-note`. Una selección de
+trazos en una hoja Cornell se convierte a Markdown de cuerpo, sin clases.
+Si el modelo devuelve un bloque YAML, se descarta antes de contar párrafos
+para que las propiedades no desplacen la asociación entre claves y apuntes.
+La definición inline se ajusta después de asociar los bloques, sin alterar
+los callouts ni separadores.
 
 ## Ejemplo generado
 
