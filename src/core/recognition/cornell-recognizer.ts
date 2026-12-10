@@ -1,7 +1,6 @@
 import type {
   CornellBlock,
   CornellBlockContent,
-  IntermediateDocument,
   ProgressReporter,
   RecognitionEngine,
   RecognitionSnapshot,
@@ -9,15 +8,7 @@ import type {
   RegionContent,
   SnapshotStroke,
 } from '../recognition';
-import { wholePageRegion } from './segmentation';
-
-function union(bounds: readonly Rect[]): Rect {
-  const left = Math.min(...bounds.map((entry) => entry.x));
-  const top = Math.min(...bounds.map((entry) => entry.y));
-  const right = Math.max(...bounds.map((entry) => entry.x + entry.width));
-  const bottom = Math.max(...bounds.map((entry) => entry.y + entry.height));
-  return { x: left, y: top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
-}
+import { unionRegionBounds, wholePageRegion } from './segmentation';
 
 function expand(bounds: Rect, padding: number): Rect {
   return {
@@ -34,7 +25,7 @@ function subsetSnapshot(
 ): RecognitionSnapshot {
   const ids = new Set(blocks.flatMap((block) => block.strokeIds));
   const strokes: SnapshotStroke[] = snapshot.strokes.filter((stroke) => ids.has(stroke.id));
-  const blockBounds = union(blocks.map((block) => block.bounds));
+  const blockBounds = unionRegionBounds(blocks.map((block) => block.bounds));
   // Geometry classification already happened in original document coordinates. OCR receives a
   // tight crop of only the strokes in this block, never neighbouring strokes from another band.
   const crop = expand(blockBounds, 12);
@@ -45,14 +36,6 @@ function subsetSnapshot(
     contentBounds: Object.freeze(crop),
     strokes: Object.freeze(strokes),
   });
-}
-
-function textFromDocument(recognized: IntermediateDocument): string {
-  const content = recognized.regions[0]?.content;
-  if (!content) return '';
-  if (typeof content.text === 'string' && content.text.trim()) return content.text.trim();
-  if (typeof content.latex === 'string' && content.latex.trim()) return content.latex.trim();
-  return '';
 }
 
 function splitMarkdownBlocks(markdown: string): string[] {
@@ -99,28 +82,6 @@ function splitMarkdownBlocks(markdown: string): string[] {
   return paragraphs;
 }
 
-function assignProportionally(blocks: readonly CornellBlock[], paragraphs: readonly string[]): string[] {
-  if (blocks.length === 0) return [];
-  return blocks.map((_, index) => {
-    const start = Math.floor(index * paragraphs.length / blocks.length);
-    const end = Math.floor((index + 1) * paragraphs.length / blocks.length);
-    return paragraphs.slice(start, Math.max(start, end)).join('\n\n');
-  });
-}
-
-async function recognizeOne(
-  engine: RecognitionEngine,
-  snapshot: RecognitionSnapshot,
-  block: CornellBlock,
-  signal: AbortSignal,
-): Promise<string> {
-  const subset = subsetSnapshot(snapshot, [block]);
-  const regions = wholePageRegion(subset);
-  if (regions.length === 0) return '';
-  const recognized = await engine.recognize(subset, regions, signal);
-  return textFromDocument(recognized);
-}
-
 export interface CornellRecognitionResult {
   readonly blocks: CornellBlockContent[];
   readonly warnings: string[];
@@ -153,6 +114,27 @@ export async function recognizeCornellBlocks(
   const result = new Map<string, RegionContent>();
   let engineId = engine.id;
   let simulated = false;
+  const read = async (batch: readonly CornellBlock[]): Promise<RegionContent> => {
+    const label = `${batch[0].region} (${batch.map(block => block.id).join(', ')})`;
+    signal.throwIfAborted();
+    try {
+      const subset = subsetSnapshot(snapshot, batch);
+      const page = wholePageRegion(subset).map(region => ({ ...region, id: batch[0].id }));
+      const recognized = await engine.recognize(subset, page, signal);
+      signal.throwIfAborted();
+      engineId = recognized.engineId;
+      simulated ||= recognized.simulated;
+      warnings.push(...recognized.warnings.map(warning => `${label}: ${warning}`));
+      const content = recognized.regions[0]?.content;
+      if (content?.kind === 'graphic') return content;
+      if (content?.text?.trim()) return { kind: 'text', text: content.text };
+      if (content?.latex?.trim()) return { kind: 'text', text: `$$\n${content.latex}\n$$` };
+    } catch (error) {
+      signal.throwIfAborted();
+      warnings.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { kind: 'unknown' };
+  };
   let completed = 2;
   const total = 4 + byRegion.size;
   for (const [region, regionBlocks] of byRegion) {
@@ -163,39 +145,25 @@ export async function recognizeCornellBlocks(
       total,
       message: `Reconociendo ${region === 'header' ? 'encabezado' : region === 'cue' ? 'claves' : region === 'summary' ? 'resumen' : region === 'notes' ? 'apuntes' : 'márgenes'}…`,
     });
-    const subset = subsetSnapshot(snapshot, regionBlocks);
-    const regions = wholePageRegion(subset);
-    const recognized = await engine.recognize(subset, regions, signal);
-    engineId = recognized.engineId;
-    simulated ||= recognized.simulated;
-    warnings.push(...recognized.warnings);
-    const text = textFromDocument(recognized);
-    let paragraphs = splitMarkdownBlocks(text);
-    if (paragraphs.length !== regionBlocks.length) {
-      if (regionBlocks.length <= 8) {
-        paragraphs = [];
-        for (const block of regionBlocks) {
-          paragraphs.push(await recognizeOne(engine, snapshot, block, signal));
-        }
-        warnings.push(
-          `La región ${region} se reconoció bloque por bloque para conservar la asociación.`,
-        );
-      } else {
-        warnings.push(
-          `La región ${region} devolvió ${paragraphs.length} bloques para ${regionBlocks.length} zonas; revisa el orden.`,
-        );
-        if (paragraphs.length === 0) paragraphs = [''];
+    const recognized = await read(regionBlocks);
+    const paragraphs = splitMarkdownBlocks(recognized.text ?? '');
+    if (regionBlocks.length === 1 || recognized.kind === 'unknown') {
+      for (const block of regionBlocks) result.set(block.id, recognized);
+    } else if (paragraphs.length === regionBlocks.length) {
+      regionBlocks.forEach((block, index) => {
+        const text = paragraphs[index];
+        result.set(block.id, { kind: /^\s*\[gráfico\]\s*$/im.test(text) ? 'graphic' : 'text', text });
+      });
+    } else if (regionBlocks.length <= 8) {
+      for (const block of regionBlocks) {
+        report({ stage: 'recognize', completed, total, message: `Revisando el bloque ${block.id}…` });
+        result.set(block.id, await read([block]));
       }
+    } else {
+      warnings.push(`La región ${region} no coincide con los bloques detectados. Se conservó la transcripción sin asociarla a claves.`);
+      const text = recognized.text?.replace(/^\s*\[gráfico\]\s*$/gim, '').trim();
+      if (text) result.set(regionBlocks[0].id, { kind: 'graphic', text: `**Transcripción sin asociación (${region})**\n\n${text}` });
     }
-    const texts = paragraphs.length === regionBlocks.length
-      ? paragraphs
-      : assignProportionally(regionBlocks, paragraphs);
-    regionBlocks.forEach((block, index) => {
-      const value = texts[index]?.trim() ?? '';
-      result.set(block.id, value
-        ? { kind: 'text', text: value }
-        : { kind: 'unknown' });
-    });
     completed++;
   }
 
@@ -211,7 +179,7 @@ export async function recognizeCornellBlocks(
       headingLevel: block.headingLevel,
       cueId: block.cueId ?? null,
       ambiguous: block.ambiguous,
-      kind: text ? 'text' : 'unknown',
+      kind: recognized?.kind ?? 'unknown',
       text,
     };
   });

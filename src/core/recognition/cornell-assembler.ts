@@ -4,9 +4,11 @@ import type {
   CornellHeadingLevel,
   OutputAsset,
 } from '../recognition';
+import { placeRegionGraphic } from './markdown-assembler';
 
 function trimBlock(text: string): string {
-  return text.replace(/\r\n/g, '\n').trim();
+  // Cornell expresses hierarchy with emphasis, never with Markdown headings.
+  return text.replace(/\r\n/g, '\n').trim().replace(/^#{1,6}\s+/, '');
 }
 
 function titleText(text: string, level: CornellHeadingLevel): string {
@@ -26,12 +28,13 @@ function titleText(text: string, level: CornellHeadingLevel): string {
 }
 
 function callout(type: string, title: string, body?: string): string[] {
-  const first = title.trim();
+  const [first, ...continuation] = title.trim().split('\n');
   const lines = first ? [`> [!${type}] ${first}`] : [`> [!${type}]`];
   const content = (body ?? '').replace(/\r\n/g, '\n').trim();
   if (content) {
     for (const line of content.split('\n')) lines.push(line ? `> ${line}` : '>');
   }
+  for (const line of continuation) lines.push(line ? `> ${line}` : '>');
   return lines;
 }
 
@@ -43,7 +46,7 @@ function assetLink(assetFolder: string, blockId: string): string {
 function renderBlock(block: CornellBlockContent, assetFolder: string): string[] {
   const text = trimBlock(block.text);
   if (block.kind === 'graphic' || block.kind === 'unknown') {
-    return text ? [text, ''] : [assetLink(assetFolder, block.blockId), ''];
+    return [placeRegionGraphic(text, assetLink(assetFolder, block.blockId)), ''];
   }
   switch (block.region) {
     case 'header': {
@@ -89,6 +92,9 @@ export function assembleCornellMarkdown(
     // Associated development is emitted immediately after its cue even if the user moved its
     // row above the cue in the preview. This preserves the Cornell classifier's grouping rule.
     if (block.region === 'notes' && block.cueId && notesByCue.has(block.cueId)) continue;
+    if (block.region === 'cue' && lines.length > 0 && lines[lines.length - 1] !== '---') {
+      lines.push('---', '');
+    }
     lines.push(...renderBlock(block, assetFolder));
     emitted.add(block.blockId);
     if (block.region !== 'cue') continue;
@@ -118,12 +124,13 @@ export function assemblePlainMarkdownFromCornell(
   const lines: string[] = [];
   for (const block of sortedBlocks(blocks)) {
     const text = trimBlock(block.text);
+    if (block.kind === 'graphic' || block.kind === 'unknown') {
+      lines.push(placeRegionGraphic(text, assetLink(assetFolder, block.blockId)), '');
+      continue;
+    }
     if (text) {
       lines.push(text, '');
       continue;
-    }
-    if (block.kind === 'graphic' || block.kind === 'unknown') {
-      lines.push(assetLink(assetFolder, block.blockId), '');
     }
   }
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();

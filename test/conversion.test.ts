@@ -108,7 +108,8 @@ describe('conversion pipeline', () => {
 
     expect(draft.format).toBe('cornell');
     expect(draft.markdown).toContain('cssclasses:');
-    expect(draft.markdown).toContain('Encabezado de prueba');
+    expect(draft.markdown).toContain('> [!title] Encabezado de prueba');
+    expect(draft.markdown).not.toContain('## Encabezado');
   });
 });
 
