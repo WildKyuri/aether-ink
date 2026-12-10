@@ -100,6 +100,13 @@ gráficos o ambiguos quedan excluidos. El modo **Separado** conserva los
 bloques matemáticos independientes, y ambos modos mantienen definiciones
 como `$Q=$ calor recibido` y el frontmatter exclusivo de Cornell completo.
 
+El reconocimiento conserva la caja y los IDs de trazo por bloque de
+apuntes, incluso tras un recorte de relectura. La agrupación usa esos IDs
+para comprobar el tramo de ecuaciones, sin exigir que el texto descriptivo
+ocupe el mismo número de renglones que en el manuscrito. Por ejemplo, puede
+agrupar `\Delta U = 500 - 200` y `\Delta U = 300` debajo de una explicación.
+Si aparece texto entre ambos pasos, siguen separados.
+
 ## Ejemplo generado
 
 ```markdown

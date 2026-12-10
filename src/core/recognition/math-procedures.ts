@@ -104,7 +104,11 @@ function continuity(before: Equation, after: Equation): Continuity | undefined {
   if (sameLeft || sameRight) {
     const first = sameLeft ? right : left;
     const second = sameLeft ? nextRight : nextLeft;
-    if (numericReduction(first, second)) return 'reduction';
+    if (numericReduction(first, second)) {
+      const anchor = sameLeft ? left : right;
+      return before.relation === '=' && after.relation === '=' && variables(anchor)
+        ? 'strong' : 'reduction';
+    }
     if (substitution(first, second)) return 'strong';
     if (sharesNumber(first, second)) {
       const integral = /\\(?:int|iint)(?![A-Za-z])/;
@@ -126,6 +130,38 @@ function continuity(before: Equation, after: Equation): Continuity | undefined {
       (sharesNumber(left, nextLeft) || sharesNumber(left, nextRight) || sharesNumber(right, nextLeft))) return 'strong';
 }
 
+function hasAdjacentBands(inkRows: readonly Rect[], rowCount: number, row: number): boolean {
+  const drift = inkRows.length - rowCount;
+  // Allow limited wrapping or fragmentation elsewhere. Every plausible placement of this
+  // pair must still be contiguous; never choose an arbitrary match across a gap.
+  if (Math.abs(drift) > 3) return false;
+  const first = Math.max(0, row + Math.min(0, drift));
+  const last = Math.min(inkRows.length - 2, row + Math.max(0, drift));
+  if (first > last) return false;
+  for (let candidate = first; candidate <= last; candidate++) {
+    if (!adjacentInkRows(inkRows[candidate], inkRows[candidate + 1])) return false;
+  }
+  return true;
+}
+
+function anchoredRun(inkRows: readonly Rect[], rowCount: number, row: number, length: number): boolean {
+  const drift = inkRows.length - rowCount;
+  if (!drift || Math.abs(drift) > 3 || length < 3) return false;
+  const atStart = row === 0;
+  const atEnd = row + length === rowCount;
+  if (!atStart && !atEnd) return false;
+  const first = Math.max(0, row + Math.min(0, drift));
+  const last = Math.min(inkRows.length - length, row + Math.max(0, drift));
+  const fits = (start: number): boolean => inkRows.slice(start, start + length - 1)
+    .every((band, index) => adjacentInkRows(band, inkRows[start + index + 1]));
+  const anchor = atStart ? 0 : inkRows.length - length;
+  if (anchor < first || anchor > last || !fits(anchor)) return false;
+  for (let start = first; start <= last; start++) {
+    if (start !== anchor && fits(start)) return false;
+  }
+  return true;
+}
+
 /** Adds alignment markers to an already normalized OCR region, without changing its equations. */
 export function groupMathProcedures(
   markdown: string,
@@ -139,24 +175,46 @@ export function groupMathProcedures(
     if (token.level !== 0 || token.nesting < 0 || !token.map) continue;
     const [start, end] = token.map;
     rowByStart.set(start, rowCount);
-    rowCount += token.type === 'math_block' ? 1 : lines.slice(start, end).filter((line) => line.trim()).length;
+    if (token.type === 'math_block') {
+      // An aligned block created by this pass still occupies its original number of rows.
+      const aligned = /^\\begin\{aligned\}\s*\n([\s\S]+)\n\\end\{aligned\}\s*$/.exec(token.content);
+      rowCount += aligned ? 1 + (aligned[1].match(/\\\\[ \t]*\n/g)?.length ?? 0) : 1;
+    } else {
+      rowCount += lines.slice(start, end).filter((line) => line.trim()).length;
+    }
   }
-  // shortcut: only correlate equal counts of text and ink rows; add position-aware OCR to cover complex layouts.
-  if (inkRows.length !== rowCount || inkRows.length < 2) return markdown;
 
   const output: string[] = [];
   let run: Equation[] = [];
-  let hasStrongLink = false;
+  let links: Continuity[] = [];
   let cursor = 0;
+  const emit = (start: number, end: number) => {
+    const eqs = run.slice(start, end);
+    if (eqs.length < 2 || eqs.length > inkRows.length || !links.slice(start, end - 1).includes('strong')) return;
+    for (; cursor < eqs[0].start; cursor++) output.push(lines[cursor]);
+    if (output.at(-1)?.trim()) output.push('');
+    const rows = eqs.map(({ left, relation, right }) => `${left} &${relation} ${right}`);
+    output.push('$$', '\\begin{aligned}', rows.join(' \\\\\n'), '\\end{aligned}', '$$');
+    cursor = eqs.at(-1)!.end;
+    if (lines[cursor]?.trim()) output.push('');
+  };
   const flush = () => {
-    if (hasStrongLink) {
-      for (; cursor < run[0].start; cursor++) output.push(lines[cursor]);
-      const rows = run.map(({ left, relation, right }) => `${left} &${relation} ${right}`);
-      output.push('$$', '\\begin{aligned}', rows.join(' \\\\\n'), '\\end{aligned}', '$$');
-      cursor = run.at(-1)!.end;
+    if (links.includes('strong')) {
+      const row = rowByStart.get(run[0].start)!;
+      if (anchoredRun(inkRows, rowCount, row, run.length)) {
+        emit(0, run.length);
+      } else {
+        let start = 0;
+        for (let index = 0; index < links.length; index++) {
+          if (hasAdjacentBands(inkRows, rowCount, row + index)) continue;
+          emit(start, index + 1);
+          start = index + 1;
+        }
+        emit(start, run.length);
+      }
     }
     run = [];
-    hasStrongLink = false;
+    links = [];
   };
   for (const token of tokens) {
     if (token.level !== 0 || token.nesting < 0 || !token.map) continue;
@@ -166,15 +224,11 @@ export function groupMathProcedures(
     const previous = run.at(-1);
     let link: Continuity | undefined;
     if (previous && equation && lines.slice(previous.end, start).every((line) => !line.trim())) {
-      const currentRow = rowByStart.get(start)!;
-      const previousRow = rowByStart.get(previous.start)!;
-      if (currentRow === previousRow + 1 && adjacentInkRows(inkRows[previousRow], inkRows[currentRow])) {
-        link = continuity(previous, equation);
-      }
+      link = continuity(previous, equation);
     }
     if (!link) flush();
     if (equation) run.push(equation);
-    if (link === 'strong') hasStrongLink = true;
+    if (link) links.push(link);
   }
   flush();
   return output.concat(lines.slice(cursor)).join('\n');

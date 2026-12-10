@@ -165,15 +165,26 @@ La instantánea conserva las coordenadas de los trazos. El segmentador entrega
 la caja, los IDs de trazo y el orden de cada región; en páginas altas, las
 regiones se dividen por huecos verticales. Ollama devuelve el Markdown de
 cada imagen, sin coordenadas por renglón. El ensamblador proyecta los trazos
-de esa región en bandas horizontales sin modificar la segmentación. Solo
-usa la correspondencia por orden cuando hay tantas bandas como renglones
-reconocidos y no detecta un corredor vertical entre dos columnas.
+de esa región en bandas horizontales sin modificar la segmentación. Un
+corredor vertical entre dos columnas sigue invalidando la correspondencia.
+
+El requisito anterior de contar exactamente las mismas bandas y renglones
+bloqueaba la región completa cuando se añadían fórmulas o prosa. Ahora se
+detectan candidatos consecutivos y se comprueba la geometría de cada
+tramo. Con hasta tres bandas de diferencia, las posiciones plausibles deben
+coincidir en la continuidad local. Una secuencia de tres o más pasos
+también puede anclarse al comienzo o al final de la región cuando es el
+único tramo de tinta compatible. Se conservan independientes las fórmulas
+que no se enlazan al procedimiento y pueden agruparse varios procedimientos
+en la misma región.
 
 Se pueden unir ecuaciones en bloque con bandas cercanas y solapadas
 horizontalmente. Además debe haber continuidad entre sus expresiones:
 traslado de un término o coeficiente, sustitución explícita, o una
 transformación reconocible del lado opuesto a uno que se mantiene. Una
-reducción numérica solo prolonga una secuencia con otra señal fuerte.
+evaluación numérica de dos pasos puede agruparse si conserva el mismo lado
+simbólico y ambos operadores son `=`. Las reducciones con otra relación
+siguen necesitando otra señal fuerte en el tramo.
 El ensamblador añade `&` ante la relación exterior y `\\` entre renglones;
 no calcula ni valida el resultado.
 
@@ -181,9 +192,10 @@ Texto o elementos Markdown entre ecuaciones, grandes huecos, columnas,
 regiones distintas y correspondencias dudosas impiden agrupar. Las fórmulas
 sin una sola relación exterior, con entornos LaTeX o ya alineadas
 se conservan. También queda intacto el contenido de comandos como `\text{}`
-y `\frac{}{}`. La regla prioriza dejar pasos separados si una fracción
-manuscrita ocupa varias bandas, si una explicación se partió al transcribirla
-o si el modelo fusionó renglones. No se reconstruye el orden de columnas.
+y `\frac{}{}`. Una fracción que ocupa varias bandas o una explicación que se
+parte al transcribirse ya no descartan por sí solas un procedimiento; si
+desplazan su posición de forma ambigua, el tramo queda separado. No se
+reconstruye el orden de columnas.
 
 Antes:
 

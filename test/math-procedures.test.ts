@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Rect } from '../src/core/recognition';
 import { normalizeTranscription } from '../src/core/recognition/markdown-assembler';
 import { renderPreview } from '../src/renderer/preview';
+import { despeje, despejeAligned, heatNotes, heatNotesAligned, independentFormulas } from './fixtures/partial-procedures';
 
 const display = (...lines: string[]) => lines.map((line) => `$$${line}$$`).join('\n\n');
 const rows = (count: number): Rect[] => Array.from({ length: count }, (_, index) => ({
@@ -10,6 +11,34 @@ const rows = (count: number): Rect[] => Array.from({ length: count }, (_, index)
 const steps = ['3x+8=23', '3x=23-8', '3x=15', String.raw`x=\frac{15}{3}`, 'x=5'];
 
 describe('mathematical procedure assembly', () => {
+  it('groups the isolated handwritten example with the same output as before', () => {
+    expect(normalizeTranscription(despeje, rows(5))).toBe(despejeAligned);
+  });
+
+  it('groups only the procedure when unrelated formulas contribute extra bands', () => {
+    const input = `${despeje}\n\n${independentFormulas}`;
+    const expected = `${despejeAligned}\n\n${independentFormulas}`;
+    expect(normalizeTranscription(input, rows(10))).toBe(expected);
+    expect(normalizeTranscription(expected, rows(10))).toBe(expected);
+  });
+
+  it('groups a two-equation evaluation after reflowed prose without touching the prose', () => {
+    expect(normalizeTranscription(heatNotes, rows(3))).toBe(heatNotesAligned);
+    expect(normalizeTranscription(heatNotesAligned, rows(3))).toBe(heatNotesAligned);
+    const input = heatNotes.split('\n\n')[1];
+    expect(normalizeTranscription(input, rows(2))).toBe(heatNotesAligned.split('\n\n')[1]);
+  });
+
+  it('rejects uncertain placements and preserves explanations between numeric steps', () => {
+    const input = `${despeje}\n\n${independentFormulas}`;
+    const split = rows(9).map((row, index) => index < 4 ? row : { ...row, y: row.y + 100 });
+    expect(normalizeTranscription(input, split)).not.toContain('x &= 5');
+    const explanation = heatNotes.replace('$$\n$$\\Delta U', '$$\n\nCalculamos el resultado.\n\n$$\\Delta U');
+    expect(normalizeTranscription(explanation, rows(4))).toBe(explanation);
+    expect(normalizeTranscription(heatNotes, rows(8))).toBe(heatNotes);
+    expect(normalizeTranscription(despeje, rows(4))).toBe(despeje);
+  });
+
   it('aligns the main relation through the complete worked example', () => {
     const original = display(...steps);
     const grouped = normalizeTranscription(original, rows(steps.length));

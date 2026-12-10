@@ -18,6 +18,7 @@ import type { Editor } from '../src/renderer/editor';
 import { PageOcrEngine } from '../src/ocr/page-ocr-engine';
 import type { OcrRequest, OcrResult } from '../src/shared/api';
 import { equations, thermodynamics } from './fixtures/ocr-latex';
+import { despeje, despejeAligned, heatNotes, heatNotesAligned, independentFormulas } from './fixtures/partial-procedures';
 
 function pen(id: string, x: number, y: number): Stroke {
   return {
@@ -70,6 +71,70 @@ const firstSteps = '$$3x+8=23$$\n\n$$3x=23-8$$';
 const lastSteps = '$$3x=15$$\n\n$$x=\\frac{15}{3}$$\n\n$$x=5$$';
 
 describe('conversion pipeline', () => {
+  it.each([
+    {
+      scope: 'selection',
+      ocr: `${despeje}\n\n${independentFormulas}`,
+      expected: `${despejeAligned}\n\n${independentFormulas}`,
+      inkBands: 10,
+      gap: 100,
+      blocks: 1,
+      mathRows: 5,
+    },
+    {
+      scope: 'selection',
+      ocr: `${despeje}\n\n$$T_1=500-200$$\n$$T_1=300$$`,
+      expected: `${despejeAligned}\n\n$$\n\\begin{aligned}\nT_1 &= 500-200 \\\\\nT_1 &= 300\n\\end{aligned}\n$$`,
+      inkBands: 8,
+      gap: 0,
+      blocks: 2,
+      mathRows: 7,
+    },
+    {
+      scope: 'full',
+      ocr: `${independentFormulas}\n\n${despeje}\n\n$$T_1=500-200$$\n$$T_1=300$$`,
+      expected: `${independentFormulas}\n\n${despejeAligned}\n\n$$\n\\begin{aligned}\nT_1 &= 500-200 \\\\\nT_1 &= 300\n\\end{aligned}\n$$`,
+      inkBands: 12,
+      gap: 0,
+      blocks: 2,
+      mathRows: 7,
+    },
+  ] as const)('groups only local procedures in a mixed $scope conversion', async ({
+    scope, ocr, expected, inkBands, gap, blocks, mathRows,
+  }) => {
+    const file = drawing(Array.from({ length: inkBands }, (_, row) =>
+      pen(`band-${row}`, 350, 80 + row * 27 + (row >= 5 ? gap : 0))));
+    const useCase = new ConvertBlackboardUseCase(exporter, fakeEngine(() => ({ kind: 'text', text: ocr })));
+    const target = { getSourcePath: () => 'mixta.md', getFile: () => file, getScope: () => scope };
+    const draft = await useCase.execute(
+      target, { notePath: 'mixta.md', assetFolder: 'assets-test' }, new AbortController().signal,
+    );
+
+    expect(draft.regions).toHaveLength(1);
+    expect(draft.markdown).toBe(`${expected}\n`);
+    expect(draft.markdown.match(/\\begin\{aligned\}/g)).toHaveLength(blocks);
+    expect(renderPreview(draft.markdown).match(/<mtr>/g)).toHaveLength(mathRows);
+  });
+
+  it('assembles a Cornell evaluation after descriptive text with one fewer ink band', async () => {
+    const file = drawing([
+      pen('cue', 100, 235),
+      pen('prose', 350, 238), pen('step1', 350, 275), pen('step2', 350, 302),
+    ], guide);
+    const useCase = new ConvertBlackboardUseCase(exporter, fakeEngine((id) => ({
+      kind: 'text', text: id === 'cornell-001' ? 'Ejemplo' : heatNotes,
+    })));
+    const target = { getSourcePath: () => 'cornell.md', getFile: () => file };
+    const destination = { notePath: 'cornell.md', assetFolder: 'assets-test' };
+    const signal = new AbortController().signal;
+    const prefix = '---\ncssclasses:\n  - cornell-note\n---\n\n> [!cue] Ejemplo\n\n';
+    const grouped = await useCase.execute(target, destination, signal);
+    expect(grouped.markdown).toBe(`${prefix}${heatNotesAligned}\n`);
+    expect(renderPreview(grouped.markdown).match(/<mtr>/g)).toHaveLength(2);
+    const separate = await useCase.execute(target, destination, signal, undefined, { mathGrouping: 'separate' });
+    expect(separate.markdown).toBe(`${prefix}${heatNotes}\n`);
+  });
+
   it.each(['full', 'selection'] as const)('uses frozen ink geometry and honors Separate (%s)', async (scope) => {
     const file = drawing(Array.from({ length: 5 }, (_, row) => pen(`row-${row}`, 350, 100 + row * 27)));
     const input = `${firstSteps}\n\n${lastSteps}`;

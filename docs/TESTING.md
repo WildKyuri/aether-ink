@@ -37,6 +37,12 @@
 | Vista previa Fase 2.0.1 | Electron en Wayland con `opencode-gui`, perfil temporal y respuesta OCR controlada | Automático mostró cinco filas en `aligned` con los signos `=` en la misma coordenada horizontal; Separado mostró cinco bloques. La edición manual siguió renderizándose |
 | Compatibilidad Fase 2.0.1 | Aether y Obsidian abiertos con `opencode-gui`, perfiles independientes y un vault temporal | Ambos renderizaron las cinco filas de la nota generada por Aether Ink, sin configurar plugins ni modificar las aplicaciones. La sonda de Aether cuenta las filas de la salida HTML de KaTeX; esa versión no expone `mtr` en el DOM |
 | Ollama real Fase 2.0.1 | Humo en Wayland y segunda imagen tipográfica con cinco ecuaciones, perfil temporal y `glm-ocr:q8_0` | Humo `ok:true`, `ocrOk:true`. En la segunda imagen Ollama devolvió los cinco renglones dentro de `array`; la regresión comprueba que el ensamblador conserva el entorno. No se midió la agrupación con tinta manuscrita |
+| Agrupación parcial Fase 2.0.1 | `npm run check`, OCR simulado y fixtures de la validación manuscrita | 143 pruebas. Comprueba una selección mixta con bandas de más, dos procedimientos en una selección, varios tramos en página completa y la evaluación de dos pasos tras prosa en Cornell. Verifica Markdown, filas MathML, modo Separado y permanencia de los límites ante ambigüedad |
+
+La validación física del usuario confirmó la agrupación del despeje aislado
+y las definiciones inline. Los dos fallos registrados (selección mixta y
+evaluación Cornell de dos pasos) se cubren con las transcripciones aportadas
+y geometría sintética; la repetición con los trazos originales sigue pendiente.
 
 Chromium centraba las celdas MathML de `aligned` aunque KaTeX emitiera
 `columnalign`. La vista previa ahora aplica esa alineación con su CSS.
