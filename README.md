@@ -45,8 +45,8 @@ directorio de descarga:
 
 ```bash
 sha256sum -c SHA256SUMS.txt
-chmod +x Aether-Ink-0.1.1-linux-x86_64.AppImage
-./Aether-Ink-0.1.1-linux-x86_64.AppImage
+chmod +x Aether-Ink-0.2.0-linux-x86_64.AppImage
+./Aether-Ink-0.2.0-linux-x86_64.AppImage
 ```
 
 Si FUSE no está disponible, ejecuta el mismo archivo con

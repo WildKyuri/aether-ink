@@ -32,6 +32,12 @@
 | Vista previa y concurrencia, segunda revisión | CDP en Wayland con `opencode-gui`, imagen tipográfica contra Ollama real y respuestas OCR controladas para las carreras | La captura muestra YAML oculto en la vista renderizada y conservado en el editor. Con portapapeles y selector de carpeta simulados se verificaron la copia literal, la respuesta ligada al origen, el descarte de la respuesta tras reabrir y la exportación del borrador inicial aunque se cree otro durante la espera |
 | Corrección LaTeX, 2026-12-10 | `npm run check` | 109 pruebas en 14 archivos, tipos y build correctos. Los fixtures de la validación física reproducen las definiciones y ecuaciones en Markdown y MathML para pizarra libre, selección y Cornell. La regresión de delimitador sin cierre sigue protegida |
 | Vista previa LaTeX, 2026-12-10 | Electron en Wayland con `opencode-gui`, perfil temporal y respuesta OCR controlada | El panel real mostró cuatro ecuaciones en bloque y tres expresiones inline, incluidas las dos definiciones con prosa fuera de MathML, sin errores de KaTeX. No se volvió a pasar el manuscrito físico por el modelo |
+| AppImage 0.2.0 x86_64 | `npm run appimage` con `appimagetool` (build 370) | Build y empaquetado correctos con Electron 43.8.9. La publicación usa el AppImage y `SHA256SUMS.txt` como adjuntos; no se ejecutaron pruebas adicionales ni se abrió el paquete |
+
+El lanzador de usuario `~/.local/share/applications/aether-ink.desktop`
+apunta a 0.2.0 en `Exec` y `TryExec`. Para volver al binario anterior,
+restaura ambas rutas a `release/0.1.1/verificado/Aether-Ink-0.1.1-linux-x86_64.AppImage`
+dentro del repositorio local; el binario anterior se conserva.
 
 Un intento anterior de humo omitió `AETHER_USER_DATA`: usó el perfil habitual
 de Aether Ink, creó `Humo export 2.md` y reportó `toolbar.centered:false`.
