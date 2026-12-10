@@ -33,6 +33,15 @@
 | Corrección LaTeX, 2026-12-10 | `npm run check` | 109 pruebas en 14 archivos, tipos y build correctos. Los fixtures de la validación física reproducen las definiciones y ecuaciones en Markdown y MathML para pizarra libre, selección y Cornell. La regresión de delimitador sin cierre sigue protegida |
 | Vista previa LaTeX, 2026-12-10 | Electron en Wayland con `opencode-gui`, perfil temporal y respuesta OCR controlada | El panel real mostró cuatro ecuaciones en bloque y tres expresiones inline, incluidas las dos definiciones con prosa fuera de MathML, sin errores de KaTeX. No se volvió a pasar el manuscrito físico por el modelo |
 | AppImage 0.2.0 x86_64 | `npm run appimage` con `appimagetool` (build 370) | Build y empaquetado correctos con Electron 43.8.9. La publicación usa el AppImage y `SHA256SUMS.txt` como adjuntos; no se ejecutaron pruebas adicionales ni se abrió el paquete |
+| Ensamblador Fase 2.0.1 | `npm run check` | 135 pruebas en 15 archivos, incluidas las 109 previas. Casos de despeje, integración, derivación, fórmula general, sustitución, expresiones incorrectas, límites geométricos y Cornell. Comprueba contenido y orden de las filas, MathML, idempotencia y modo Separado |
+| Vista previa Fase 2.0.1 | Electron en Wayland con `opencode-gui`, perfil temporal y respuesta OCR controlada | Automático mostró cinco filas en `aligned` con los signos `=` en la misma coordenada horizontal; Separado mostró cinco bloques. La edición manual siguió renderizándose |
+| Compatibilidad Fase 2.0.1 | Aether y Obsidian abiertos con `opencode-gui`, perfiles independientes y un vault temporal | Ambos renderizaron las cinco filas de la nota generada por Aether Ink, sin configurar plugins ni modificar las aplicaciones. La sonda de Aether cuenta las filas de la salida HTML de KaTeX; esa versión no expone `mtr` en el DOM |
+| Ollama real Fase 2.0.1 | Humo en Wayland y segunda imagen tipográfica con cinco ecuaciones, perfil temporal y `glm-ocr:q8_0` | Humo `ok:true`, `ocrOk:true`. En la segunda imagen Ollama devolvió los cinco renglones dentro de `array`; la regresión comprueba que el ensamblador conserva el entorno. No se midió la agrupación con tinta manuscrita |
+
+Chromium centraba las celdas MathML de `aligned` aunque KaTeX emitiera
+`columnalign`. La vista previa ahora aplica esa alineación con su CSS.
+La primera captura de Obsidian precedió a los estilos de MathJax; tras
+cargar, las cinco filas ocuparon alturas distintas y se vieron alineadas.
 
 El lanzador de usuario `~/.local/share/applications/aether-ink.desktop`
 apunta a 0.2.0 en `Exec` y `TryExec`. Para volver al binario anterior,

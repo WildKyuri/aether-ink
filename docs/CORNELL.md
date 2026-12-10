@@ -93,6 +93,13 @@ para que las propiedades no desplacen la asociación entre claves y apuntes.
 Las definiciones inline y las ecuaciones independientes se normalizan
 después de asociar los bloques, sin alterar los callouts ni separadores.
 
+En la Fase 2.0.1, el modo **Automático** aplica `aligned` dentro de cada
+bloque de apuntes con geometría utilizable. Usa los IDs de trazo de ese
+bloque; no cruza claves, encabezado, resumen ni márgenes. Los bloques
+gráficos o ambiguos quedan excluidos. El modo **Separado** conserva los
+bloques matemáticos independientes, y ambos modos mantienen definiciones
+como `$Q=$ calor recibido` y el frontmatter exclusivo de Cornell completo.
+
 ## Ejemplo generado
 
 ```markdown
@@ -127,7 +134,8 @@ $$
 ## Límites conocidos
 
 - No hay cuadernos multipágina ni fusión de Cornell con notas existentes.
-- `aligned` no se implementa; las matemáticas se transcriben, no se corrigen.
+- La agrupación puede omitir procedimientos cuando no se pueden asociar sus
+  renglones de forma fiable a la tinta del bloque.
 - El resumen se emite con el título fijo `Resumen`.
 - Una sola conversión a la vez; las regiones con error se muestran como
   pendientes y nunca como contenido reconocido.

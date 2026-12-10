@@ -63,9 +63,9 @@ y su resultado no puede reemplazar el nuevo borrador. Al pulsar Exportar
 quedan fijados el texto, el nombre de origen y los SVG antes de elegir
 carpeta.
 
-`aligned` no se implementa. El modelo no debe resolver ni corregir ejercicios:
-solo transcribe lo visible, usa `[ilegible]` cuando no puede leer y
-`[gráfico]` donde hay un diagrama.
+El modelo solo transcribe lo visible: usa `[ilegible]` cuando no puede leer
+y `[gráfico]` donde hay un diagrama. La agrupación de ecuaciones se decide
+en el ensamblador, con el mismo prompt y modelo.
 
 ## Exportación
 
@@ -154,6 +154,65 @@ $$
 $$
 ```
 
+## Fase 2.0.1 — Procedimientos matemáticos
+
+**Procedimientos → Automático** intenta alinear las ecuaciones relacionadas.
+**Separado** desactiva la agrupación en el siguiente reconocimiento y
+conserva cualquier `aligned` que ya venga en la transcripción. El selector
+vive en el panel OCR: cambiarlo no reescribe borradores ni notas exportadas.
+
+La instantánea conserva las coordenadas de los trazos. El segmentador entrega
+la caja, los IDs de trazo y el orden de cada región; en páginas altas, las
+regiones se dividen por huecos verticales. Ollama devuelve el Markdown de
+cada imagen, sin coordenadas por renglón. El ensamblador proyecta los trazos
+de esa región en bandas horizontales sin modificar la segmentación. Solo
+usa la correspondencia por orden cuando hay tantas bandas como renglones
+reconocidos y no detecta un corredor vertical entre dos columnas.
+
+Se pueden unir ecuaciones en bloque con bandas cercanas y solapadas
+horizontalmente. Además debe haber continuidad entre sus expresiones:
+traslado de un término o coeficiente, sustitución explícita, o una
+transformación reconocible del lado opuesto a uno que se mantiene. Una
+reducción numérica solo prolonga una secuencia con otra señal fuerte.
+El ensamblador añade `&` ante la relación exterior y `\\` entre renglones;
+no calcula ni valida el resultado.
+
+Texto o elementos Markdown entre ecuaciones, grandes huecos, columnas,
+regiones distintas y correspondencias dudosas impiden agrupar. Las fórmulas
+sin una sola relación exterior, con entornos LaTeX o ya alineadas
+se conservan. También queda intacto el contenido de comandos como `\text{}`
+y `\frac{}{}`. La regla prioriza dejar pasos separados si una fracción
+manuscrita ocupa varias bandas, si una explicación se partió al transcribirla
+o si el modelo fusionó renglones. No se reconstruye el orden de columnas.
+
+Antes:
+
+```latex
+$$3x+8=23$$
+
+$$3x=23-8$$
+
+$$3x=15$$
+
+$$x=\frac{15}{3}$$
+
+$$x=5$$
+```
+
+Después:
+
+```latex
+$$
+\begin{aligned}
+3x+8 &= 23 \\
+3x &= 23-8 \\
+3x &= 15 \\
+x &= \frac{15}{3} \\
+x &= 5
+\end{aligned}
+$$
+```
+
 ## Pruebas
 
 - Simuladas (sin red): `ollamaOrigin`, respuestas vacías/truncadas, PNG
@@ -176,9 +235,9 @@ $$
   ensamblador; el formato y la fidelidad de la transcripción dependen también
   de la respuesta del modelo.
 - **Pendiente / sin verificar**: repetir la validación física con apuntes
-  manuscritos tras estos cambios. La mejora de reconocimiento (unidades,
-  `\boxed`, mayúsculas, acentos, signos) depende del modelo y no se puede
-  afirmar solo con pruebas simuladas.
+  manuscritos para medir cuántos procedimientos reúnen evidencia espacial y
+  semántica suficiente en la Fase 2.0.1. El humo de Ollama verifica el OCR
+  con imagen sintética, no la agrupación de apuntes manuscritos.
 
 ## Límites conocidos
 
