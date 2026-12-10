@@ -292,13 +292,15 @@ function registerIpc(): void {
     }
     const id = value.requestId ?? randomUUID();
     if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error('ID de OCR inválido.');
-    if (ocrRequest) throw new Error('Ya hay un reconocimiento en curso.');
+    if (ocrRequest && !ocrRequest.controller.signal.aborted) {
+      throw new Error('Ya hay un reconocimiento en curso.');
+    }
     const controller = new AbortController();
     ocrRequest = { id, controller };
     try {
       return await ocr.run({ pngBase64: value.pngBase64, sourcePath: value.sourcePath }, controller.signal);
     } finally {
-      ocrRequest = null;
+      if (ocrRequest?.controller === controller) ocrRequest = null;
     }
   });
 

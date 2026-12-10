@@ -304,6 +304,10 @@ function openOcr(scope?: ConversionScope): void {
     setStatus('readonly', 'El documento es de solo lectura; no se puede convertir.');
     return;
   }
+  ocrAbort?.abort();
+  ocrAbort = null;
+  ocrRun.disabled = false;
+  ocrCancel.hidden = true;
   const chosen: ConversionScope = scope ?? (editor.hasSelection() ? 'selection' : 'full');
   for (const radio of ocrDialog.querySelectorAll<HTMLInputElement>('input[name="scope"]')) {
     radio.checked = radio.value === chosen;
@@ -378,13 +382,16 @@ async function runOcr(): Promise<void> {
   draftReferences = [];
   renderReferences();
   ocrProgress.textContent = 'Preparando la imagen…';
+  const active = () => ocrAbort === controller && ocrDialog.open;
   try {
     const result = await convertToMarkdown(
       { documentId: doc.id, documentName: doc.name, editor, scope: selectedScope() },
       controller.signal,
-      (message) => { ocrProgress.textContent = message; },
-      captureReference,
+      (message) => { if (active()) ocrProgress.textContent = message; },
+      (label, png) => { if (active()) captureReference(label, png); },
     );
+    if (!active()) return;
+    controller.signal.throwIfAborted();
     draft = result;
     draftSource = { id: doc.id, name: doc.name };
     ocrPreview.value = result.markdown;
@@ -405,14 +412,17 @@ async function runOcr(): Promise<void> {
     ocrExport.disabled = false;
     ocrCopy.disabled = !draftMarkdown();
   } catch (error) {
+    if (!active()) return;
     const aborted = error instanceof DOMException && error.name === 'AbortError';
     ocrProgress.textContent = aborted
       ? 'Reconocimiento cancelado.'
       : `Error: ${error instanceof Error ? error.message : String(error)}`;
   } finally {
-    ocrAbort = null;
-    ocrRun.disabled = false;
-    ocrCancel.hidden = true;
+    if (ocrAbort === controller) {
+      ocrAbort = null;
+      ocrRun.disabled = false;
+      ocrCancel.hidden = true;
+    }
   }
 }
 
@@ -431,7 +441,9 @@ async function copyMarkdown(): Promise<void> {
 }
 
 async function exportDraft(): Promise<void> {
-  if (!draft || !draftSource) return;
+  const exportedDraft = draft;
+  const source = draftSource;
+  if (!exportedDraft || !source) return;
   const markdown = ocrPreview.value.trim();
   if (!markdown) {
     ocrProgress.textContent = 'El Markdown está vacío; no se exportó nada.';
@@ -441,22 +453,24 @@ async function exportDraft(): Promise<void> {
     const folder = await window.aether.export.pickFolder();
     if (!folder) return;
     const result = await window.aether.export.markdown({
-      documentName: draftSource.name,
+      documentName: source.name,
       markdown,
-      assetFolder: draft.destination.assetFolder,
-      assets: draft.assets.map((asset) => ({
+      assetFolder: exportedDraft.destination.assetFolder,
+      assets: exportedDraft.assets.map((asset) => ({
         fileName: asset.fileName,
         mimeType: 'image/svg+xml' as const,
         data: typeof asset.data === 'string' ? asset.data : '',
       })),
       folder,
     });
-    if (result) {
+    if (result && draft === exportedDraft && !ocrAbort) {
       ocrMeta.textContent = `Exportado: ${result.notePath}`;
       ocrProgress.textContent = 'Nota exportada. Los recursos SVG quedaron junto a ella.';
     }
   } catch (error) {
-    ocrProgress.textContent = `Error al exportar: ${error instanceof Error ? error.message : String(error)}`;
+    if (draft === exportedDraft && !ocrAbort) {
+      ocrProgress.textContent = `Error al exportar: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 }
 
@@ -612,7 +626,7 @@ function bindUi(): void {
     });
   });
 
-  ocrDialog.addEventListener('close', () => ocrAbort?.abort());
+  ocrDialog.addEventListener('close', () => { if (!ocrDialog.open) ocrAbort?.abort(); });
   ocrDialog.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
