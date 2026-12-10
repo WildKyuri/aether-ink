@@ -9,6 +9,9 @@ import type {
   RegionRecognition,
 } from '../src/core/recognition';
 import { ConvertBlackboardUseCase } from '../src/core/recognition/convert-blackboard';
+import { createRecognitionSnapshot } from '../src/core/recognition/snapshot';
+import { pageOcrRegions } from '../src/core/recognition/segmentation';
+import { placeRegionGraphic } from '../src/core/recognition/markdown-assembler';
 import { createConversionTarget } from '../src/renderer/conversion';
 import type { Editor } from '../src/renderer/editor';
 
@@ -149,5 +152,23 @@ describe('conversion target', () => {
     const editor = fakeEditor(drawing([pen('a', 100, 100)]), new Set());
     const target = createConversionTarget({ documentId: 'doc', documentName: 'Clase 3', editor, scope: 'full' });
     expect(target.getSourcePath()).toBe('Clase 3.md');
+  });
+});
+
+describe('long page and graphic placement', () => {
+  it('splits a tall page without losing or duplicating strokes', async () => {
+    const strokes = [pen('a', 100, 100), pen('b', 100, 1500), pen('c', 100, 2900)];
+    const snapshot = await createRecognitionSnapshot('nota.md', drawing(strokes));
+    const regions = pageOcrRegions(snapshot);
+    expect(regions.length).toBeGreaterThan(1);
+    const ids = regions.flatMap((region) => region.strokeIds);
+    expect(ids).toHaveLength(strokes.length);
+    expect(new Set(ids)).toEqual(new Set(['a', 'b', 'c']));
+  });
+
+  it('keeps surrounding text and drops the [gráfico] marker', () => {
+    expect(placeRegionGraphic('[gráfico]', '![SVG](a.svg)')).toBe('![SVG](a.svg)');
+    expect(placeRegionGraphic('texto\n[gráfico]\nmás', '![SVG](a.svg)')).toContain('texto');
+    expect(placeRegionGraphic('texto\n[gráfico]\nmás', '![SVG](a.svg)')).not.toContain('[gráfico]');
   });
 });

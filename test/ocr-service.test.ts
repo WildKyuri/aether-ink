@@ -82,6 +82,14 @@ describe('OcrService', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('reports a connection failure and invalid JSON', async () => {
+    routes({ chat: () => Promise.reject(new Error('ECONNREFUSED')) });
+    await expect(new OcrService(() => SETTINGS).run(request)).rejects.toThrow(/No se pudo conectar/);
+
+    routes({ chat: () => new Response('no es json', { status: 200 }) });
+    await expect(new OcrService(() => SETTINGS).run(request)).rejects.toThrow(/JSON inválido/);
+  });
+
   it('retries a retryable failure and succeeds', async () => {
     let calls = 0;
     routes({
