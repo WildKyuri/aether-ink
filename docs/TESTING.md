@@ -2,6 +2,10 @@
 
 ## Fase 2.1.1: correcciones de cuadernos
 
+**Estado de la rama `fase-2.1.1-validacion-manual-pendiente`:** el usuario
+aún no ha probado manualmente esta versión. Las pruebas automatizadas y
+gráficas de abajo no sustituyen su validación con la XP-Pen Star 06.
+
 ### Causas verificadas
 
 | Problema | Hallazgo |
