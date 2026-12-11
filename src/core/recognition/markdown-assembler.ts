@@ -26,7 +26,8 @@ const PROSE_CUE = /[áéíóúüñ]|\b(?:recibid[oa]s?|realizad[oa]s?|inicial(?:
 const markdownParser = new MarkdownIt().use(katex);
 
 function inlineDefinition(expression: string): string | undefined {
-  const definition = DEFINITION.exec(expression);
+  // Only unwrap a plain description that constitutes the entire right-hand side.
+  const definition = DEFINITION.exec(expression.replace(/=[ \t]*\\text\{([^{}\\\n]+)\}$/, '= $1'));
   if (!definition) return;
   const [, symbol, prose] = definition;
   const words = prose.match(/\p{L}{3,}/gu) ?? [];

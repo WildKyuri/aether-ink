@@ -28,3 +28,24 @@ $$
 \int 2xdx=x^{3}+C
 $$`,
 };
+
+export const thermodynamicsWrapped = {
+  ocr: String.raw`$$
+\Delta U = Q - W
+$$
+
+$$
+Q = \text{calor recibido}
+$$
+
+$$
+W = \text{Trabajo realizado por el sistema}
+$$`,
+  markdown: String.raw`$$
+\Delta U = Q - W
+$$
+
+$Q=$ calor recibido
+
+$W=$ Trabajo realizado por el sistema`,
+};

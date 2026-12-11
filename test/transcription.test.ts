@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeTranscription } from '../src/core/recognition/markdown-assembler';
 import { stripLeadingFrontmatter } from '../src/core/recognition/frontmatter';
-import { equations, thermodynamics } from './fixtures/ocr-latex';
+import { equations, thermodynamics, thermodynamicsWrapped } from './fixtures/ocr-latex';
 
 describe('frontmatter in OCR text', () => {
   it('drops metadata the model may emit', () => {
@@ -28,6 +28,7 @@ describe('transcription normalization', () => {
 
   it.each([
     thermodynamics,
+    thermodynamicsWrapped,
     equations,
     {
       ocr: String.raw`$P =$ presión absoluta
@@ -83,7 +84,10 @@ La relación $F = m \cdot a$ sigue en línea.`,
     'Código `en varias líneas\n$x=2$\nseguido`.',
     '$x = y\nQ = calor recibido\n$',
     String.raw`$\text{calor recibido = energía}$`,
-    String.raw`$$Q = \text{calor recibido}$$`,
+    String.raw`$$Q = \text{calor recibido} - W$$`,
+    String.raw`$$m = \text{kg mol}$$`,
+    String.raw`$$f(x)=\begin{cases}x&\text{si }x>0\\0&\text{en otro caso}\end{cases}$$`,
+    String.raw`$$A=\begin{pmatrix}1&\text{sin datos}\\0&1\end{pmatrix}$$`,
     '$$\n\\begin{array}{l}\nQ = calor recibido\n\\end{array}\n$$',
   ])('preserves ambiguous or literal content: %s', (text) => {
     expect(normalizeTranscription(text)).toBe(text);
