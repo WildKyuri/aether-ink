@@ -21,6 +21,7 @@ export class PageOcrEngine implements RecognitionEngine {
   constructor(
     private readonly renderer: ReferenceRenderer,
     private readonly reference?: (label: string, png: string) => void,
+    private readonly profile?: string,
   ) {}
 
   async recognize(
@@ -45,7 +46,10 @@ export class PageOcrEngine implements RecognitionEngine {
         signal.addEventListener('abort', cancel, { once: true });
         try {
           signal.throwIfAborted();
-          const { markdown } = await window.aether.ocr.run({ pngBase64, sourcePath: snapshot.sourcePath, requestId });
+          const { markdown } = await window.aether.ocr.run({
+            pngBase64, sourcePath: snapshot.sourcePath, requestId,
+            ...(this.profile && { profile: this.profile }),
+          });
           signal.throwIfAborted();
           const graphic = /^\s*\[gráfico\]\s*$/im.test(markdown);
           recognized.push({ regionId: region.id, content: { kind: graphic ? 'graphic' : 'text', text: markdown } });

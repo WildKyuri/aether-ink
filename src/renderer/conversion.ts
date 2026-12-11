@@ -57,3 +57,34 @@ export function convertToMarkdown(
     { format, mathGrouping: input.mathGrouping },
   );
 }
+
+/**
+ * Converts an already-frozen page file. Notebook conversion calls this once per page so the
+ * snapshot cannot change when the user switches page, reorders or edits during recognition.
+ */
+export function convertFileToMarkdown(
+  page: { id: string; name: string; file: BlackboardFile },
+  signal: AbortSignal,
+  report: (message: string) => void,
+  options: { mathGrouping?: MathGrouping; format?: ConversionFormat; profile?: string } = {},
+): Promise<ConversionDraft> {
+  const useCase = new ConvertBlackboardUseCase(
+    new SvgRegionExporter(),
+    new PageOcrEngine(new CanvasReferenceRenderer(), undefined, options.profile),
+  );
+  return useCase.execute(
+    {
+      getSourcePath: () => `${page.name}.md`,
+      getFile: () => page.file,
+      getScope: () => 'full',
+    },
+    {
+      notePath: `${page.name}.md`,
+      assetFolder: `assets-${page.id.slice(0, 8)}`,
+      mode: 'create',
+    },
+    signal,
+    (progress) => report(progress.message),
+    { format: options.format ?? 'auto', mathGrouping: options.mathGrouping },
+  );
+}
