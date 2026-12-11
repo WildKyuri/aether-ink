@@ -62,11 +62,11 @@
           </div>
           <div class="document-actions" role="group" aria-label="Acciones de la pizarra">
             <div id="page-nav" class="page-nav" role="group" aria-label="Navegación de páginas" hidden>
-              <button id="page-prev" type="button" class="icon" title="Página anterior" aria-label="Página anterior">
+              <button id="page-prev" type="button" class="icon" title="Página anterior (Ctrl+RePág)" aria-label="Página anterior">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
               </button>
               <span id="page-indicator" class="page-indicator">1 / 1</span>
-              <button id="page-next" type="button" class="icon" title="Página siguiente" aria-label="Página siguiente">
+              <button id="page-next" type="button" class="icon" title="Página siguiente (Ctrl+AvPág)" aria-label="Página siguiente">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
               </button>
             </div>
@@ -80,7 +80,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 8h8 M7 12h10 M7 16h6"/></svg>
               <span>OCR</span>
             </button>
-            <button id="export" type="button" class="action" aria-label="Exportar Markdown" title="Exportar Markdown">
+            <button id="export" type="button" class="action" aria-label="Exportar documento" title="Exportar Markdown o SVG">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3"/></svg>
               <span>Exportar</span>
             </button>
@@ -203,7 +203,8 @@
         <div class="doc-menu" popover role="group">
           <button type="button" data-action="rename" autofocus>Renombrar</button>
           <button type="button" data-action="folder">Mover a carpeta…</button>
-          <button type="button" data-action="convert">Convertir en página de cuaderno…</button>
+          <button type="button" data-action="copy">Copiar a cuaderno…</button>
+          <button type="button" data-action="move">Mover a cuaderno…</button>
           <button type="button" data-action="reveal">Mostrar en el explorador</button>
           <button type="button" data-action="trash" class="danger">Mover a la papelera</button>
         </div>
@@ -241,13 +242,15 @@
           <button type="button" data-action="rename" autofocus>Renombrar</button>
           <button type="button" data-action="folder">Mover a carpeta…</button>
           <button type="button" data-action="subfolder">Nueva subcarpeta</button>
+          <button type="button" data-action="new-notebook">Nuevo cuaderno</button>
+          <button type="button" data-action="new-board">Nueva pizarra</button>
           <button type="button" data-action="delete" class="danger">Eliminar carpeta</button>
         </div>
       </li>
     </template>
 
     <template id="page-row">
-      <div class="page-item" role="listitem" draggable="true">
+      <div class="page-item" role="listitem">
         <button class="page-open" type="button">
           <img class="page-thumb" alt="" draggable="false" />
           <span class="page-number"></span>
@@ -300,6 +303,42 @@
       </form>
     </dialog>
 
+    <dialog id="notebook-transfer" class="dialog" aria-labelledby="notebook-transfer-title">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header"><h2 id="notebook-transfer-title">Destino</h2></header>
+        <div class="dialog-body">
+          <label>Carpeta <select id="notebook-transfer-folder"></select></label>
+          <label>Cuaderno <select id="notebook-transfer-book"></select></label>
+          <label>Posición <select id="notebook-transfer-position"></select></label>
+          <p id="notebook-transfer-help" class="muted" role="status"></p>
+        </div>
+        <footer class="dialog-footer">
+          <button type="submit" value="cancel">Cancelar</button>
+          <button id="notebook-transfer-submit" type="submit" value="go" class="primary">Continuar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="export-dialog" class="dialog" aria-labelledby="export-title">
+      <section class="dialog-frame">
+        <header class="dialog-header"><h2 id="export-title">Exportar</h2></header>
+        <div class="dialog-body">
+          <p id="export-source"></p>
+          <label>Formato y alcance <select id="export-option"></select></label>
+          <p>Archivos previstos: <span id="export-expected"></span></p>
+          <p>Destino: <span id="export-destination"></span></p>
+          <button id="export-destination-pick" type="button">Elegir carpeta…</button>
+          <p id="export-progress" role="status" aria-live="polite"></p>
+          <ol id="export-results"></ol>
+        </div>
+        <footer class="dialog-footer">
+          <button id="export-close" type="button">Cerrar</button>
+          <button id="export-open-folder" type="button" hidden>Abrir carpeta</button>
+          <button id="export-save" type="button" class="primary">Guardar</button>
+        </footer>
+      </section>
+    </dialog>
+
     <dialog id="ocr-dialog" class="dialog ocr-panel">
       <form method="dialog" class="dialog-frame">
         <header class="dialog-header">
@@ -336,7 +375,6 @@
         </div>
         <footer class="dialog-footer">
           <span id="ocr-meta" class="muted"></span>
-          <label id="ocr-export-pages-box" class="muted" hidden><input id="ocr-export-pages" type="checkbox" /> Exportar por separado</label>
           <button id="ocr-copy" type="button" disabled>Copiar Markdown</button>
           <button id="ocr-export" type="button" disabled>Exportar Markdown</button>
         </footer>

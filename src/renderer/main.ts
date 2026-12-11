@@ -3,6 +3,7 @@ import type {
   BoardSummary,
   FolderSummary,
   LibraryTree,
+  MarkdownExportRequest,
   NotebookPageInfo,
   NotebookSummary,
   OpenDocument,
@@ -23,6 +24,10 @@ import { convertToMarkdown, convertFileToMarkdown } from './conversion';
 import { convertNotebookPages, mergeNotebookPages } from './notebook-ocr';
 import { renderPreview } from './preview';
 import { bindFloatingToolbar } from './floating-toolbar';
+import { insertRelative } from '../core/insertion';
+import { bindPointerSort } from './pointer-sort';
+import { bindRowMenu, bindRowMenus } from './row-menu';
+import { bindExportDialog, type ExportChoice } from './export-dialog';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const node = document.getElementById(id);
@@ -78,10 +83,9 @@ const ocrCopy = el<HTMLButtonElement>('ocr-copy');
 const ocrRendered = el('ocr-rendered');
 const ocrReferences = el('ocr-references');
 const ocrReferencesBox = el<HTMLDetailsElement>('ocr-references-box');
-const ocrExportPages = el<HTMLInputElement>('ocr-export-pages');
-const ocrExportPagesBox = el('ocr-export-pages-box');
 const ocrPagePreview = el<HTMLSelectElement>('ocr-page-preview');
 const ocrPagePreviewBox = el('ocr-page-preview-box');
+const showExport = bindExportDialog(el<HTMLDialogElement>('export-dialog'), window.aether.export);
 
 const settingsDialog = el<HTMLDialogElement>('settings-dialog');
 const writingMode = el<HTMLSelectElement>('set-writing-mode');
@@ -101,6 +105,7 @@ const STATUS_LABEL: Record<SaveStatus, string> = {
 
 const LAST_OPEN = 'aether-ink:last-open';
 const LAST_PAGES = 'aether-ink:last-pages';
+const PAGE_VIEWS = 'aether-ink:page-views';
 const COLLAPSED_FOLDERS = 'aether-ink:collapsed-folders';
 const PAGE_PANEL = 'aether-ink:page-panel-collapsed';
 
@@ -135,16 +140,20 @@ interface NotebookDraft {
   regions: number;
 }
 
-type Draft = (ConversionDraft & { kind: 'single' }) | NotebookDraft;
+type OcrScope = 'full' | 'selection' | 'notebook';
+type Draft = (ConversionDraft & { kind: 'single'; markdown: string }) | NotebookDraft;
+interface DraftSource { id: string; name: string; scope: OcrScope; key: string }
 
 let settings: AppSettings;
-let tree: LibraryTree = { folders: [], boards: [], notebooks: [] };
+let tree: LibraryTree = { folders: [], boards: [], notebooks: [], order: [] };
+let treeRefreshDeferred = false;
 let current: OpenDocument | OpenPage | null = null;
 let notebook: NotebookContext | null = null;
 let activePageId: string | null = null;
 let draft: Draft | null = null;
 /** The document the draft belongs to; switching documents never rebinds an OCR result. */
-let draftSource: { id: string; name: string } | null = null;
+let draftSource: DraftSource | null = null;
+const drafts = new Map<string, { draft: Draft; source: DraftSource }>();
 let draftReferences: Array<{ label: string; png: string }> = [];
 let pendingSaves = 0;
 let saveRequest = Promise.resolve();
@@ -158,6 +167,18 @@ let panelCollapsed = localStorage.getItem(PAGE_PANEL) === '1';
 /** Pan/zoom survives page switches inside a session, keyed by document id. */
 const views = new Map<string, ViewTransform>();
 const histories = new Map<string, StrokeManager>();
+const savedPageViews = new Map<string, ViewTransform>();
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem(PAGE_VIEWS) ?? '[]');
+  if (Array.isArray(saved)) {
+    for (const entry of saved) {
+      if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
+      const view = entry[1];
+      if (view && Number.isFinite(view.scale) && view.scale > 0 &&
+          Number.isFinite(view.offsetX) && Number.isFinite(view.offsetY)) savedPageViews.set(entry[0], view);
+    }
+  }
+} catch { /* the editor can still fit pages without storage */ }
 
 const tools = new ToolManager();
 
@@ -181,6 +202,15 @@ editor.engine.onScaleChange = (scale) => {
 
 function isPage(doc: OpenDocument | OpenPage | null): doc is OpenPage {
   return !!doc && 'kind' in doc && doc.kind === 'page';
+}
+
+function rememberView(doc: OpenDocument | OpenPage): void {
+  const view = editor.engine.getViewTransform();
+  views.set(doc.id, view);
+  if (!isPage(doc)) return;
+  savedPageViews.set(doc.id, view);
+  try { localStorage.setItem(PAGE_VIEWS, JSON.stringify([...savedPageViews])); }
+  catch { /* the current session keeps the view in memory */ }
 }
 
 function lastPages(): Record<string, string> {
@@ -346,7 +376,7 @@ function applyPanelState(): void {
 
 async function applyDocument(doc: OpenDocument | OpenPage): Promise<void> {
   if (current) {
-    views.set(current.id, editor.engine.getViewTransform());
+    rememberView(current);
     if (isPage(current)) histories.set(current.id, editor.engine.strokeManager);
   }
   current = doc;
@@ -354,7 +384,7 @@ async function applyDocument(doc: OpenDocument | OpenPage): Promise<void> {
   const history = histories.get(doc.id);
   histories.delete(doc.id);
   const sameStrokes = history && JSON.stringify(history.strokes) === JSON.stringify(doc.file.strokes);
-  editor.open(doc.file, sameStrokes ? history : undefined, views.get(doc.id));
+  editor.open(doc.file, sameStrokes ? history : undefined, views.get(doc.id) ?? savedPageViews.get(doc.id));
   guideSelect.value = doc.file.pageGuide?.mode ?? 'free';
   rulingSelect.value = doc.file.pageGuide?.ruling ?? 'none';
   applyChrome(doc);
@@ -423,49 +453,49 @@ function saveCollapsedFolders(set: Set<string>): void {
 }
 
 function renderTree(): void {
-  const query = searchInput.value.trim().toLowerCase();
-  docList.replaceChildren();
-  if (query) {
-    const matches: Array<{ kind: 'board' | 'notebook' | 'folder'; entry: BoardSummary | NotebookSummary | FolderSummary }> = [];
-    for (const folder of tree.folders) {
-      if (folder.name.toLowerCase().includes(query)) matches.push({ kind: 'folder', entry: folder });
-    }
-    for (const item of tree.notebooks) {
-      if (item.name.toLowerCase().includes(query)) matches.push({ kind: 'notebook', entry: item });
-    }
-    for (const item of tree.boards) {
-      if (item.name.toLowerCase().includes(query)) matches.push({ kind: 'board', entry: item });
-    }
-    if (matches.length === 0) {
-      const empty = document.createElement('li');
-      empty.className = 'muted';
-      empty.style.padding = '8px 9px';
-      empty.textContent = 'Sin resultados.';
-      docList.append(empty);
-      return;
-    }
-    for (const match of matches) {
-      if (match.kind === 'board') docList.append(boardItem(match.entry as BoardSummary, 0));
-      else if (match.kind === 'notebook') docList.append(notebookItem(match.entry as NotebookSummary, 0));
-      else docList.append(folderItem(match.entry as FolderSummary, 0));
-    }
+  if (docList.querySelector('.doc-menu:popover-open')) {
+    treeRefreshDeferred = true;
     return;
   }
-  renderFolderContents(null, 0);
-}
-
-function renderFolderContents(parentId: string | null, depth: number): void {
+  treeRefreshDeferred = false;
+  const query = searchInput.value.trim().toLowerCase();
+  const nodes = new Map([
+    ...tree.folders.map((folder) => [folder.id, { ...folder, kind: 'folder' as const }] as const),
+    ...tree.notebooks.map((entry) => [entry.id, entry] as const),
+    ...tree.boards.map((entry) => [entry.id, entry] as const),
+  ] as Array<readonly [string, BoardSummary | NotebookSummary | (FolderSummary & { kind: 'folder' })]>);
   const collapsed = collapsedFolders();
-  for (const folder of tree.folders.filter((candidate) => candidate.parentId === parentId)
-    .sort((a, b) => a.name.localeCompare(b.name))) {
-    docList.append(folderItem(folder, depth, collapsed));
-    if (!collapsed.has(folder.id)) renderFolderContents(folder.id, depth + 1);
+  const siblings = new Map<string | null, string[]>();
+  for (const id of tree.order) {
+    const node = nodes.get(id);
+    if (!node) continue;
+    const parent = node.kind === 'folder' ? node.parentId : node.folderId;
+    const group = query ? null : parent;
+    const ordered = siblings.get(group);
+    if (ordered) ordered.push(id);
+    else siblings.set(group, [id]);
   }
-  for (const item of tree.notebooks.filter((candidate) => candidate.folderId === parentId)) {
-    docList.append(notebookItem(item, depth));
-  }
-  for (const item of tree.boards.filter((candidate) => candidate.folderId === parentId)) {
-    docList.append(boardItem(item, depth));
+  const append = (parent: string | null, depth: number): void => {
+    for (const id of siblings.get(parent) ?? []) {
+      const node = nodes.get(id)!;
+      if (query && !node.name.toLowerCase().includes(query)) continue;
+      if (node.kind === 'folder') {
+        docList.append(folderItem(node, depth, collapsed));
+        if (!query && !collapsed.has(id)) append(id, depth + 1);
+      } else {
+        docList.append(node.kind === 'board' ? boardItem(node, depth) : notebookItem(node, depth));
+      }
+    }
+  };
+  const scroll = docList.scrollTop;
+  docList.replaceChildren();
+  append(null, 0);
+  docList.scrollTop = scroll;
+  if (query && !docList.children.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted';
+    empty.textContent = 'Sin resultados.';
+    docList.append(empty);
   }
 }
 
@@ -473,80 +503,16 @@ function indent(item: HTMLElement, depth: number): void {
   if (depth > 0) item.style.paddingInlineStart = `${depth * 10}px`;
 }
 
-function bindNodeDrag(item: HTMLElement, kind: 'board' | 'notebook', id: string): void {
-  item.draggable = true;
-  item.addEventListener('dragstart', (event) => {
-    event.dataTransfer?.setData('application/x-aether-node', JSON.stringify({ kind, id }));
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-  });
-}
-
-function bindFolderDrag(item: HTMLElement, id: string): void {
-  item.draggable = true;
-  item.addEventListener('dragstart', (event) => {
-    event.dataTransfer?.setData('application/x-aether-folder', id);
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-  });
-}
-
-function acceptFolderDrop(item: HTMLElement, folderId: string | null): void {
-  item.addEventListener('dragover', (event) => {
-    const types = event.dataTransfer?.types;
-    if (!types?.includes('application/x-aether-node') &&
-        !types?.includes('application/x-aether-folder')) return;
-    event.preventDefault();
-    item.classList.add('drop-target');
-  });
-  item.addEventListener('dragleave', () => item.classList.remove('drop-target'));
-  item.addEventListener('drop', (event) => {
-    item.classList.remove('drop-target');
-    const folderRaw = event.dataTransfer?.getData('application/x-aether-folder');
-    if (folderRaw) {
-      event.preventDefault();
-      void window.aether.library.moveFolder(folderRaw, folderId)
-        .then(() => refreshTree())
-        .catch((error) => setStatus('error', String(error)));
-      return;
-    }
-    const raw = event.dataTransfer?.getData('application/x-aether-node');
-    if (!raw) return;
-    event.preventDefault();
-    try {
-      const value = JSON.parse(raw) as { kind?: unknown; id?: unknown };
-      if ((value.kind !== 'board' && value.kind !== 'notebook') || typeof value.id !== 'string') return;
-      void window.aether.library.move(value.id, value.kind, folderId)
-        .then(() => refreshTree())
-        .catch((error) => setStatus('error', String(error)));
-    } catch {
-      // Ignore drags from other apps.
-    }
-  });
-}
-
 function boardItem(doc: BoardSummary, depth: number): HTMLLIElement {
   const item = docRow.content.querySelector('li')!.cloneNode(true) as HTMLLIElement;
   indent(item, depth);
-  bindNodeDrag(item, 'board', doc.id);
-  acceptFolderDrop(item, doc.folderId);
+  item.dataset.sortId = doc.id;
+  item.dataset.sortKind = 'board';
   const open = item.querySelector<HTMLButtonElement>('.doc-open')!;
   const more = item.querySelector<HTMLButtonElement>('.doc-more')!;
   const menu = item.querySelector<HTMLElement>('.doc-menu')!;
-  const menuLabel = `Acciones de ${doc.name}`;
-  more.setAttribute('aria-label', menuLabel);
-  menu.setAttribute('aria-label', menuLabel);
-  more.popoverTargetElement = menu;
-  const anchor = `--document-${CSS.escape(doc.id)}`;
-  more.style.setProperty('anchor-name', anchor);
-  menu.style.setProperty('position-anchor', anchor);
-  bindFolderMove(menu, 'board', doc.id);
-  item.addEventListener('contextmenu', (event) => {
-    if (menu.contains(event.target as Node)) return;
-    event.preventDefault();
-    if (!menu.matches(':popover-open')) {
-      more.focus();
-      more.click();
-    }
-  });
+  bindRowMenu(item, more, menu, doc.id, doc.name);
+  bindFolderMove(menu, doc.id);
   if (current && !isPage(current) && current.id === doc.id) {
     item.classList.add('selected');
     open.setAttribute('aria-current', 'true');
@@ -561,21 +527,7 @@ function boardItem(doc: BoardSummary, depth: number): HTMLLIElement {
     menu.hidePopover();
     void renameBoard(doc);
   });
-  menu.querySelector('[data-action="convert"]')!.addEventListener('click', () => {
-    menu.hidePopover();
-    void (async () => {
-      const target = await chooseTarget(
-        'Convertir la pizarra en página de cuaderno',
-        tree.notebooks.map((entry) => ({ id: entry.id, name: entry.name })),
-      );
-      if (!target) return;
-      if (!window.confirm(`¿Convertir «${doc.name}» y mover la pizarra original a la papelera?`)) return;
-      const page = await changeLibrary(
-        () => window.aether.notebooks.convertBoard(target, doc.id), current?.id === doc.id && !isPage(current),
-      );
-      await openPage(target, page.id);
-    })().catch((error) => setStatus('error', String(error)));
-  });
+  bindNotebookTransfer(menu, doc);
   menu.querySelector('[data-action="reveal"]')!.addEventListener('click', () => {
     menu.hidePopover();
     void window.aether.documents.reveal(doc.id).catch((error) => setStatus('error', String(error)));
@@ -596,49 +548,13 @@ function boardItem(doc: BoardSummary, depth: number): HTMLLIElement {
 function notebookItem(entry: NotebookSummary, depth: number): HTMLLIElement {
   const item = notebookRow.content.querySelector('li')!.cloneNode(true) as HTMLLIElement;
   indent(item, depth);
-  bindNodeDrag(item, 'notebook', entry.id);
-  // A board dropped on a notebook becomes a page (explicit import, copy only).
-  item.addEventListener('dragover', (event) => {
-    if (!event.dataTransfer?.types.includes('application/x-aether-node')) return;
-    event.preventDefault();
-    item.classList.add('drop-target');
-  });
-  item.addEventListener('dragleave', () => item.classList.remove('drop-target'));
-  item.addEventListener('drop', (event) => {
-    item.classList.remove('drop-target');
-    const raw = event.dataTransfer?.getData('application/x-aether-node');
-    if (!raw) return;
-    try {
-      const value = JSON.parse(raw) as { kind?: unknown; id?: unknown };
-      if (value.kind !== 'board' || typeof value.id !== 'string') return;
-      event.preventDefault();
-      const boardId = value.id;
-      void withPausedEditor(() => window.aether.notebooks.importBoard(entry.id, boardId))
-        .then((page) => openPage(entry.id, page.id))
-        .catch((error) => setStatus('error', String(error)));
-    } catch {
-      // Ignore.
-    }
-  });
+  item.dataset.sortId = entry.id;
+  item.dataset.sortKind = 'notebook';
   const open = item.querySelector<HTMLButtonElement>('.doc-open')!;
   const more = item.querySelector<HTMLButtonElement>('.doc-more')!;
   const menu = item.querySelector<HTMLElement>('.doc-menu')!;
-  const label = `Acciones de ${entry.name}`;
-  more.setAttribute('aria-label', label);
-  menu.setAttribute('aria-label', label);
-  more.popoverTargetElement = menu;
-  const anchor = `--notebook-${CSS.escape(entry.id)}`;
-  more.style.setProperty('anchor-name', anchor);
-  menu.style.setProperty('position-anchor', anchor);
-  bindFolderMove(menu, 'notebook', entry.id);
-  item.addEventListener('contextmenu', (event) => {
-    if (menu.contains(event.target as Node)) return;
-    event.preventDefault();
-    if (!menu.matches(':popover-open')) {
-      more.focus();
-      more.click();
-    }
-  });
+  bindRowMenu(item, more, menu, entry.id, entry.name);
+  bindFolderMove(menu, entry.id);
   if (isPage(current) && current.notebookId === entry.id) {
     item.classList.add('selected');
     open.setAttribute('aria-current', 'true');
@@ -680,8 +596,8 @@ function notebookItem(entry: NotebookSummary, depth: number): HTMLLIElement {
 function folderItem(folder: FolderSummary, depth: number, collapsed?: Set<string>): HTMLLIElement {
   const item = folderRow.content.querySelector('li')!.cloneNode(true) as HTMLLIElement;
   indent(item, depth);
-  bindFolderDrag(item, folder.id);
-  acceptFolderDrop(item, folder.id);
+  item.dataset.sortId = folder.id;
+  item.dataset.sortKind = 'folder';
   const open = item.querySelector<HTMLButtonElement>('.doc-open')!;
   const more = item.querySelector<HTMLButtonElement>('.doc-more')!;
   const menu = item.querySelector<HTMLElement>('.doc-menu')!;
@@ -695,19 +611,8 @@ function folderItem(folder: FolderSummary, depth: number, collapsed?: Set<string
     saveCollapsedFolders(set);
     renderTree();
   });
-  more.popoverTargetElement = menu;
-  const anchor = `--folder-${CSS.escape(folder.id)}`;
-  more.style.setProperty('anchor-name', anchor);
-  menu.style.setProperty('position-anchor', anchor);
-  bindFolderMove(menu, 'folder', folder.id);
-  item.addEventListener('contextmenu', (event) => {
-    if (menu.contains(event.target as Node)) return;
-    event.preventDefault();
-    if (!menu.matches(':popover-open')) {
-      more.focus();
-      more.click();
-    }
-  });
+  bindRowMenu(item, more, menu, folder.id, folder.name);
+  bindFolderMove(menu, folder.id);
   menu.querySelector('[data-action="rename"]')!.addEventListener('click', () => {
     menu.hidePopover();
     void (async () => {
@@ -717,10 +622,15 @@ function folderItem(folder: FolderSummary, depth: number, collapsed?: Set<string
       await refreshTree();
     })().catch((error) => setStatus('error', String(error)));
   });
-  menu.querySelector('[data-action="subfolder"]')!.addEventListener('click', () => {
-    menu.hidePopover();
-    void createFolder(folder.id);
-  });
+  for (const [action, create] of [['subfolder', createFolder], ['new-notebook', createNotebook], ['new-board', createBoard]] as const) {
+    menu.querySelector(`[data-action="${action}"]`)!.addEventListener('click', () => {
+      menu.hidePopover();
+      const expanded = collapsedFolders();
+      expanded.delete(folder.id);
+      saveCollapsedFolders(expanded);
+      void create(folder.id).catch((error) => setStatus('error', String(error)));
+    });
+  }
   menu.querySelector('[data-action="delete"]')!.addEventListener('click', () => {
     menu.hidePopover();
     if (!window.confirm(`¿Eliminar la carpeta "${folder.name}"? Su contenido se moverá a la carpeta superior.`)) return;
@@ -747,7 +657,7 @@ async function changeLibrary<T>(run: () => Promise<T>, closesDocument: boolean):
   return withPausedEditor(async () => {
     const result = await run();
     if (closesDocument && current) {
-      views.set(current.id, editor.engine.getViewTransform());
+      rememberView(current);
       if (isPage(current)) histories.set(current.id, editor.engine.strokeManager);
       current = null;
     }
@@ -758,8 +668,7 @@ async function changeLibrary<T>(run: () => Promise<T>, closesDocument: boolean):
 async function createBoard(folderId: string | null = null): Promise<void> {
   const name = await askName('Nueva pizarra', 'Pizarra');
   if (!name) return;
-  const summary = await window.aether.documents.create(name);
-  if (folderId) await window.aether.library.move(summary.id, 'board', folderId);
+  const summary = await window.aether.documents.create(name, folderId);
   await refreshTree();
   await openDocument(summary.id);
 }
@@ -853,15 +762,102 @@ function chooseTarget(title: string, candidates: Array<{ id: string; name: strin
   });
 }
 
-function bindFolderMove(menu: HTMLElement, kind: 'board' | 'notebook' | 'folder', id: string): void {
+function chooseNotebook(action: 'copy' | 'move', name: string, source?: string): Promise<{
+  id: string; after?: string | null;
+} | null> {
+  const dialog = el<HTMLDialogElement>('notebook-transfer');
+  const folder = el<HTMLSelectElement>('notebook-transfer-folder');
+  const book = el<HTMLSelectElement>('notebook-transfer-book');
+  const position = el<HTMLSelectElement>('notebook-transfer-position');
+  const submit = el<HTMLButtonElement>('notebook-transfer-submit');
+  const help = el('notebook-transfer-help');
+  const choices = tree.notebooks.filter((entry) => entry.id !== source);
+  el('notebook-transfer-title').textContent = `${action === 'copy' ? 'Copiar' : 'Mover'} «${name}» a cuaderno`;
+  submit.textContent = action === 'copy' ? 'Copiar' : 'Mover';
+  folder.replaceChildren(new Option('Biblioteca (raíz)', ''));
+  const ancestors = new Map(tree.folders.map((entry) => [entry.id, entry]));
+  for (const entry of tree.folders) {
+    const labels = [entry.name];
+    const seen = new Set([entry.id]);
+    for (let id = entry.parentId; id && !seen.has(id); id = ancestors.get(id)?.parentId ?? null) {
+      seen.add(id);
+      const parent = ancestors.get(id);
+      if (parent) labels.unshift(parent.name);
+    }
+    folder.add(new Option(labels.join(' / '), entry.id));
+  }
+  folder.value = choices[0]?.folderId ?? '';
+  const listeners = new AbortController();
+  let revision = 0;
+  async function positions(): Promise<void> {
+    const generation = ++revision;
+    const id = book.value;
+    position.replaceChildren();
+    position.disabled = submit.disabled = true;
+    help.textContent = id ? 'Cargando posiciones…' : 'No hay un cuaderno de destino en esta carpeta.';
+    if (!id) return;
+    try {
+      const { pages } = await window.aether.notebooks.open(id);
+      if (generation !== revision || listeners.signal.aborted) return;
+      position.add(new Option('Al final', ''));
+      if (pages.length) position.add(new Option('Al principio', 'first'));
+      for (const page of pages.slice(0, -1)) position.add(new Option(`Después de ${page.position + 1}: ${page.name}`, page.id));
+      position.disabled = submit.disabled = false;
+      help.textContent = action === 'copy' ? 'El original se conserva.' : source
+        ? 'Se retirará la página del cuaderno de origen después de guardar el destino.'
+        : 'La pizarra independiente se enviará a la papelera después de guardar la página.';
+    } catch (error) {
+      if (generation === revision && !listeners.signal.aborted) help.textContent = String(error);
+    }
+  }
+  function books(): void {
+    book.replaceChildren(...choices.filter((entry) => (entry.folderId ?? '') === folder.value)
+      .map((entry) => new Option(entry.name, entry.id)));
+    book.disabled = !book.options.length;
+    void positions();
+  }
+  folder.addEventListener('change', books, { signal: listeners.signal });
+  book.addEventListener('change', () => { void positions(); }, { signal: listeners.signal });
+  dialog.returnValue = '';
+  books();
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener('close', () => {
+    listeners.abort();
+    resolve(dialog.returnValue === 'go' && !submit.disabled
+      ? { id: book.value, after: position.value === 'first' ? null : position.value || undefined } : null);
+  }, { once: true }));
+}
+
+function bindNotebookTransfer(menu: HTMLElement, item: { id: string; name: string }, source?: string): void {
+  for (const action of ['copy', 'move'] as const) {
+    menu.querySelector(`[data-action="${action}"]`)!.addEventListener('click', () => {
+      menu.hidePopover();
+      void (async () => {
+        const target = await chooseNotebook(action, item.name, source);
+        if (!target) return;
+        const moving = action === 'move';
+        const active = current?.id === item.id;
+        const api = window.aether.notebooks;
+        const page = await changeLibrary(() => source
+          ? (moving ? api.movePage(source, item.id, target.id, target.after) : api.copyPage(source, item.id, target.id, target.after))
+          : (moving ? api.convertBoard(target.id, item.id, target.after) : api.importBoard(target.id, item.id, target.after)),
+        moving && active);
+        if (moving && active) await openPage(target.id, page.id);
+        else if (moving && source && notebook?.id === source) await reloadNotebook();
+        await refreshTree();
+      })().catch((error) => setStatus('error', String(error)));
+    });
+  }
+}
+
+function bindFolderMove(menu: HTMLElement, id: string): void {
   menu.querySelector('[data-action="folder"]')!.addEventListener('click', () => {
     menu.hidePopover();
     void (async () => {
       const choices = [{ id: '', name: 'Biblioteca (raíz)' }, ...tree.folders.filter((folder) => folder.id !== id)];
       const target = await chooseTarget('Mover a carpeta', choices);
       if (target === null) return;
-      if (kind === 'folder') await window.aether.library.moveFolder(id, target || null);
-      else await window.aether.library.move(id, kind, target || null);
+      await window.aether.library.place(id, target || null, 'inside');
       await refreshTree();
     })().catch((error) => setStatus('error', String(error)));
   });
@@ -930,6 +926,7 @@ function renderPages(): void {
   for (const page of notebook.pages) {
     const item = pageRow.content.querySelector('.page-item')!.cloneNode(true) as HTMLElement;
     item.dataset.pageId = page.id;
+    item.dataset.sortId = page.id;
     const open = item.querySelector<HTMLButtonElement>('.page-open')!;
     const image = item.querySelector<HTMLImageElement>('.page-thumb')!;
     const url = thumbnails.get(page.id);
@@ -945,19 +942,10 @@ function renderPages(): void {
       if (page.id === activePageId) return;
       void openPage(notebook!.id, page.id).catch((error) => setStatus('error', String(error)));
     });
-    open.addEventListener('contextmenu', (event) => {
-      event.preventDefault();
-      const moreButton = item.querySelector<HTMLButtonElement>('.page-more');
-      if (moreButton) { moreButton.focus(); moreButton.click(); }
-    });
     const more = item.querySelector<HTMLButtonElement>('.page-more')!;
     const menu = item.querySelector<HTMLElement>('.page-menu')!;
-    more.popoverTargetElement = menu;
-    const anchor = `--page-${CSS.escape(page.id)}`;
-    more.style.setProperty('anchor-name', anchor);
-    menu.style.setProperty('position-anchor', anchor);
+    bindRowMenu(item, more, menu, page.id, page.name);
     bindPageMenu(menu, page);
-    bindPageDrag(item, page);
     pageList.append(item);
   }
   pageList.scrollTop = previousScroll;
@@ -977,8 +965,8 @@ function bindPageMenu(menu: HTMLElement, page: NotebookPageInfo): void {
     button.disabled = destination < 0 || destination >= context.pages.length;
     button.addEventListener('click', () => {
       menu.hidePopover();
-      const order = context.pages.map((candidate) => candidate.id);
-      [order[page.position], order[destination]] = [order[destination], order[page.position]];
+      const order = insertRelative(context.pages.map(({ id }) => id), page.id, context.pages[destination].id,
+        delta < 0 ? 'before' : 'after');
       void window.aether.notebooks.reorderPages(context.id, order)
         .then(() => reloadNotebook())
         .catch((error) => setStatus('error', String(error)));
@@ -1008,32 +996,7 @@ function bindPageMenu(menu: HTMLElement, page: NotebookPageInfo): void {
     menu.hidePopover();
     void addPage(page.id, 'after');
   });
-  menu.querySelector('[data-action="move"]')!.addEventListener('click', () => {
-    menu.hidePopover();
-    void (async () => {
-      if (!notebook) return;
-      const candidates = tree.notebooks.filter((entry) => entry.id !== notebook!.id);
-      const target = await chooseTarget('Mover página a otro cuaderno', candidates);
-      if (!target) return;
-      const id = notebook.id;
-      await changeLibrary(() => window.aether.notebooks.movePage(id, page.id, target), activePageId === page.id);
-      await reloadNotebook();
-      await refreshTree();
-    })().catch((error) => setStatus('error', String(error)));
-  });
-  menu.querySelector('[data-action="copy"]')!.addEventListener('click', () => {
-    menu.hidePopover();
-    void (async () => {
-      if (!notebook) return;
-      const candidates = tree.notebooks.filter((entry) => entry.id !== notebook!.id);
-      const target = await chooseTarget('Copiar página a otro cuaderno', candidates);
-      if (!target) return;
-      const id = notebook.id;
-      await withPausedEditor(() => window.aether.notebooks.copyPage(id, page.id, target));
-      await reloadNotebook();
-      await refreshTree();
-    })().catch((error) => setStatus('error', String(error)));
-  });
+  bindNotebookTransfer(menu, page, notebook!.id);
   menu.querySelector('[data-action="delete"]')!.addEventListener('click', () => {
     menu.hidePopover();
     if (!window.confirm(`¿Eliminar la página "${page.name}"? Se moverá a la papelera de la biblioteca.`)) return;
@@ -1044,33 +1007,6 @@ function bindPageMenu(menu: HTMLElement, page: NotebookPageInfo): void {
       await reloadNotebook();
       await refreshTree();
     })().catch((error) => setStatus('error', String(error)));
-  });
-}
-
-function bindPageDrag(item: HTMLElement, page: NotebookPageInfo): void {
-  item.addEventListener('dragstart', (event) => {
-    event.dataTransfer?.setData('application/x-aether-page', page.id);
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-    item.classList.add('dragging');
-  });
-  item.addEventListener('dragend', () => item.classList.remove('dragging'));
-  item.addEventListener('dragover', (event) => {
-    if (!event.dataTransfer?.types.includes('application/x-aether-page')) return;
-    event.preventDefault();
-    item.classList.add('drop-target');
-  });
-  item.addEventListener('dragleave', () => item.classList.remove('drop-target'));
-  item.addEventListener('drop', (event) => {
-    item.classList.remove('drop-target');
-    const dragged = event.dataTransfer?.getData('application/x-aether-page');
-    if (!dragged || !notebook || dragged === page.id) return;
-    event.preventDefault();
-    const order = notebook.pages.map((candidate) => candidate.id).filter((id) => id !== dragged);
-    const index = order.indexOf(page.id);
-    order.splice(index, 0, dragged);
-    void window.aether.notebooks.reorderPages(notebook.id, order)
-      .then(() => reloadNotebook())
-      .catch((error) => setStatus('error', String(error)));
   });
 }
 
@@ -1131,7 +1067,35 @@ async function stepPage(delta: number): Promise<void> {
 
 /* ---------- OCR ---------- */
 
-function openOcr(scope?: 'full' | 'selection' | 'notebook'): void {
+function sourceFor(doc: OpenDocument | OpenPage, scope: OcrScope): DraftSource {
+  if (scope === 'notebook' && isPage(doc)) {
+    return { id: doc.notebookId, name: notebook?.name ?? doc.notebookName, scope, key: `notebook:${doc.notebookId}` };
+  }
+  const selection = scope === 'selection' ? [...editor.selection.getSelectedIds()].sort() : [];
+  return { id: doc.id, name: doc.name, scope, key: JSON.stringify([scope, doc.id, selection]) };
+}
+
+function rememberDraft(value: Draft, source: DraftSource): void {
+  draft = value;
+  draftSource = source;
+  drafts.delete(source.key);
+  drafts.set(source.key, { draft: value, source });
+  if (drafts.size > 8) drafts.delete(drafts.keys().next().value!);
+}
+
+function showDraft(): void {
+  if (!draft) return;
+  ocrPagePreviewBox.hidden = draft.kind !== 'notebook';
+  if (draft.kind === 'notebook') {
+    ocrPagePreview.replaceChildren(new Option('Cuaderno', '-1'));
+    draft.pages.forEach((page, index) => ocrPagePreview.add(new Option(page.name, String(index))));
+  }
+  ocrPreview.value = draft.markdown;
+  ocrExport.disabled = false;
+  paintPreview();
+}
+
+function openOcr(scope?: OcrScope): void {
   if (!current) return;
   if (current.readonly) {
     setStatus('readonly', 'El documento es de solo lectura; no se puede convertir.');
@@ -1156,16 +1120,19 @@ function openOcr(scope?: 'full' | 'selection' | 'notebook'): void {
   ocrMeta.textContent = '';
   ocrExport.disabled = true;
   ocrCopy.disabled = true;
-  ocrExportPagesBox.hidden = true;
   ocrPagePreviewBox.hidden = true;
-  ocrExportPages.checked = false;
   ocrRendered.replaceChildren();
   draftReferences = [];
   renderReferences();
   ocrProgress.textContent = 'Listo. El texto se puede editar antes de exportar.';
-  draft = null;
-  draftSource = null;
+  const cached = drafts.get(sourceFor(current, chosen).key);
+  draft = cached?.draft ?? null;
+  draftSource = cached?.source ?? null;
   if (!ocrDialog.open) ocrDialog.show();
+  if (cached) {
+    showDraft();
+    ocrProgress.textContent = `Borrador guardado en esta sesión · ${cached.source.name}`;
+  }
 }
 
 function draftMarkdown(): string {
@@ -1201,13 +1168,14 @@ function captureReference(label: string, png: string): void {
   renderReferences();
 }
 
-function selectedScope(): 'full' | 'selection' | 'notebook' {
+function selectedScope(): OcrScope {
   const checked = ocrDialog.querySelector<HTMLInputElement>('input[name="scope"]:checked');
   if (checked?.value === 'notebook' && notebook) return 'notebook';
   return checked?.value === 'selection' ? 'selection' : 'full';
 }
 
 async function runNotebookOcr(doc: OpenPage, controller: AbortController, active: () => boolean): Promise<void> {
+  const source = sourceFor(doc, 'notebook');
   const grouping: MathGrouping = ocrGrouping.value === 'separate' ? 'separate' : 'auto';
   const started = Date.now();
   const frozen = await withPausedEditor(() => window.aether.notebooks.snapshot(doc.notebookId));
@@ -1245,7 +1213,7 @@ async function runNotebookOcr(doc: OpenPage, controller: AbortController, active
   const merged = mergeNotebookPages(results, combinedFolder);
   const body = merged.body.join('\n\n---\n\n');
   if (!active()) return;
-  draft = {
+  rememberDraft({
     kind: 'notebook',
     notebookId: doc.notebookId,
     name: frozen.name,
@@ -1258,13 +1226,8 @@ async function runNotebookOcr(doc: OpenPage, controller: AbortController, active
     strokeCount,
     durationMs: Date.now() - started,
     regions,
-  };
-  draftSource = { id: doc.notebookId, name: frozen.name };
-  ocrPagePreview.replaceChildren(new Option('Cuaderno', '-1'));
-  results.forEach((page, index) => ocrPagePreview.add(new Option(page.name, String(index))));
-  ocrPagePreviewBox.hidden = false;
-  ocrPreview.value = draft.markdown;
-  paintPreview();
+  }, { ...source, name: frozen.name });
+  showDraft();
   ocrWarnings.textContent = warnings.join('\n');
   ocrWarnings.hidden = warnings.length === 0;
   ocrMeta.textContent =
@@ -1273,11 +1236,6 @@ async function runNotebookOcr(doc: OpenPage, controller: AbortController, active
   ocrProgress.textContent = cancelled ? 'Reconocimiento cancelado. Se conservaron las páginas procesadas.' : incomplete
     ? 'Conversión incompleta: se conservaron las páginas procesadas. Revisa los avisos.'
     : `Reconocimiento terminado. ${results.length} página(s) listas para revisar.`;
-  ocrExport.disabled = false;
-  ocrExportPagesBox.hidden = false;
-  ocrExportPages.checked = !canCombine;
-  ocrExportPages.disabled = !canCombine;
-  ocrCopy.disabled = !draftMarkdown();
 }
 
 async function runOcr(): Promise<void> {
@@ -1288,6 +1246,7 @@ async function runOcr(): Promise<void> {
     return;
   }
   const doc = current;
+  const source = sourceFor(doc, scope);
   const controller = new AbortController();
   ocrAbort = controller;
   ocrRun.disabled = true;
@@ -1300,7 +1259,6 @@ async function runOcr(): Promise<void> {
   draftSource = null;
   ocrPreview.value = '';
   ocrRendered.replaceChildren();
-  ocrExportPagesBox.hidden = true;
   ocrPagePreviewBox.hidden = true;
   draftReferences = [];
   renderReferences();
@@ -1326,10 +1284,8 @@ async function runOcr(): Promise<void> {
     );
     if (!active()) return;
     controller.signal.throwIfAborted();
-    draft = { ...result, kind: 'single' };
-    draftSource = { id: doc.id, name: doc.name };
-    ocrPreview.value = result.markdown;
-    paintPreview();
+    rememberDraft({ ...result, kind: 'single' }, source);
+    showDraft();
     const warnings = result.diagnostics.warnings;
     if (warnings.length > 0) {
       ocrWarnings.textContent = warnings.join('\n');
@@ -1382,59 +1338,74 @@ function exportAssets(assets: ConversionDraft['assets']): Array<{ fileName: stri
   }));
 }
 
-async function exportDraft(): Promise<void> {
-  const exportedDraft = draft;
-  const source = draftSource;
-  if (!exportedDraft || !source) return;
-  const markdown = (exportedDraft.kind === 'notebook' ? exportedDraft.markdown : ocrPreview.value).trim();
-  if (!markdown && exportedDraft.kind !== 'notebook') {
-    ocrProgress.textContent = 'El Markdown está vacío; no se exportó nada.';
+function noteRequest(name: string, markdown: string, assetFolder: string, assets: ConversionDraft['assets']): MarkdownExportRequest {
+  return { documentName: name, markdown, assetFolder, assets: exportAssets(assets) };
+}
+
+function pageRequest(page: PageResult, name = page.name): MarkdownExportRequest {
+  return noteRequest(name, page.markdown, page.assetFolder, page.assets);
+}
+
+function notebookChoices(label: string, recognized: NotebookDraft): ExportChoice[] {
+  const width = String(recognized.pages.at(-1)!.position + 1).length;
+  return [
+    { label: 'Markdown · Cuaderno, una nota por página', content: { notes: recognized.pages.map((page) =>
+      pageRequest(page, `${String(page.position + 1).padStart(width, '0')} - ${page.name}`)) } },
+    { label: 'Markdown · Cuaderno en una sola nota', content: recognized.canCombine
+      ? { notes: [noteRequest(label, recognized.markdown, `assets-${recognized.notebookId.slice(0, 8)}`, recognized.assets)] }
+      : { unavailable: 'El cuaderno tiene formatos mixtos o una conversión parcial. Exporta por separado.' } },
+  ];
+}
+
+function exportFromPreview(): void {
+  if (!draft || !draftSource) return;
+  if (draft.kind === 'single') {
+    showExport(draftSource.name, [{
+      label: draftSource.scope === 'selection' ? 'Markdown · Selección reconocida' : 'Markdown · Página reconocida',
+      content: { notes: [noteRequest(draftSource.name, draft.markdown, draft.destination.assetFolder, draft.assets)] },
+    }]);
     return;
   }
-  try {
-    const folder = await window.aether.export.pickFolder();
-    if (!folder) return;
-    if (exportedDraft.kind === 'notebook') {
-      const pagesOnly = !exportedDraft.canCombine || ocrExportPages.checked;
-      const width = String(exportedDraft.pages.at(-1)!.position + 1).length;
-      const pageRequests = pagesOnly ? exportedDraft.pages.map((page) => ({
-        documentName: `${String(page.position + 1).padStart(width, '0')} - ${page.name}`,
-        markdown: page.markdown,
-        assetFolder: page.assetFolder,
-        assets: exportAssets(page.assets),
-      })) : [];
-      const result = await window.aether.export.bundle({
-        folder,
-        note: pagesOnly ? null : {
-          documentName: source.name,
-          markdown,
-          assetFolder: `assets-${source.id.slice(0, 8)}`,
-          assets: exportAssets(exportedDraft.assets),
-        },
-        pages: pageRequests,
-      });
-      if (result && draft === exportedDraft && !ocrAbort) {
-        ocrMeta.textContent = `Exportado: ${result.note?.notePath ?? `${result.pages.length} páginas en ${folder}`}`;
-        ocrProgress.textContent = 'Cuaderno exportado con sus recursos SVG.';
-      }
-      return;
-    }
-    const result = await window.aether.export.markdown({
-      documentName: source.name,
-      markdown,
-      assetFolder: exportedDraft.destination.assetFolder,
-      assets: exportAssets(exportedDraft.assets),
-      folder,
-    });
-    if (result && draft === exportedDraft && !ocrAbort) {
-      ocrMeta.textContent = `Exportado: ${result.notePath}`;
-      ocrProgress.textContent = 'Nota exportada. Los recursos SVG quedaron junto a ella.';
-    }
-  } catch (error) {
-    if (draft === exportedDraft && !ocrAbort) {
-      ocrProgress.textContent = `Error al exportar: ${error instanceof Error ? error.message : String(error)}`;
+  const choices = notebookChoices(draftSource.name, draft);
+  const page = draft.pages[Number(ocrPagePreview.value)];
+  if (page) choices.unshift({ label: `Markdown · ${page.name}`, content: { notes: [pageRequest(page)] } });
+  showExport(draftSource.name, choices);
+}
+
+function exportCurrent(): void {
+  const doc = current;
+  if (!doc) return;
+  const choices: ExportChoice[] = [];
+  const selection = editor.selection.snapshotSelectedStrokes();
+  const book = isPage(doc) ? drafts.get(sourceFor(doc, 'notebook').key)?.draft : undefined;
+  const recognizedBook = book?.kind === 'notebook' ? book : undefined;
+  const recognize = (scope: OcrScope) => ({ recognize: () => { openOcr(scope); void runOcr(); } });
+  for (const [scope, label] of [['selection', 'Selección actual'], ['full', 'Página actual']] as const) {
+    if (scope === 'selection' && !selection.length) continue;
+    const saved = drafts.get(sourceFor(doc, scope).key)?.draft;
+    const page = scope === 'full' ? recognizedBook?.pages.find(({ id }) => id === doc.id) : undefined;
+    const request = saved?.kind === 'single'
+      ? noteRequest(doc.name, saved.markdown, saved.destination.assetFolder, saved.assets)
+      : page && pageRequest(page, doc.name);
+    choices.push({ label: `Markdown · ${label}`, content: request ? { notes: [request] } : doc.readonly
+      ? { unavailable: 'El documento es de solo lectura.' } : recognize(scope) });
+  }
+  if (isPage(doc)) {
+    if (recognizedBook) choices.push(...notebookChoices(recognizedBook.name, recognizedBook));
+    else {
+      const content = doc.readonly ? { unavailable: 'El documento es de solo lectura.' } : recognize('notebook');
+      choices.push({ label: 'Markdown · Cuaderno, una nota por página', content },
+        { label: 'Markdown · Cuaderno en una sola nota (si es compatible)', content });
     }
   }
+  const file = editor.buildFile();
+  if (selection.length) choices.push({
+    label: 'SVG vectorial · Selección actual',
+    content: { vector: { name: `${doc.name} - selección`, json: JSON.stringify({ ...file, strokes: selection }) } },
+  });
+  choices.push({ label: 'SVG vectorial · Página actual', content: file.strokes.length
+    ? { vector: { name: doc.name, json: JSON.stringify(file) } } : { unavailable: 'La página no tiene trazos.' } });
+  showExport(isPage(doc) ? `${notebook?.name ?? doc.notebookName} · ${doc.name}` : doc.name, choices);
 }
 
 /* ---------- Settings ---------- */
@@ -1476,6 +1447,37 @@ async function checkOcr(): Promise<void> {
 
 function bindUi(): void {
   bindFloatingToolbar(el('drawing-area'), el('writing-toolbar'), el('view-toolbar'), surface);
+  bindRowMenus(document);
+  docList.addEventListener('toggle', () => {
+    if (treeRefreshDeferred) renderTree();
+  }, true);
+  bindPointerSort(docList, (source, target) => {
+    const id = source.dataset.sortId!;
+    void (async () => {
+      if (target.position === 'inside' && target.id && target.element.dataset.sortKind === 'notebook') {
+        const notebookId = target.id;
+        const page = await withPausedEditor(() => window.aether.notebooks.importBoard(notebookId, id));
+        await openPage(notebookId, page.id);
+        return;
+      }
+      await window.aether.library.place(id, target.id, target.position);
+      if (target.position === 'inside' && target.id) {
+        const expanded = collapsedFolders();
+        expanded.delete(target.id);
+        saveCollapsedFolders(expanded);
+      }
+      await refreshTree();
+    })().catch((error) => setStatus('error', String(error)));
+  });
+  bindPointerSort(pageList, (source, target) => {
+    const context = notebook;
+    if (!context) return;
+    const order = insertRelative(context.pages.map(({ id }) => id), source.dataset.sortId!, target.id,
+      target.position === 'after' ? 'after' : 'before');
+    void window.aether.notebooks.reorderPages(context.id, order)
+      .then(() => { if (notebook?.id === context.id) return reloadNotebook(); })
+      .catch((error) => setStatus('error', String(error)));
+  });
   sidebarToggle.addEventListener('click', toggleSidebar);
   panButton.addEventListener('click', () => {
     editor.setPanMode(!editor.panMode);
@@ -1496,36 +1498,6 @@ function bindUi(): void {
   });
 
   searchInput.addEventListener('input', renderTree);
-  // Dropping on the empty area moves the item back to the library root.
-  docList.addEventListener('dragover', (event) => {
-    const types = event.dataTransfer?.types;
-    if (types?.includes('application/x-aether-node') || types?.includes('application/x-aether-folder')) {
-      event.preventDefault();
-    }
-  });
-  docList.addEventListener('drop', (event) => {
-    if (event.target !== docList) return;
-    const folderRaw = event.dataTransfer?.getData('application/x-aether-folder');
-    if (folderRaw) {
-      event.preventDefault();
-      void window.aether.library.moveFolder(folderRaw, null)
-        .then(() => refreshTree())
-        .catch((error) => setStatus('error', String(error)));
-      return;
-    }
-    const raw = event.dataTransfer?.getData('application/x-aether-node');
-    if (!raw) return;
-    event.preventDefault();
-    try {
-      const value = JSON.parse(raw) as { kind?: unknown; id?: unknown };
-      if ((value.kind !== 'board' && value.kind !== 'notebook') || typeof value.id !== 'string') return;
-      void window.aether.library.move(value.id, value.kind, null)
-        .then(() => refreshTree())
-        .catch((error) => setStatus('error', String(error)));
-    } catch {
-      // Ignore.
-    }
-  });
 
   el('import-doc').addEventListener('click', () => {
     void (async () => {
@@ -1608,20 +1580,6 @@ function bindUi(): void {
     localStorage.setItem(PAGE_PANEL, '1');
     applyPanelState();
   });
-  pagePanel.addEventListener('dragover', (event) => {
-    if (!event.dataTransfer?.types.includes('application/x-aether-page')) return;
-    event.preventDefault();
-  });
-  pagePanel.addEventListener('drop', (event) => {
-    const dragged = event.dataTransfer?.getData('application/x-aether-page');
-    if (!dragged || !notebook || event.target !== pagePanel && event.target !== pageList) return;
-    event.preventDefault();
-    const order = notebook.pages.map((page) => page.id).filter((id) => id !== dragged);
-    order.push(dragged);
-    void window.aether.notebooks.reorderPages(notebook.id, order)
-      .then(() => reloadNotebook())
-      .catch((error) => setStatus('error', String(error)));
-  });
 
   el('clear').addEventListener('click', () => {
     if (!current) return;
@@ -1631,13 +1589,7 @@ function bindUi(): void {
 
   el('ocr').addEventListener('click', () => openOcr());
 
-  el('export').addEventListener('click', () => {
-    if (draft) {
-      void exportDraft();
-      return;
-    }
-    openOcr();
-  });
+  el('export').addEventListener('click', exportCurrent);
 
   el('settings').addEventListener('click', () => {
     settingsError.hidden = true;
@@ -1692,7 +1644,7 @@ function bindUi(): void {
       const page = draft.pages[Number(ocrPagePreview.value)];
       if (page) page.markdown = ocrPreview.value;
       else draft.markdown = ocrPreview.value;
-    }
+    } else if (draft) draft.markdown = ocrPreview.value;
     paintPreview();
   });
   ocrRendered.addEventListener('click', (event) => {
@@ -1702,7 +1654,7 @@ function bindUi(): void {
   ocrRun.addEventListener('click', () => { void runOcr(); });
   ocrCancel.addEventListener('click', () => ocrAbort?.abort());
   ocrCopy.addEventListener('click', () => { void copyMarkdown(); });
-  ocrExport.addEventListener('click', () => { void exportDraft(); });
+  ocrExport.addEventListener('click', exportFromPreview);
 
   document.addEventListener('keydown', (event) => {
     const target = event.target instanceof Element ? event.target : null;
@@ -1773,11 +1725,13 @@ function bindUi(): void {
   });
 
   window.addEventListener('beforeunload', () => {
+    if (current) rememberView(current);
     void flush().catch(() => {});
   });
   window.aether.documents.onCloseRequest(() => {
     void (async () => {
       try {
+        if (current) rememberView(current);
         await withPausedEditor(() => window.aether.documents.closeWindow(true));
       } catch (error) {
         setStatus('error', String(error));

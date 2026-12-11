@@ -17,7 +17,7 @@ import { renderPreview } from '../src/renderer/preview';
 import type { Editor } from '../src/renderer/editor';
 import { PageOcrEngine } from '../src/ocr/page-ocr-engine';
 import type { OcrRequest, OcrResult } from '../src/shared/api';
-import { equations, thermodynamics } from './fixtures/ocr-latex';
+import { equations, thermodynamics, thermodynamicsWrapped } from './fixtures/ocr-latex';
 import { despeje, despejeAligned, heatNotes, heatNotesAligned, independentFormulas } from './fixtures/partial-procedures';
 
 function pen(id: string, x: number, y: number): Stroke {
@@ -232,6 +232,21 @@ describe('conversion pipeline', () => {
       expect(html).toMatch(/<p>[^\n]+<annotation encoding="application\/x-tex">Q=<\/annotation>[^\n]+ calor recibido<\/p>/);
       expect(html).toMatch(/<p>[^\n]+<annotation encoding="application\/x-tex">W=<\/annotation>[^\n]+ Trabajo realizado por el sistema<\/p>/);
       expect(html).toMatch(/<p>Usamos [^\n]+<annotation encoding="application\/x-tex">Q=2<\/annotation>[^\n]+ en la fórmula\.<\/p>/);
+    },
+  );
+
+  it.each(['free', 'selection', 'cornell'] as const)(
+    'unwraps the new OCR fixture through the %s conversion', async (mode) => {
+      const useCase = new ConvertBlackboardUseCase(exporter, fakeEngine(() => ({
+        kind: 'text', text: thermodynamicsWrapped.ocr,
+      })));
+      const result = await useCase.execute({
+        getSourcePath: () => 'nota.md',
+        getFile: () => drawing([pen('notes', 400, 250)], mode === 'free' ? undefined : guide),
+        getScope: () => mode === 'selection' ? 'selection' : 'full',
+      }, { notePath: 'nota.md', assetFolder: 'assets-test' }, new AbortController().signal);
+      const frontmatter = mode === 'cornell' ? '---\ncssclasses:\n  - cornell-note\n---\n\n' : '';
+      expect(result.markdown).toBe(`${frontmatter}${thermodynamicsWrapped.markdown}\n`);
     },
   );
 

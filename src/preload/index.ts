@@ -15,7 +15,7 @@ const api: AetherApi = {
   },
   documents: {
     list: () => ipcRenderer.invoke('documents:list'),
-    create: (name: string) => ipcRenderer.invoke('documents:create', name),
+    create: (name, folderId) => ipcRenderer.invoke('documents:create', name, folderId),
     open: (id: string) => ipcRenderer.invoke('documents:open', id),
     save: (id: string, token: string, json: string) =>
       ipcRenderer.invoke('documents:save', id, token, json),
@@ -36,6 +36,7 @@ const api: AetherApi = {
   },
   library: {
     tree: () => ipcRenderer.invoke('library:tree'),
+    place: (id, target, placement) => ipcRenderer.invoke('library:place', id, target, placement),
     createFolder: (name, parentId) => ipcRenderer.invoke('library:createFolder', name, parentId),
     renameFolder: (id, name) => ipcRenderer.invoke('library:renameFolder', id, name),
     moveFolder: (id, parentId) => ipcRenderer.invoke('library:moveFolder', id, parentId),
@@ -83,6 +84,8 @@ const api: AetherApi = {
     pickFolder: () => ipcRenderer.invoke('export:pickFolder'),
     markdown: (request) => ipcRenderer.invoke('export:markdown', request),
     bundle: (request) => ipcRenderer.invoke('export:bundle', request),
+    vector: (name, json, folder) => ipcRenderer.invoke('export:vector', name, json, folder),
+    openFolder: (folder) => ipcRenderer.invoke('export:openFolder', folder),
   },
 };
 

@@ -19,7 +19,7 @@ import { createDefaultFile } from '../core/entities';
 import { pageSize, validatePageGuide } from '../core/page-guide';
 import { DocumentStore } from './document-store';
 import type { SharedDocumentHandle } from './document-store';
-import { exportBundle, exportMarkdown } from './export-service';
+import { exportBundle, exportMarkdown, exportVector } from './export-service';
 import { FsDrawingRepository } from './fs-repository';
 import { FsRecoveryStore } from './fs-recovery-store';
 import { Library, type LibraryEntry } from './library';
@@ -55,6 +55,7 @@ let ocrProfile: { id: string; service: OcrService } | null = null;
 let ocrRequest: { id: string; controller: AbortController } | null = null;
 let exportsDir = '';
 let selectedExportFolder: string | null = null;
+let writtenExportFolder: string | null = null;
 let flushed = false;
 let editorReady = false;
 let closePending = false;
@@ -90,6 +91,7 @@ async function libraryTree(): Promise<LibraryTree> {
     });
   }
   return {
+    order: library.orderedIds(),
     folders: library.folders(),
     boards: library.list().map((entry) => ({ ...summary(entry), kind: 'board' as const, folderId: entry.folderId })),
     notebooks: notebooksOut,
@@ -113,6 +115,11 @@ async function closeSession(): Promise<void> {
   const current = session;
   if (!current) return;
   await store.flushPath(current.path, true);
+  releaseSession(current);
+}
+
+function releaseSession(current: Session): void {
+  if (session !== current) return;
   session = null;
   unwatchFile(current.path);
   current.handle.release();
@@ -285,9 +292,10 @@ function registerIpc(): void {
     return library.list().map(summary);
   });
 
-  organize('documents:create', async (event, name: unknown) => {
+  organize('documents:create', async (event, name: unknown, folder: unknown) => {
     guard(event);
-    const entry = await library.create(sanitizeName(typeof name === 'string' ? name : 'Pizarra'));
+    if (folder != null && typeof folder !== 'string') throw new Error('Carpeta inválida.');
+    const entry = await library.create(sanitizeName(typeof name === 'string' ? name : 'Pizarra'), folder ?? null);
     return summary(entry);
   });
 
@@ -377,6 +385,14 @@ function registerIpc(): void {
   ipcMain.handle('library:tree', async (event) => {
     guard(event);
     return libraryTree();
+  });
+
+  organize('library:place', (_event, id, target, placement) => {
+    if (typeof id !== 'string' || (target !== null && typeof target !== 'string') ||
+        (placement !== 'before' && placement !== 'after' && placement !== 'inside')) {
+      throw new Error('Posición inválida.');
+    }
+    return library.place(id, target, placement);
   });
 
   organize('library:createFolder', async (event, name: unknown, parentId: unknown) => {
@@ -534,10 +550,10 @@ function registerIpc(): void {
     if (typeof from !== 'string' || typeof pageId !== 'string' || typeof to !== 'string') {
       throw new Error('Página inválida.');
     }
-    if (session?.notebookId === from && session?.id === pageId) await closeSession();
-    const oldPath = notebooks.pagePath(from, pageId);
-    const page = await notebooks.movePage(from, pageId, to, typeof after === 'string' ? after : null);
-    await recoveryStore.rename(oldPath, notebooks.pagePath(to, pageId)).catch(() => {});
+    const active = session?.notebookId === from && session?.id === pageId ? session : null;
+    if (active) await store.flushPath(active.path, true);
+    const page = await notebooks.movePage(from, pageId, to, after === null || typeof after === 'string' ? after : undefined);
+    if (active) releaseSession(active);
     return page;
   });
 
@@ -547,21 +563,24 @@ function registerIpc(): void {
       throw new Error('Página inválida.');
     }
     await store.flushPath(notebooks.pagePath(from, pageId), true);
-    return notebooks.copyPage(from, pageId, to, typeof after === 'string' ? after : null);
+    return notebooks.copyPage(from, pageId, to, after === null || typeof after === 'string' ? after : undefined);
   });
 
   organize('notebooks:importBoard', async (event, notebookId: unknown, boardId: unknown, after: unknown) => {
     guard(event);
     if (typeof notebookId !== 'string' || typeof boardId !== 'string') throw new Error('Pizarra inválida.');
     await store.flushPath(library.pathOf(boardId), true);
-    return notebooks.importBoard(notebookId, boardId, typeof after === 'string' ? after : null);
+    return notebooks.importBoard(notebookId, boardId, after === null || typeof after === 'string' ? after : undefined);
   });
 
   organize('notebooks:convertBoard', async (event, notebookId: unknown, boardId: unknown, after: unknown) => {
     guard(event);
     if (typeof notebookId !== 'string' || typeof boardId !== 'string') throw new Error('Pizarra inválida.');
-    if (session?.kind === 'board' && session.id === boardId) await closeSession();
-    return notebooks.convertBoard(notebookId, boardId, typeof after === 'string' ? after : null);
+    const active = session?.kind === 'board' && session.id === boardId ? session : null;
+    if (active) await store.flushPath(active.path, true);
+    const page = await notebooks.convertBoard(notebookId, boardId, after === null || typeof after === 'string' ? after : undefined);
+    if (active) releaseSession(active);
+    return page;
   });
 
   ipcMain.handle('settings:get', (event) => {
@@ -614,18 +633,18 @@ function registerIpc(): void {
 
   ipcMain.handle('export:pickFolder', async (event) => {
     guard(event);
+    await mkdir(exportsDir, { recursive: true });
     if (SMOKE) {
-      await mkdir(exportsDir, { recursive: true });
       selectedExportFolder = exportsDir;
       return exportsDir;
     }
     const result = await dialog.showOpenDialog(win!, {
       title: 'Carpeta de exportación',
       properties: ['openDirectory', 'createDirectory'],
-      defaultPath: exportsDir,
+      defaultPath: selectedExportFolder ?? exportsDir,
     });
-    selectedExportFolder = result.canceled ? null : result.filePaths[0] ?? null;
-    return selectedExportFolder;
+    if (result.canceled || !result.filePaths[0]) return null;
+    return selectedExportFolder = result.filePaths[0];
   });
 
   ipcMain.handle('export:markdown', async (event, request: unknown) => {
@@ -647,13 +666,16 @@ function registerIpc(): void {
         typeof (asset as { data?: unknown }).data === 'string')) {
       throw new Error('La exportación contiene un recurso inválido.');
     }
-    return exportMarkdown({
+    const folder = selectedExportFolder;
+    const result = await exportMarkdown({
       documentName: value.documentName,
       markdown: value.markdown,
       assets: value.assets,
       assetFolder: value.assetFolder,
-      folder: selectedExportFolder,
+      folder,
     }, exportsDir);
+    if (result) writtenExportFolder = folder;
+    return result;
   });
 
   ipcMain.handle('export:bundle', async (event, request: unknown) => {
@@ -675,6 +697,25 @@ function registerIpc(): void {
       note: value.note,
       pages: value.pages,
     }, exportsDir);
+  });
+
+  ipcMain.handle('export:vector', async (event, name: unknown, json: unknown, folder: unknown) => {
+    guard(event);
+    if (typeof name !== 'string' || typeof json !== 'string' || json.length > 64_000_000 ||
+        !selectedExportFolder || folder !== selectedExportFolder) throw new Error('Solicitud SVG inválida.');
+    const selected = selectedExportFolder;
+    const drawing = deserialize(json);
+    if (drawing.readonly || !drawing.file.strokes.length) throw new Error('No hay trazos SVG válidos para exportar.');
+    const path = await exportVector(name, drawing.file, selected);
+    writtenExportFolder = selected;
+    return path;
+  });
+
+  ipcMain.handle('export:openFolder', async (event, folder: unknown) => {
+    guard(event);
+    if (!writtenExportFolder || folder !== writtenExportFolder) throw new Error('La carpeta aún no tiene una exportación confirmada.');
+    const error = await shell.openPath(writtenExportFolder);
+    if (error) throw new Error(`No se pudo abrir la carpeta: ${error}`);
   });
 }
 
@@ -705,10 +746,11 @@ async function bootstrap(): Promise<void> {
     join(libraryRoot, 'notebooks'),
   );
   await library.init();
-  notebooks = new NotebookService(library);
   settings = new SettingsService(join(root, 'settings.json'));
   await settings.load();
   recoveryStore = new FsRecoveryStore(join(root, 'recovery'));
+  notebooks = new NotebookService(library, recoveryStore);
+  await notebooks.recoverPendingMove().catch((error) => console.error('[aether-ink] traslado pendiente:', error));
   exportsDir = join(root, 'exports');
 
   store = new DocumentStore({

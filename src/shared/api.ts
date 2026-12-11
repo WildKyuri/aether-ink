@@ -1,5 +1,6 @@
 import type { BlackboardFile } from '../core/entities';
 import type { PageGuide, PageGuideMode } from '../core/page-guide';
+import type { LibraryPlacement } from '../core/insertion';
 
 /** Typed contract shared by main, preload and renderer. No Node types leak into renderer. */
 
@@ -34,6 +35,7 @@ export interface NotebookSummary {
 }
 
 export interface LibraryTree {
+  readonly order: readonly string[];
   readonly folders: readonly FolderSummary[];
   readonly boards: readonly BoardSummary[];
   readonly notebooks: readonly NotebookSummary[];
@@ -180,7 +182,7 @@ export interface AetherApi {
   };
   readonly documents: {
     list(): Promise<DocumentSummary[]>;
-    create(name: string): Promise<DocumentSummary>;
+    create(name: string, folderId?: string | null): Promise<DocumentSummary>;
     open(id: string): Promise<OpenDocument>;
     save(id: string, token: string, json: string): Promise<SaveResult>;
     flush(id: string): Promise<void>;
@@ -197,6 +199,7 @@ export interface AetherApi {
   };
   readonly library: {
     tree(): Promise<LibraryTree>;
+    place(id: string, targetId: string | null, placement: LibraryPlacement): Promise<void>;
     createFolder(name: string, parentId: string | null): Promise<FolderSummary>;
     renameFolder(id: string, name: string): Promise<FolderSummary>;
     moveFolder(id: string, parentId: string | null): Promise<void>;
@@ -237,5 +240,7 @@ export interface AetherApi {
     pickFolder(): Promise<string | null>;
     markdown(request: MarkdownExportRequest): Promise<MarkdownExportResult | null>;
     bundle(request: BundleExportRequest): Promise<BundleExportResult | null>;
+    vector(documentName: string, json: string, folder: string): Promise<string>;
+    openFolder(folder: string): Promise<void>;
   };
 }
