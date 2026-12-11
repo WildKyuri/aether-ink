@@ -14,6 +14,9 @@ export type PageGuideMode =
   | 'a4-cornell'
   | 'letter-cornell';
 
+/** Ruling is independent from page size and Cornell geometry. */
+export type PageRuling = 'none' | 'lined' | 'grid' | 'dotted';
+
 export interface CornellProportions {
   /** Fraction of page height reserved for the heading. */
   header: number;
@@ -28,6 +31,8 @@ export interface CornellProportions {
 export interface PageGuide {
   mode: PageGuideMode;
   visible: boolean;
+  /** Absent on guides written before ruling existed; treated as `none`. */
+  ruling?: PageRuling;
   cornell: CornellProportions;
 }
 
@@ -52,6 +57,8 @@ const MODES = new Set<PageGuideMode>([
   'letter-cornell',
 ]);
 
+const RULINGS = new Set<PageRuling>(['none', 'lined', 'grid', 'dotted']);
+
 function finiteRatio(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.min(max, Math.max(min, value))
@@ -59,7 +66,12 @@ function finiteRatio(value: unknown, fallback: number, min: number, max: number)
 }
 
 export function clonePageGuide(guide: PageGuide): PageGuide {
-  return { mode: guide.mode, visible: guide.visible, cornell: { ...guide.cornell } };
+  return {
+    mode: guide.mode,
+    visible: guide.visible,
+    ruling: guide.ruling ?? 'none',
+    cornell: { ...guide.cornell },
+  };
 }
 
 export function validatePageGuide(raw: unknown): PageGuide | undefined {
@@ -72,6 +84,8 @@ export function validatePageGuide(raw: unknown): PageGuide | undefined {
   return {
     mode: value.mode as PageGuideMode,
     visible: typeof value.visible === 'boolean' ? value.visible : true,
+    ruling: typeof value.ruling === 'string' && RULINGS.has(value.ruling as PageRuling)
+      ? value.ruling as PageRuling : 'none',
     cornell: {
       header: finiteRatio(cornell.header, DEFAULT_CORNELL_PROPORTIONS.header, 0.06, 0.25),
       cue: finiteRatio(cornell.cue, DEFAULT_CORNELL_PROPORTIONS.cue, 0.15, 0.45),
@@ -100,7 +114,7 @@ export interface GuideLine {
   y1: number;
   x2: number;
   y2: number;
-  kind: 'page' | 'margin' | 'section';
+  kind: 'page' | 'margin' | 'section' | 'ruling';
 }
 
 /** Pure guide geometry used by the renderer and tests. */
@@ -121,6 +135,19 @@ export function pageGuideLines(guide: PageGuide | undefined): GuideLine[] {
     { x1: width - margin, y1: height - margin, x2: margin, y2: height - margin, kind: 'margin' },
     { x1: margin, y1: height - margin, x2: margin, y2: margin, kind: 'margin' },
   );
+  const ruling = guide.ruling ?? 'none';
+  if (ruling !== 'none') {
+    // Ruling is a guide only: it never enters strokes, geometry or OCR.
+    const step = Math.min(width, height) * 0.045;
+    for (let y = margin + step; y < height - margin - 0.5; y += step) {
+      lines.push({ x1: margin, y1: y, x2: width - margin, y2: y, kind: 'ruling' });
+    }
+    if (ruling === 'grid') {
+      for (let x = margin + step; x < width - margin - 0.5; x += step) {
+        lines.push({ x1: x, y1: margin, x2: x, y2: height - margin, kind: 'ruling' });
+      }
+    }
+  }
   if (guide.mode !== 'a4-cornell' && guide.mode !== 'letter-cornell') return lines;
 
   const innerLeft = margin;
