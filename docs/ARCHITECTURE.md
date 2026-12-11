@@ -99,15 +99,18 @@ motivos de descarte; ver [INPUT-PEN.md](INPUT-PEN.md).
 
 ## Persistencia
 
-- **Identidad**: `library/index.json` asigna un `id` estable a cada archivo.
-  Renombrar mueve el archivo y conserva el id. Un archivo presente en disco sin
-  entrada se adopta, nunca se reescribe.
+- **Identidad**: `library/index.json` v2 guarda carpetas, pizarras y cuadernos.
+  Renombrar una pizarra mueve su archivo y conserva el id; el nombre de una
+  página solo cambia en su manifiesto. Un `.blackboard` independiente sin
+  entrada se adopta sin reescribirlo.
 - **Sesión**: al abrir se crea un `token` aleatorio. Cada `save` debe llevarlo;
   un guardado tardío de otra sesión se rechaza.
 - **Transporte**: el renderer envía el documento confirmado como JSON
   compacto. Main valida el JSON y aplica el flujo de escritura habitual.
 - **Cola**: `DocumentStore` agrupa commits por ruta, mantiene una revisión y
-  escribe en serie. `flushPath` espera a que la cola de esa ruta termine.
+  escribe en serie. Al navegar se espera la revisión de la ruta original;
+  un guardado rechazado o en conflicto impide el cambio normal de documento.
+  El estado «Guardado» corresponde a la última revisión escrita y verificada.
 - **Escritura atómica**: `atomicWrite` escribe en un temporal, hace `fsync` y
   renombra. Un fallo deja los bytes anteriores o los nuevos, nunca un archivo
   truncado.
@@ -121,6 +124,20 @@ motivos de descarte; ver [INPUT-PEN.md](INPUT-PEN.md).
   nunca se escribe hasta confirmar.
 - **Archivos inválidos**: `deserialize` devuelve `readonly` ante JSON roto,
   estructura inválida o versión futura. En ese estado `commit` es un no-op.
+
+## Cuadernos (Fase 2.1)
+
+- `NotebookService` administra un manifiesto v1 con el orden y metadatos de las
+  páginas. Cada página reutiliza `.blackboard` v3, `DocumentStore` y las
+  ranuras de recuperación de su propia ruta. Dibujar no modifica el manifiesto.
+- El proceso principal serializa las operaciones estructurales de IPC. El
+  renderer conserva vista e historial de páginas visitadas en memoria y
+  descarta el historial si los trazos leídos difieren después de reabrir.
+- El OCR de cuaderno lee el manifiesto y los archivos bajo esa misma cola,
+  antes de llamar a Ollama. Cada captura contiene el hash de los bytes, la
+  plantilla y los trazos de cada página, y un perfil temporal de OCR mantenido
+  en main. Las páginas se convierten en serie con el pipeline existente.
+- [Formato, papelera, migración y exportación](NOTEBOOKS.md).
 
 ## OCR y exportación
 

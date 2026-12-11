@@ -1,5 +1,46 @@
 # Pruebas
 
+## Fase 2.1: biblioteca y cuadernos
+
+`TMPDIR=/tmp/opencode npm --prefix /mnt/LinuxData/Dev/aether-ink run check`
+pasó con **168 pruebas en 18 archivos**, tipos y build correctos. Incluye
+las 143 pruebas de Fase 2.0.1. Los casos nuevos cubren migración v1, manifiestos inválidos,
+carpetas, aislamiento de archivos, inserción, duplicación, recuperación,
+traslado, captura congelada, cancelación, orden y salidas Markdown con SVG.
+
+| Prueba sintética | Resultado observado |
+| --- | --- |
+| 10 páginas, 3.000 trazos | 29 ms al crear; 18 ms al cargar archivos y manifiesto. |
+| 30 páginas, 6.000 trazos | 70 ms al crear; 30 ms al cargar; diferencia de heap +3,2 MiB. |
+| 30 miniaturas SVG, 3.000 trazos | 176 ms, generación y lectura en Node. |
+| Cola de OCR simulada, 30 páginas | Una conversión de página simultánea. |
+| Electron 43.8.9, XWayland, 12 páginas de 150 trazos | Cambio de página en 63 ms con un guardado pendiente; 12 miniaturas listas, zoom e historial restaurados; 150 → 151 → 150 trazos en origen, vecino intacto. |
+
+Los tiempos son muestras, no umbrales de UX. La diferencia de heap no mide
+memoria del proceso de Chromium. La Fase 2.0.1 no tenía cuadernos: se comparó
+la conservación de sus 143 pruebas y el humo de pizarra, no latencias
+equivalentes de apertura multipágina.
+
+Prueba gráfica con `opencode-gui` y `AETHER_USER_DATA` temporal. Los primeros
+lanzamientos con rutas relativas registraron cero ventanas porque el
+lanzador del compositor no hereda el directorio de trabajo. Con rutas
+absolutas la ventana quedó aislada en el workspace 21. `opencode-gui shot`
+capturó el monitor activo en vez de la ventana oculta; las imágenes de
+entrega se tomaron de la superficie de Chromium en esa misma ventana.
+
+- Cuaderno: `/tmp/opencode/aether-fase-2.1-biblioteca.png`. Desde la interfaz
+  se insertó una página al principio, se renombró, eliminó y restauró con el
+  mismo id y posición. Al cerrar la ventana justo después de un trazo,
+  el archivo de su página quedó con 151 trazos y la ventana se cerró.
+- OCR: `/tmp/opencode/aether-fase-2.1-ocr.png`. Un servidor Ollama simulado
+  recibió dos solicitudes `glm-ocr:q8_0`. Durante la primera se reordenaron
+  las páginas y se cambió el modelo configurado; la salida conservó el orden
+  original, las dos expresiones y el modelo capturado. El humo de pizarra
+  devolvió `ok:true` y `ocrOk:true` con Ollama real y la imagen sintética previa.
+- Pendiente: tableta física, OCR multipágina de manuscritos y validación
+  manual del selector nativo para exportar un cuaderno. Los archivos de
+  exportación por página y el no sobrescribir están cubiertos por pruebas.
+
 ## Historial de comprobaciones
 
 | Prueba | Comando | Resultado |

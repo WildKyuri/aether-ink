@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exportMarkdown } from '../src/main/export-service';
+import { exportBundle, exportMarkdown } from '../src/main/export-service';
 import type { MarkdownExportRequest } from '../src/shared/api';
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0,0 L10,10" fill="#ffffff" opacity="1"/></svg>';
@@ -89,6 +89,47 @@ describe('markdown export', () => {
       });
       await expect(exportMarkdown(duplicate, dir)).rejects.toThrow(/repetido/);
       await expect(exportMarkdown(request({ markdown: '   ', assets: [] }), dir)).rejects.toThrow(/vacío/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('exports a notebook note plus one independent note per page in order', async () => {
+    const dir = await folder();
+    try {
+      const note = request({
+        documentName: 'Cuaderno de Física',
+        markdown: '---\ncssclasses: [cornell-note]\n---\n\n## Página 1\n\n$F=ma$\n\n---\n\n## Página 2\n\n$E=mc^2$',
+        assets: [],
+      });
+      const pages = [
+        request({ documentName: 'Cuaderno de Física Página 1', markdown: '---\ncssclasses: [cornell-note]\n---\n\n$F=ma$', assets: [] }),
+        request({ documentName: 'Cuaderno de Física Página 2', markdown: '$E=mc^2$', assets: [] }),
+      ];
+      const result = await exportBundle({ note, pages }, dir);
+      expect(result.note?.notePath).toBe(join(dir, 'Cuaderno de Física.md'));
+      expect(result.pages.map((page) => page.notePath)).toEqual([
+        join(dir, 'Cuaderno de Física Página 1.md'),
+        join(dir, 'Cuaderno de Física Página 2.md'),
+      ]);
+      expect(await readFile(result.note!.notePath, 'utf8'))
+        .toBe(`${note.markdown}\n`);
+      expect((await readFile(result.pages[0].notePath, 'utf8')).match(/^---$/gm)).toHaveLength(2);
+
+      const again = await exportBundle({ note, pages }, dir);
+      expect(again.note?.notePath).toBe(join(dir, 'Cuaderno de Física 2.md'));
+      expect(await readFile(join(dir, 'Cuaderno de Física.md'), 'utf8')).toBe(`${note.markdown}\n`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('can export independent pages without creating a combined note', async () => {
+    const dir = await folder();
+    try {
+      const result = await exportBundle({ note: null, pages: [request()] }, dir);
+      expect(result.note).toBeNull();
+      expect(await readFile(result.pages[0].notePath, 'utf8')).toContain('](assets/region-1.svg)');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

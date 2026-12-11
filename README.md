@@ -92,11 +92,14 @@ los scripts ya lo pasan.
 
 ## Uso
 
-- **Nueva / Importar**: crea una pizarra o copia un `.blackboard` existente sin
-  modificarlo.
-- **Biblioteca**: clic para abrir. El menú de tres puntos o el clic derecho
-  permiten renombrar, mostrar en el explorador o mover a la papelera de la
-  biblioteca. El botón superior o `Ctrl+B` contrae y expande el panel.
+- **Nueva / Importar**: crea una pizarra, un cuaderno o una carpeta. Importar
+  copia un `.blackboard` existente sin modificarlo.
+- **Biblioteca**: busca por nombre, anida carpetas y organiza los elementos con
+  arrastre o desde sus menús. `Ctrl+B` contrae y expande el panel.
+- **Cuadernos**: el panel derecho muestra las páginas y sus miniaturas.
+  `Ctrl+Enter` añade una página; `Ctrl+RePág` y `Ctrl+AvPág` navegan.
+  El menú de cada página permite insertarla, duplicarla, moverla o recuperarla
+  desde la papelera del cuaderno. Consulta [la guía](docs/NOTEBOOKS.md).
 - **Herramientas**: selección, lápiz, borrador y marcatextos. La barra indica la
   herramienta activa y muestra su color y grosor cuando corresponde. Flota
   sobre el lienzo: arrastra el agarre con el ratón o la punta del lápiz, o
@@ -106,7 +109,7 @@ los scripts ya lo pasan.
   Soltar `Espacio` restaura la herramienta anterior; los trazos seleccionados
   se conservan. Rueda para desplazar; `Ctrl` + rueda, `Z` + arrastrar o pinza táctil para zoom. Los
   controles inferiores muestran el zoom y permiten ajustar la vista o
-  cambiar de plantilla, incluidas las Cornell.
+  cambiar de plantilla y de rayado, incluidas las hojas Cornell.
 - **Atajos**: `V` selección rectangular, `L` lazo, `1` lápiz, `2` borrador,
   `3` marcatextos. `Shift` alterna los trazos o grupos alcanzados.
   `Esc` cancela el gesto en curso y deselecciona sin borrar lo guardado.
@@ -114,8 +117,8 @@ los scripts ya lo pasan.
   `Ctrl+Shift+Z` rehacer, `Ctrl+S` forzar guardado,
   `Ctrl+Shift+O` OCR, `Ctrl+N` nueva.
 - **OCR y exportación**: sus botones están junto al nombre de la pizarra.
-  Elige página completa o selección, ejecuta, edita la vista previa y
-  exporta Markdown a una carpeta. Las regiones gráficas se guardan como SVG.
+  Elige página completa, selección o cuaderno completo, edita la vista previa
+  y exporta Markdown a la carpeta elegida. Las regiones gráficas conservan sus SVG.
 
 ## Datos
 
@@ -124,8 +127,10 @@ en el que indique `AETHER_USER_DATA`:
 
 ```
 library/drawings/    documentos .blackboard
-library/trash/       documentos borrados (recuperables a mano)
-library/index.json   identidad y nombres de los documentos
+library/notebooks/   manifiestos y archivos .blackboard independientes
+library/trash/       pizarras, cuadernos y páginas eliminados
+library/index.json   índice de biblioteca v2
+library/index.json.v1.bak   copia del índice al migrar desde v1
 recovery/            dos copias de seguridad por documento
 settings.json        preferencias y configuración de Ollama
 exports/             exportaciones Markdown por defecto
@@ -147,6 +152,7 @@ src/shared/    contrato IPC compartido
 ## Documentación
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): capas, persistencia y flujos.
+- [docs/NOTEBOOKS.md](docs/NOTEBOOKS.md): cuadernos, recuperación, exportación y migración.
 - [docs/INPUT-PEN.md](docs/INPUT-PEN.md): diagnóstico de la tableta, correcciones
   de entrada, modo de diagnóstico y decisión Wayland/XWayland.
 - [docs/TESTING.md](docs/TESTING.md): lo comprobado y lo que queda por probar a
