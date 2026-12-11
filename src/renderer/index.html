@@ -22,7 +22,7 @@
         </header>
 
         <div id="sidebar-actions" class="sidebar-actions">
-          <button id="new-doc" type="button" class="action" title="Nueva pizarra (Ctrl+N)">
+          <button id="new-doc" type="button" class="action" title="Crear (Ctrl+N)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
             <span>Nueva</span>
           </button>
@@ -31,9 +31,19 @@
             <span>Importar</span>
           </button>
         </div>
+        <div id="new-menu" class="doc-menu new-menu" popover role="group" aria-label="Crear">
+          <button type="button" data-new="board">Nueva pizarra</button>
+          <button type="button" data-new="notebook">Nuevo cuaderno</button>
+          <button type="button" data-new="folder">Nueva carpeta</button>
+        </div>
+
+        <label class="library-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input id="library-search" type="search" placeholder="Buscar…" aria-label="Buscar en la biblioteca" autocomplete="off" />
+        </label>
 
         <div class="library-label">Biblioteca</div>
-        <ul id="doc-list" class="doc-list" aria-label="Documentos"></ul>
+        <ul id="doc-list" class="doc-list" aria-label="Biblioteca"></ul>
 
         <footer id="sidebar-footer" class="sidebar-footer">
           <button id="settings" type="button" class="action" title="Ajustes de escritura y OCR">
@@ -47,9 +57,22 @@
         <header class="document-bar">
           <div class="document-heading">
             <h1 id="doc-title" class="doc-title">Sin documento</h1>
+            <span id="page-title" class="page-title" hidden></span>
             <span id="save-state" class="save-state" data-state="idle" role="status">—</span>
           </div>
           <div class="document-actions" role="group" aria-label="Acciones de la pizarra">
+            <div id="page-nav" class="page-nav" role="group" aria-label="Navegación de páginas" hidden>
+              <button id="page-prev" type="button" class="icon" title="Página anterior" aria-label="Página anterior">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <span id="page-indicator" class="page-indicator">1 / 1</span>
+              <button id="page-next" type="button" class="icon" title="Página siguiente" aria-label="Página siguiente">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            </div>
+            <button id="page-panel-open" type="button" class="icon" title="Mostrar páginas" aria-label="Mostrar páginas" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+            </button>
             <button id="clear" type="button" class="icon" title="Borrar toda la pizarra" aria-label="Borrar toda la pizarra">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18 M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6 M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2 M10 11v6 M14 11v6"/></svg>
             </button>
@@ -142,10 +165,30 @@
                 <option value="a4-cornell">A4 Cornell</option>
                 <option value="letter-cornell">Carta Cornell</option>
               </select>
+              <select id="page-ruling" aria-label="Rayado de la hoja" title="Rayado de la hoja">
+                <option value="none">En blanco</option>
+                <option value="lined">Rayada</option>
+                <option value="grid">Cuadriculada</option>
+                <option value="dotted">Punteada</option>
+              </select>
             </div>
           </div>
         </div>
       </main>
+
+      <aside id="page-panel" class="page-panel" aria-label="Páginas" hidden>
+        <header class="page-panel-header">
+          <span id="page-panel-title">Páginas</span>
+          <button id="page-panel-collapse" type="button" class="icon" title="Contraer páginas" aria-label="Contraer páginas">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+        </header>
+        <div id="page-list" class="page-list" role="list"></div>
+        <footer class="page-panel-footer">
+          <button id="page-add" type="button" class="action" title="Añadir página (Ctrl+Enter)">+ Página</button>
+          <button id="page-restore" type="button" class="action" hidden>Recuperar página…</button>
+        </footer>
+      </aside>
     </div>
 
     <template id="doc-row">
@@ -159,22 +202,100 @@
         </button>
         <div class="doc-menu" popover role="group">
           <button type="button" data-action="rename" autofocus>Renombrar</button>
+          <button type="button" data-action="folder">Mover a carpeta…</button>
+          <button type="button" data-action="convert">Convertir en página de cuaderno…</button>
           <button type="button" data-action="reveal">Mostrar en el explorador</button>
           <button type="button" data-action="trash" class="danger">Mover a la papelera</button>
         </div>
       </li>
     </template>
 
+    <template id="notebook-row">
+      <li class="doc-item notebook-item">
+        <button class="doc-open" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h4v18H6a2 2 0 0 1-2-2z"/><path d="M10 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-8"/><path d="M14 7h4 M14 11h4"/></svg>
+          <span></span>
+          <small class="doc-meta"></small>
+        </button>
+        <button class="icon doc-more" type="button" title="Acciones de cuaderno">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+        </button>
+        <div class="doc-menu" popover role="group">
+          <button type="button" data-action="rename" autofocus>Renombrar</button>
+          <button type="button" data-action="folder">Mover a carpeta…</button>
+          <button type="button" data-action="trash" class="danger">Mover a la papelera</button>
+        </div>
+      </li>
+    </template>
+
+    <template id="folder-row">
+      <li class="doc-item folder-item">
+        <button class="doc-open" type="button" aria-expanded="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span></span>
+        </button>
+        <button class="icon doc-more" type="button" title="Acciones de carpeta">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+        </button>
+        <div class="doc-menu" popover role="group">
+          <button type="button" data-action="rename" autofocus>Renombrar</button>
+          <button type="button" data-action="folder">Mover a carpeta…</button>
+          <button type="button" data-action="subfolder">Nueva subcarpeta</button>
+          <button type="button" data-action="delete" class="danger">Eliminar carpeta</button>
+        </div>
+      </li>
+    </template>
+
+    <template id="page-row">
+      <div class="page-item" role="listitem" draggable="true">
+        <button class="page-open" type="button">
+          <img class="page-thumb" alt="" draggable="false" />
+          <span class="page-number"></span>
+          <span class="page-name"></span>
+        </button>
+        <button class="icon page-more" type="button" title="Acciones de página">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+        </button>
+        <div class="doc-menu page-menu" popover role="group">
+          <button type="button" data-action="rename" autofocus>Renombrar</button>
+          <button type="button" data-action="duplicate">Duplicar</button>
+          <button type="button" data-action="before">Insertar antes</button>
+          <button type="button" data-action="after">Insertar después</button>
+          <button type="button" data-action="up">Subir una posición</button>
+          <button type="button" data-action="down">Bajar una posición</button>
+          <button type="button" data-action="move">Mover a cuaderno…</button>
+          <button type="button" data-action="copy">Copiar a cuaderno…</button>
+          <button type="button" data-action="delete" class="danger">Eliminar página</button>
+        </div>
+      </div>
+    </template>
+
     <dialog id="rename-dialog" class="dialog" aria-labelledby="rename-title">
       <form method="dialog" class="dialog-frame">
-        <header class="dialog-header"><h2 id="rename-title">Renombrar pizarra</h2></header>
+        <header class="dialog-header"><h2 id="rename-title">Renombrar</h2></header>
         <div class="dialog-body">
           <label for="rename-name">Nuevo nombre</label>
           <input id="rename-name" type="text" required autofocus />
+          <input id="rename-kind" type="hidden" />
+          <input id="rename-target" type="hidden" />
         </div>
         <footer class="dialog-footer">
           <button type="submit" value="cancel" formnovalidate>Cancelar</button>
           <button type="submit" value="rename" class="primary">Renombrar</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="transfer-dialog" class="dialog" aria-labelledby="transfer-title">
+      <form method="dialog" class="dialog-frame">
+        <header class="dialog-header"><h2 id="transfer-title">Elegir cuaderno</h2></header>
+        <div class="dialog-body">
+          <label for="transfer-target">Elemento</label>
+          <select id="transfer-target"></select>
+        </div>
+        <footer class="dialog-footer">
+          <button type="submit" value="cancel" formnovalidate>Cancelar</button>
+          <button type="submit" value="go" class="primary">Continuar</button>
         </footer>
       </form>
     </dialog>
@@ -189,6 +310,7 @@
           <div class="row">
             <label><input type="radio" name="scope" value="full" checked /> Página completa</label>
             <label><input type="radio" name="scope" value="selection" /> Selección</label>
+            <label id="notebook-scope"><input type="radio" name="scope" value="notebook" /> Cuaderno completo</label>
             <label>Procedimientos
               <select id="ocr-math-grouping" title="Se aplica al iniciar el reconocimiento">
                 <option value="auto">Automático</option>
@@ -201,6 +323,9 @@
           <p id="ocr-progress" class="muted">Listo. El texto se puede editar antes de exportar.</p>
           <div id="ocr-warnings" class="warnings" hidden></div>
           <div class="ocr-split">
+            <label id="ocr-page-preview-box" hidden>Vista previa
+              <select id="ocr-page-preview"></select>
+            </label>
             <textarea id="ocr-preview" class="preview" spellcheck="false" placeholder="El Markdown reconocido aparecerá aquí…"></textarea>
             <div id="ocr-rendered" class="preview-rendered" aria-live="polite"></div>
           </div>
@@ -211,6 +336,7 @@
         </div>
         <footer class="dialog-footer">
           <span id="ocr-meta" class="muted"></span>
+          <label id="ocr-export-pages-box" class="muted" hidden><input id="ocr-export-pages" type="checkbox" /> Exportar por separado</label>
           <button id="ocr-copy" type="button" disabled>Copiar Markdown</button>
           <button id="ocr-export" type="button" disabled>Exportar Markdown</button>
         </footer>

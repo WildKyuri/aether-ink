@@ -34,6 +34,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html, body {
   margin: 0;
@@ -537,3 +538,127 @@ button.ghost { background: transparent; }
 }
 .input-debug-title { color: var(--muted); }
 .input-debug-body { margin: 2px 0 0; }
+
+/* Library tree and page panel (Phase 2.1) */
+.library-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 10px;
+  padding: 0 8px;
+  min-height: 30px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.library-search svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.library-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 5px 0;
+  outline: none;
+}
+.doc-meta { margin-inline-start: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.notebook-item .doc-open svg { color: var(--accent); }
+.folder-item .doc-open { color: var(--text); font-weight: 600; }
+.folder-item .doc-open svg { color: var(--muted); }
+.doc-item.drop-target { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.page-title {
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 38ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-nav { display: flex; align-items: center; gap: 1px; }
+.page-nav[hidden] { display: none; }
+.sidebar-collapsed .library-search { display: none; }
+.page-indicator { min-width: 52px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.app.has-pages:not(.page-panel-collapsed) {
+  grid-template-columns: min(228px, 34vw) minmax(0, 1fr) min(190px, 22vw);
+}
+.app.has-pages.sidebar-collapsed:not(.page-panel-collapsed) {
+  grid-template-columns: 50px minmax(0, 1fr) min(190px, 22vw);
+}
+
+.page-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.page-panel[hidden] { display: none; }
+.page-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.page-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: grid; gap: 6px; align-content: start; }
+.page-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22px;
+  align-items: start;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+}
+.page-item:hover { background: var(--panel-2); }
+.page-item.selected { background: var(--active); border-color: var(--active-line); box-shadow: inset 2px 0 var(--accent); }
+.page-item.dragging { opacity: 0.45; }
+.page-item.drop-target { border-color: var(--accent); }
+.page-open {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  gap: 1px 7px;
+  align-items: center;
+  padding: 2px;
+  background: none;
+  border: 0;
+  text-align: left;
+}
+.page-thumb {
+  grid-row: span 2;
+  width: 34px;
+  height: 46px;
+  object-fit: contain;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.page-number { color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.page-item.selected .page-number { color: var(--accent); }
+.page-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.page-more { width: 22px; min-height: 22px; }
+.page-more svg { width: 14px; height: 14px; }
+.page-panel-footer { display: grid; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
+.page-panel-footer button { width: 100%; justify-content: center; }
+
+@media (max-width: 760px) {
+  .app.has-pages:not(.page-panel-collapsed) { grid-template-columns: min(228px, 34vw) minmax(0, 1fr) 150px; }
+}

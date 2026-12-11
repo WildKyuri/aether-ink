@@ -101,9 +101,9 @@ export class DrawingEngine {
     this.setCanvasSize(this.drawingWidth, this.drawingHeight);
   }
 
-  loadStrokes(strokes: Stroke[]): void {
-    this.strokeManager.reset();
-    this.strokeManager.setStrokes(structuredClone(strokes));
+  loadStrokes(strokes: Stroke[], history?: StrokeManager): void {
+    this.strokeManager = history ?? new StrokeManager();
+    if (!history) this.strokeManager.setStrokes(structuredClone(strokes));
     this.paths.clear();
     this.outlineBounds = new WeakMap();
     this.pathPoints = 0;
@@ -681,12 +681,21 @@ export class DrawingEngine {
     ctx.strokeStyle = '#8ab4d6';
     ctx.lineWidth = 1 / this.view.scale;
     ctx.setLineDash([]);
+    const dotted = guide.ruling === 'dotted';
     for (const line of pageGuideLines(guide)) {
+      if (line.kind === 'ruling') {
+        ctx.globalAlpha = 0.3;
+        ctx.setLineDash(dotted ? [1 / this.view.scale, 4 / this.view.scale] : []);
+      } else {
+        ctx.globalAlpha = 0.62;
+        ctx.setLineDash([]);
+      }
       ctx.beginPath();
       ctx.moveTo(line.x1, line.y1);
       ctx.lineTo(line.x2, line.y2);
       ctx.stroke();
     }
+    ctx.setLineDash([]);
     if (guide.mode === 'a4-cornell' || guide.mode === 'letter-cornell') {
       const margin = Math.min(bounds.width, bounds.height) * guide.cornell.margin;
       const innerHeight = bounds.height - margin * 2;

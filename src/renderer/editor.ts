@@ -1,6 +1,8 @@
 import type { BlackboardFile, Stroke, ToolState } from '../core/entities';
 import type { PageGuide } from '../core/page-guide';
 import { DrawingEngine } from '../core/drawing-engine';
+import type { StrokeManager } from '../core/stroke-manager';
+import type { ViewTransform } from '../core/geometry';
 import { ToolManager } from '../core/tool-manager';
 import { SelectionController } from '../core/selection-controller';
 import { SpacePan } from '../core/space-pan';
@@ -52,6 +54,7 @@ export class Editor {
   private userInteracted = false;
   private lastSize: { width: number; height: number } | null = null;
   private destroyed = false;
+  private background: BlackboardFile['background'] = { color: 'transparent' };
 
   constructor(host: HTMLElement, options: EditorOptions, tools = new ToolManager()) {
     this.options = options;
@@ -117,13 +120,18 @@ export class Editor {
   }
 
   /** Load a document's strokes and fit it into the pane (the reference on-screen state). */
-  open(file: BlackboardFile): void {
+  open(file: BlackboardFile, history?: StrokeManager, view?: ViewTransform): void {
     this.endGestures(true);
-    this.engine.loadStrokes(file.strokes);
+    this.background = file.background;
+    this.engine.loadStrokes(file.strokes, history);
     this.engine.setPageGuide(file.pageGuide);
     this.userInteracted = false;
     this.lastSize = null;
     this.layout(true);
+    if (view) {
+      this.userInteracted = true;
+      this.engine.setView(view);
+    }
     this.engine.render();
   }
 
@@ -132,6 +140,7 @@ export class Editor {
     this.selection.interrupt();
     this.finishStroke(true);
     this.engine.loadStrokes(file.strokes);
+    this.background = file.background;
     this.engine.setPageGuide(file.pageGuide);
     this.selection.refreshAfterHistory();
   }
@@ -147,13 +156,14 @@ export class Editor {
       width: viewBounds.width > 0 ? viewBounds.width : 800,
       height: viewBounds.height > 0 ? viewBounds.height : 600,
       strokes: strokes.slice(),
-      background: { color: 'transparent' },
+      background: this.background,
       contentBounds: hasContent ? contentBounds : undefined,
       pageGuide: this.engine.getPageGuide(),
     };
   }
 
   setPageGuide(guide: PageGuide): void {
+    if (this.options.canEdit?.() === false) return;
     this.engine.setPageGuide(guide);
     this.userInteracted = true;
     this.commit();
@@ -185,6 +195,7 @@ export class Editor {
   }
 
   undo(): void {
+    if (this.options.canEdit?.() === false) return;
     this.selection.interrupt();
     this.finishStroke(true);
     if (!this.engine.strokeManager.canUndo()) return;
@@ -193,6 +204,7 @@ export class Editor {
   }
 
   redo(): void {
+    if (this.options.canEdit?.() === false) return;
     this.selection.interrupt();
     this.finishStroke(true);
     if (!this.engine.strokeManager.canRedo()) return;
@@ -201,6 +213,7 @@ export class Editor {
   }
 
   clearAll(): void {
+    if (this.options.canEdit?.() === false) return;
     this.endGestures(true);
     this.engine.strokeManager.clearAll();
     this.afterHistory();
@@ -507,7 +520,7 @@ export class Editor {
     if (this.doc.hidden) this.interruptInput();
   };
 
-  private readonly interruptInput = (): void => {
+  readonly interruptInput = (): void => {
     this.endGestures(false);
   };
 
