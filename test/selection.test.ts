@@ -29,7 +29,7 @@ describe('vector selection in the editor', () => {
     const context = {
       save() {}, restore() {}, setTransform() {}, translate() {}, clearRect() {}, fill() {},
       beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, setLineDash() {},
-      stroke() {}, fillRect() {}, strokeRect() {},
+      stroke() {}, fillRect() {}, strokeRect() {}, fillText() {},
     };
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockReturnValue(context as unknown as CanvasRenderingContext2D);
@@ -147,6 +147,25 @@ describe('vector selection in the editor', () => {
     editor.redo();
     editor.engine.render();
     expect(newPath).toHaveBeenCalledTimes(1);
+  });
+
+  it('drags the unrelated stroke under the pen instead of moving the surrounding selection', () => {
+    const left = stroke('left', [[30, 30, 0.5]]);
+    const right = stroke('right', [[150, 150, 0.5]]);
+    const middle = stroke('middle', [[80, 80, 0.5]]);
+    const otherPage = { ...createDefaultFile(), strokes: [stroke('other', [[80, 80, 0.5]])] };
+    open([left, right, middle]);
+    click(30, 30);
+    click(150, 150, true);
+    expect(selection()).toEqual(['left', 'right']);
+    pointer('pointerdown', 80, 80);
+    pointer('pointermove', 95, 90);
+    pointer('pointerup', 95, 90);
+    expect(editor.buildFile().strokes).toEqual([left, right, stroke('middle', [[95, 90, 0.5]])]);
+    expect(selection()).toEqual(['middle']);
+    editor.open(otherPage);
+    expect(editor.buildFile().strokes).toEqual(otherPage.strokes);
+    expect(selection()).toEqual([]);
   });
 
   it('copies between documents, keeps profiles and groups, and leaves shortcuts alone in text and dialogs', () => {

@@ -122,11 +122,18 @@ export class SelectionController {
         preview: null,
       };
     } else if (bounds && handles && pointInBounds(point.x, point.y, handles)) {
+      const strokes = this.engine.strokeManager.strokes;
+      const hit = strokeAtPoint(strokes, point, 4 / scale);
+      // The space between selected strokes can contain unrelated ink.
+      if (hit && !this.selected.has(hit.id)) {
+        this.selected = expandGroupedStrokeIds(strokes, new Set([hit.id]));
+        this.options.selectionChanged?.();
+      }
       this.gesture = {
         kind: 'move',
         pointerId: event.pointerId,
         start: point,
-        bounds,
+        bounds: this.bounds() ?? bounds,
         preview: null,
       };
     } else {
