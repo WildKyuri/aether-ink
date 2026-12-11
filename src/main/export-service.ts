@@ -1,6 +1,11 @@
 import { link, mkdir, mkdtemp, open, realpath, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import type { MarkdownExportRequest, MarkdownExportResult } from '../shared/api';
+import type {
+  BundleExportRequest,
+  BundleExportResult,
+  MarkdownExportRequest,
+  MarkdownExportResult,
+} from '../shared/api';
 import { svgColor } from '../core/export-service';
 import { sanitizeName } from './names';
 
@@ -25,6 +30,25 @@ function alreadyExists(error: unknown): boolean {
 }
 
 /**
+ * Writes a combined notebook note plus one note per page. Each note is created with the same
+ * no-overwrite guarantees, in page order; a failure leaves the already-written notes intact and
+ * reports it to the caller instead of pretending the bundle is complete.
+ */
+export async function exportBundle(
+  request: BundleExportRequest,
+  defaultFolder: string,
+): Promise<BundleExportResult> {
+  const folder = request.folder?.trim() || defaultFolder;
+  const note = request.note ? await exportMarkdown({ ...request.note, folder }, defaultFolder) : null;
+  const pages: MarkdownExportResult[] = [];
+  for (const page of request.pages) {
+    const result = await exportMarkdown({ ...page, folder }, defaultFolder);
+    if (result) pages.push(result);
+  }
+  return { note, pages };
+}
+
+/**
  * Writes the note and its assets as one logical unit: assets first, note last. A failure
  * before the note exists leaves no Markdown pointing at missing files, and an existing note
  * is never overwritten (a numbered name is used instead).
@@ -40,8 +64,9 @@ export async function exportMarkdown(
   const names = new Set<string>();
   let total = 0;
   for (const asset of request.assets) {
-    const name = asset.fileName;
-    if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}\.svg$/.test(name) || names.has(name.toLowerCase())) {
+    const name = asset?.fileName;
+    if (asset?.mimeType !== 'image/svg+xml' || typeof name !== 'string' ||
+        !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}\.svg$/.test(name) || names.has(name.toLowerCase())) {
       throw new Error('Nombre de recurso inválido o repetido.');
     }
     names.add(name.toLowerCase());

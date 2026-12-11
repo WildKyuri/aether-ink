@@ -4,15 +4,27 @@ import { randomUUID } from 'node:crypto';
 import { unwatchFile, watchFile } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AppInfo, DocumentSummary, OpenDocument, SaveResult } from '../shared/api';
+import type {
+  AppInfo,
+  DocumentSummary,
+  LibraryTree,
+  MarkdownExportRequest,
+  NotebookSummary,
+  OpenDocument,
+  OpenPage,
+  SaveResult,
+} from '../shared/api';
 import { deserialize } from '../core/file-format';
+import { createDefaultFile } from '../core/entities';
+import { pageSize, validatePageGuide } from '../core/page-guide';
 import { DocumentStore } from './document-store';
 import type { SharedDocumentHandle } from './document-store';
-import { exportMarkdown } from './export-service';
+import { exportBundle, exportMarkdown } from './export-service';
 import { FsDrawingRepository } from './fs-repository';
 import { FsRecoveryStore } from './fs-recovery-store';
 import { Library, type LibraryEntry } from './library';
 import { sanitizeName } from './names';
+import { NotebookService } from './notebook-service';
 import { OcrService } from './ocr-service';
 import { SettingsService } from './settings-service';
 
@@ -37,14 +49,22 @@ let win: BrowserWindow | null = null;
 let library: Library;
 let settings: SettingsService;
 let store: DocumentStore;
+let notebooks: NotebookService;
 let ocr: OcrService;
+let ocrProfile: { id: string; service: OcrService } | null = null;
 let ocrRequest: { id: string; controller: AbortController } | null = null;
 let exportsDir = '';
 let selectedExportFolder: string | null = null;
 let flushed = false;
+let editorReady = false;
+let closePending = false;
+let closeConfirmed = false;
 
 interface Session {
+  kind: 'board' | 'page';
   id: string;
+  /** Notebook that owns the open page. Present only for page sessions. */
+  notebookId?: string;
   token: string;
   path: string;
   handle: SharedDocumentHandle;
@@ -54,6 +74,26 @@ let session: Session | null = null;
 
 function summary(entry: LibraryEntry): DocumentSummary {
   return { id: entry.id, name: entry.name, createdAt: entry.createdAt, updatedAt: entry.updatedAt };
+}
+
+async function libraryTree(): Promise<LibraryTree> {
+  const notebooksOut: NotebookSummary[] = [];
+  for (const entry of library.notebooks()) {
+    notebooksOut.push({
+      kind: 'notebook',
+      id: entry.id,
+      name: entry.name,
+      folderId: entry.folderId,
+      pageCount: await notebooks.pageCount(entry.id),
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+    });
+  }
+  return {
+    folders: library.folders(),
+    boards: library.list().map((entry) => ({ ...summary(entry), kind: 'board' as const, folderId: entry.folderId })),
+    notebooks: notebooksOut,
+  };
 }
 
 function send(channel: string, payload: unknown): void {
@@ -72,9 +112,9 @@ function saveStatus(status: string, id: string, error?: unknown): void {
 async function closeSession(): Promise<void> {
   const current = session;
   if (!current) return;
+  await store.flushPath(current.path, true);
   session = null;
   unwatchFile(current.path);
-  await store.flushPath(current.path).catch(() => {});
   current.handle.release();
 }
 
@@ -84,19 +124,47 @@ async function openDocument(id: string): Promise<OpenDocument> {
   await closeSession();
   const path = library.pathOf(id);
   const handle = await store.acquire(path, repo());
-  session = { id, token: randomUUID(), path, handle };
+  session = { kind: 'board', id, token: randomUUID(), path, handle };
   settings.update({ lastDocumentId: id }).catch(() => {});
 
-  handle.subscribe(() => {
-    const current = session;
-    if (!current || current.path !== path) return;
-    send('documents:external-change', { id, file: current.handle.getFile() });
-  });
+  subscribeSession(path, id);
+  const info = sessionInfo(handle);
+  return {
+    id,
+    token: session.token,
+    name: entry.name,
+    file: handle.getFile(),
+    ...info,
+  };
+}
 
-  watchFile(path, { interval: 1000 }, () => {
-    void reconcilePath(id, path);
-  });
+async function openPage(notebookId: string, pageId: string): Promise<OpenPage> {
+  const notebook = library.notebook(notebookId);
+  if (!notebook) throw new Error('El cuaderno ya no existe en la biblioteca.');
+  const opened = await notebooks.open(notebookId);
+  const page = opened.pages.find((candidate) => candidate.id === pageId);
+  if (!page) throw new Error('La página ya no existe en el cuaderno.');
+  await closeSession();
+  const path = notebooks.pagePath(notebookId, pageId);
+  const handle = await store.acquire(path, repo());
+  session = { kind: 'page', id: pageId, notebookId, token: randomUUID(), path, handle };
 
+  subscribeSession(path, pageId);
+  const info = sessionInfo(handle);
+  return {
+    kind: 'page',
+    id: pageId,
+    notebookId,
+    notebookName: opened.name,
+    pages: opened.pages,
+    token: session.token,
+    name: page.name,
+    file: handle.getFile(),
+    ...info,
+  };
+}
+
+function sessionInfo(handle: SharedDocumentHandle): Pick<OpenDocument, 'readonly' | 'recovery' | 'warnings'> {
   const recovery = handle.getRecovery();
   const readonly = handle.isReadonly();
   const warnings: string[] = [];
@@ -105,15 +173,20 @@ async function openDocument(id: string): Promise<OpenDocument> {
   } else if (readonly) {
     warnings.push('El archivo no se pudo leer; no se sobrescribirá hasta repararlo.');
   }
-  return {
-    id,
-    token: session.token,
-    name: entry.name,
-    file: handle.getFile(),
-    readonly,
-    recovery,
-    warnings,
-  };
+  return { readonly, recovery, warnings };
+}
+
+/** Watch external edits for whichever document the single window currently has open. */
+function subscribeSession(path: string, id: string): void {
+  if (!session) return;
+  session.handle.subscribe(() => {
+    const current = session;
+    if (!current || current.path !== path) return;
+    send('documents:external-change', { id, file: current.handle.getFile() });
+  });
+  watchFile(path, { interval: 1000 }, () => {
+    void reconcilePath(id, path);
+  });
 }
 
 function repo(): FsDrawingRepository {
@@ -157,6 +230,16 @@ async function createWindow(): Promise<BrowserWindow> {
     },
   });
   win = window;
+  editorReady = closePending = closeConfirmed = false;
+  window.webContents.on('render-process-gone', () => { editorReady = false; });
+  window.on('close', (event) => {
+    if (!editorReady || closeConfirmed || flushed) return;
+    event.preventDefault();
+    if (!closePending) {
+      closePending = true;
+      send('documents:close-request', null);
+    }
+  });
   if (SMOKE || INPUT_DEBUG) {
     window.webContents.on('console-message', (_e, level, message) => console.log('RENDERER', level, message));
   }
@@ -182,6 +265,16 @@ async function createWindow(): Promise<BrowserWindow> {
 }
 
 function registerIpc(): void {
+  // Serialize navigation and structural writes across both notebooks and the library index.
+  let operations = Promise.resolve();
+  const organize = (channel: string, run: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void => {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      guard(event);
+      const result = operations.then(() => run(event, ...args));
+      operations = result.then(() => {}, () => {});
+      return result;
+    });
+  };
   ipcMain.handle('app:info', (event): AppInfo => {
     guard(event);
     return { version: app.getVersion(), platform: process.platform, libraryPath: library.drawingsDir };
@@ -192,13 +285,13 @@ function registerIpc(): void {
     return library.list().map(summary);
   });
 
-  ipcMain.handle('documents:create', async (event, name: unknown) => {
+  organize('documents:create', async (event, name: unknown) => {
     guard(event);
     const entry = await library.create(sanitizeName(typeof name === 'string' ? name : 'Pizarra'));
     return summary(entry);
   });
 
-  ipcMain.handle('documents:open', async (event, id: unknown) => {
+  organize('documents:open', async (event, id: unknown) => {
     guard(event);
     if (typeof id !== 'string') throw new Error('Documento inválido.');
     return openDocument(id);
@@ -210,6 +303,7 @@ function registerIpc(): void {
       throw new Error('La sesión del documento cambió; el guardado fue rechazado.');
     }
     if (typeof json !== 'string') throw new Error('Contenido inválido.');
+    if (session.handle.isReadonly()) throw new Error('El archivo es de solo lectura.');
     if (json.length > 64_000_000) throw new Error('El documento excede el tamaño permitido.');
     const parsed = deserialize(json);
     if (parsed.readonly || parsed.empty) throw new Error('El documento no se puede guardar: estructura inválida.');
@@ -221,7 +315,7 @@ function registerIpc(): void {
   ipcMain.handle('documents:flush', async (event, id: unknown) => {
     guard(event);
     const active = session;
-    if (active && active.id === id) await store.flushPath(active.path);
+    if (active && active.id === id) await store.flushPath(active.path, true);
   });
 
   ipcMain.handle('documents:import', async (event) => {
@@ -236,11 +330,11 @@ function registerIpc(): void {
     return summary(entry);
   });
 
-  ipcMain.handle('documents:rename', async (event, id: unknown, name: unknown) => {
+  organize('documents:rename', async (event, id: unknown, name: unknown) => {
     guard(event);
     if (typeof id !== 'string' || typeof name !== 'string') throw new Error('Renombrado inválido.');
     const oldPath = library.pathOf(id);
-    if (session?.id === id) await closeSession();
+    if (session?.kind === 'board' && session.id === id) await closeSession();
     const entry = await library.rename(id, sanitizeName(name));
     // Move the entry and its recovery slots with the file, so reopening the new path still
     // finds the snapshots written under the old name.
@@ -248,10 +342,10 @@ function registerIpc(): void {
     return summary(entry);
   });
 
-  ipcMain.handle('documents:moveToTrash', async (event, id: unknown) => {
+  organize('documents:moveToTrash', async (event, id: unknown) => {
     guard(event);
     if (typeof id !== 'string') throw new Error('Documento inválido.');
-    if (session?.id === id) await closeSession();
+    if (session?.kind === 'board' && session.id === id) await closeSession();
     const path = library.pathOf(id);
     await library.moveToTrash(id);
     await recovery().remove(path);
@@ -266,6 +360,208 @@ function registerIpc(): void {
     guard(event);
     if (!session || session.id !== id || session.token !== token) throw new Error('Sesión inválida.');
     session.handle.confirmRecovery();
+  });
+  ipcMain.handle('documents:readyToEdit', (event) => {
+    guard(event);
+    editorReady = true;
+  });
+  ipcMain.handle('documents:closeWindow', (event, saved: unknown) => {
+    guard(event);
+    if (!closePending) return;
+    closePending = false;
+    if (saved !== true) return;
+    closeConfirmed = true;
+    win?.close();
+  });
+
+  ipcMain.handle('library:tree', async (event) => {
+    guard(event);
+    return libraryTree();
+  });
+
+  organize('library:createFolder', async (event, name: unknown, parentId: unknown) => {
+    guard(event);
+    if (typeof name !== 'string') throw new Error('Nombre de carpeta inválido.');
+    const entry = await library.createFolder(name, parentId === null ? null : String(parentId));
+    return { ...entry };
+  });
+
+  organize('library:renameFolder', async (event, id: unknown, name: unknown) => {
+    guard(event);
+    if (typeof id !== 'string' || typeof name !== 'string') throw new Error('Renombrado inválido.');
+    return { ...(await library.renameFolder(id, name)) };
+  });
+
+  organize('library:moveFolder', async (event, id: unknown, parentId: unknown) => {
+    guard(event);
+    if (typeof id !== 'string') throw new Error('Carpeta inválida.');
+    await library.moveFolder(id, parentId === null ? null : String(parentId));
+  });
+
+  organize('library:deleteFolder', async (event, id: unknown) => {
+    guard(event);
+    if (typeof id !== 'string') throw new Error('Carpeta inválida.');
+    await library.deleteFolder(id);
+  });
+
+  organize('library:move', async (event, id: unknown, kind: unknown, folderId: unknown) => {
+    guard(event);
+    if (typeof id !== 'string' || (kind !== 'board' && kind !== 'notebook')) throw new Error('Elemento inválido.');
+    await library.move(id, kind, folderId === null ? null : String(folderId));
+  });
+
+  organize('library:createNotebook', async (event, name: unknown, folderId: unknown) => {
+    guard(event);
+    if (typeof name !== 'string') throw new Error('Nombre de cuaderno inválido.');
+    const entry = await library.createNotebook(name, folderId === null ? null : String(folderId));
+    return {
+      kind: 'notebook' as const, id: entry.id, name: entry.name, folderId: entry.folderId,
+      pageCount: 0, createdAt: entry.createdAt, updatedAt: entry.updatedAt,
+    };
+  });
+
+  organize('library:renameNotebook', async (event, id: unknown, name: unknown) => {
+    guard(event);
+    if (typeof id !== 'string' || typeof name !== 'string') throw new Error('Renombrado inválido.');
+    const entry = await library.renameNotebook(id, name);
+    return {
+      kind: 'notebook' as const, id: entry.id, name: entry.name, folderId: entry.folderId,
+      pageCount: await notebooks.pageCount(entry.id), createdAt: entry.createdAt, updatedAt: entry.updatedAt,
+    };
+  });
+
+  organize('library:moveNotebookToTrash', async (event, id: unknown) => {
+    guard(event);
+    if (typeof id !== 'string') throw new Error('Cuaderno inválido.');
+    if (session?.kind === 'page' && session.notebookId === id) await closeSession();
+    await library.moveNotebookToTrash(id);
+  });
+
+  ipcMain.handle('notebooks:open', async (event, id: unknown) => {
+    guard(event);
+    if (typeof id !== 'string') throw new Error('Cuaderno inválido.');
+    return notebooks.open(id);
+  });
+
+  organize('notebooks:openPage', async (event, notebookId: unknown, pageId: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof pageId !== 'string') throw new Error('Página inválida.');
+    return openPage(notebookId, pageId);
+  });
+
+  ipcMain.handle('notebooks:pageFile', async (event, notebookId: unknown, pageId: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof pageId !== 'string') throw new Error('Página inválida.');
+    const loaded = await notebooks.pageFile(notebookId, pageId);
+    if (loaded.readonly || loaded.empty) throw new Error('No se pudo leer la página.');
+    return loaded.file;
+  });
+
+  organize('notebooks:snapshot', async (_event, notebookId) => {
+    if (typeof notebookId !== 'string') throw new Error('Cuaderno inválido.');
+    const profile = settings.get();
+    if (session?.notebookId === notebookId) await store.flushPath(session.path, true);
+    const capture = await notebooks.snapshot(notebookId);
+    ocrProfile = { id: randomUUID(), service: new OcrService(() => profile) };
+    return { ...capture, ocrProfile: ocrProfile.id };
+  });
+
+  ipcMain.handle('notebooks:deletedPages', (event, notebookId: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string') throw new Error('Cuaderno inválido.');
+    return notebooks.deletedPages(notebookId);
+  });
+
+  organize('notebooks:addPage', async (event, notebookId: unknown, afterPageId: unknown, name: unknown, guide: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string') throw new Error('Cuaderno inválido.');
+    const file = createDefaultFile();
+    const pageGuide = validatePageGuide(guide);
+    if (pageGuide) {
+      file.pageGuide = pageGuide;
+      const size = pageSize(pageGuide.mode);
+      if (size) {
+        file.width = size.width;
+        file.height = size.height;
+      }
+    }
+    return notebooks.addPage(notebookId, {
+      afterPageId: typeof afterPageId === 'string' || afterPageId === null ? afterPageId : undefined,
+      name: typeof name === 'string' ? name : undefined,
+      file,
+    });
+  });
+
+  organize('notebooks:duplicatePage', async (event, notebookId: unknown, pageId: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof pageId !== 'string') throw new Error('Página inválida.');
+    await store.flushPath(notebooks.pagePath(notebookId, pageId), true);
+    return notebooks.duplicatePage(notebookId, pageId);
+  });
+
+  organize('notebooks:renamePage', async (event, notebookId: unknown, pageId: unknown, name: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof pageId !== 'string' || typeof name !== 'string') {
+      throw new Error('Página inválida.');
+    }
+    return notebooks.renamePage(notebookId, pageId, name);
+  });
+
+  organize('notebooks:reorderPages', async (event, notebookId: unknown, orderedIds: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || !Array.isArray(orderedIds) ||
+        !orderedIds.every((id): id is string => typeof id === 'string')) {
+      throw new Error('Orden de páginas inválido.');
+    }
+    await notebooks.reorderPages(notebookId, orderedIds);
+  });
+
+  organize('notebooks:deletePage', async (event, notebookId: unknown, pageId: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof pageId !== 'string') throw new Error('Página inválida.');
+    if (session?.notebookId === notebookId && session?.id === pageId) await closeSession();
+    await notebooks.deletePage(notebookId, pageId);
+  });
+
+  organize('notebooks:restorePage', async (event, notebookId: unknown, pageId: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof pageId !== 'string') throw new Error('Página inválida.');
+    return notebooks.restorePage(notebookId, pageId);
+  });
+
+  organize('notebooks:movePage', async (event, from: unknown, pageId: unknown, to: unknown, after: unknown) => {
+    guard(event);
+    if (typeof from !== 'string' || typeof pageId !== 'string' || typeof to !== 'string') {
+      throw new Error('Página inválida.');
+    }
+    if (session?.notebookId === from && session?.id === pageId) await closeSession();
+    const oldPath = notebooks.pagePath(from, pageId);
+    const page = await notebooks.movePage(from, pageId, to, typeof after === 'string' ? after : null);
+    await recoveryStore.rename(oldPath, notebooks.pagePath(to, pageId)).catch(() => {});
+    return page;
+  });
+
+  organize('notebooks:copyPage', async (event, from: unknown, pageId: unknown, to: unknown, after: unknown) => {
+    guard(event);
+    if (typeof from !== 'string' || typeof pageId !== 'string' || typeof to !== 'string') {
+      throw new Error('Página inválida.');
+    }
+    await store.flushPath(notebooks.pagePath(from, pageId), true);
+    return notebooks.copyPage(from, pageId, to, typeof after === 'string' ? after : null);
+  });
+
+  organize('notebooks:importBoard', async (event, notebookId: unknown, boardId: unknown, after: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof boardId !== 'string') throw new Error('Pizarra inválida.');
+    await store.flushPath(library.pathOf(boardId), true);
+    return notebooks.importBoard(notebookId, boardId, typeof after === 'string' ? after : null);
+  });
+
+  organize('notebooks:convertBoard', async (event, notebookId: unknown, boardId: unknown, after: unknown) => {
+    guard(event);
+    if (typeof notebookId !== 'string' || typeof boardId !== 'string') throw new Error('Pizarra inválida.');
+    if (session?.kind === 'board' && session.id === boardId) await closeSession();
+    return notebooks.convertBoard(notebookId, boardId, typeof after === 'string' ? after : null);
   });
 
   ipcMain.handle('settings:get', (event) => {
@@ -286,19 +582,21 @@ function registerIpc(): void {
 
   ipcMain.handle('ocr:run', async (event, request: unknown) => {
     guard(event);
-    const value = (request ?? {}) as { pngBase64?: unknown; sourcePath?: unknown; requestId?: unknown };
+    const value = (request ?? {}) as { pngBase64?: unknown; sourcePath?: unknown; requestId?: unknown; profile?: unknown };
     if (typeof value.pngBase64 !== 'string' || typeof value.sourcePath !== 'string') {
       throw new Error('Solicitud de OCR inválida.');
     }
     const id = value.requestId ?? randomUUID();
     if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error('ID de OCR inválido.');
-    if (ocrRequest && !ocrRequest.controller.signal.aborted) {
+    if (ocrRequest) {
       throw new Error('Ya hay un reconocimiento en curso.');
     }
+    const service = value.profile === undefined ? ocr : ocrProfile?.id === value.profile ? ocrProfile?.service : null;
+    if (!service) throw new Error('La configuración capturada para el OCR ya no está disponible.');
     const controller = new AbortController();
     ocrRequest = { id, controller };
     try {
-      return await ocr.run({ pngBase64: value.pngBase64, sourcePath: value.sourcePath }, controller.signal);
+      return await service.run({ pngBase64: value.pngBase64, sourcePath: value.sourcePath }, controller.signal);
     } finally {
       if (ocrRequest?.controller === controller) ocrRequest = null;
     }
@@ -307,6 +605,11 @@ function registerIpc(): void {
   ipcMain.handle('ocr:cancel', (event, id: unknown) => {
     guard(event);
     if (ocrRequest?.id === id) ocrRequest?.controller.abort();
+  });
+
+  ipcMain.handle('ocr:releaseProfile', (event, id: unknown) => {
+    guard(event);
+    if (ocrProfile?.id === id) ocrProfile = null;
   });
 
   ipcMain.handle('export:pickFolder', async (event) => {
@@ -352,6 +655,27 @@ function registerIpc(): void {
       folder: selectedExportFolder,
     }, exportsDir);
   });
+
+  ipcMain.handle('export:bundle', async (event, request: unknown) => {
+    guard(event);
+    if (!selectedExportFolder) throw new Error('Elige la carpeta de exportación.');
+    const value = (request ?? {}) as { folder?: unknown; note?: unknown; pages?: unknown };
+    const check = (candidate: unknown): candidate is MarkdownExportRequest => {
+      if (!candidate || typeof candidate !== 'object') return false;
+      const item = candidate as { documentName?: unknown; markdown?: unknown; assets?: unknown; assetFolder?: unknown };
+      return typeof item.documentName === 'string' && typeof item.markdown === 'string' &&
+        typeof item.assetFolder === 'string' && Array.isArray(item.assets);
+    };
+    if (value.folder !== selectedExportFolder || (value.note !== null && !check(value.note)) ||
+        !Array.isArray(value.pages) || !value.pages.every(check) || (value.note === null && !value.pages.length)) {
+      throw new Error('Solicitud de exportación inválida.');
+    }
+    return exportBundle({
+      folder: selectedExportFolder,
+      note: value.note,
+      pages: value.pages,
+    }, exportsDir);
+  });
 }
 
 function recovery(): FsRecoveryStore {
@@ -374,8 +698,14 @@ async function bootstrap(): Promise<void> {
   }));
   const root = app.getPath('userData');
   const libraryRoot = join(root, 'library');
-  library = new Library(join(libraryRoot, 'drawings'), join(libraryRoot, 'trash'), join(libraryRoot, 'index.json'));
+  library = new Library(
+    join(libraryRoot, 'drawings'),
+    join(libraryRoot, 'trash'),
+    join(libraryRoot, 'index.json'),
+    join(libraryRoot, 'notebooks'),
+  );
   await library.init();
+  notebooks = new NotebookService(library);
   settings = new SettingsService(join(root, 'settings.json'));
   await settings.load();
   recoveryStore = new FsRecoveryStore(join(root, 'recovery'));
@@ -390,7 +720,8 @@ async function bootstrap(): Promise<void> {
       switch (event.kind) {
         case 'saved':
           saveStatus('saved', session.id);
-          library.touch(session.id);
+          if (session.kind === 'page' && session.notebookId) library.touchNotebook(session.notebookId);
+          else library.touch(session.id);
           break;
         case 'save-failed':
           saveStatus('error', session.id, event.error);
