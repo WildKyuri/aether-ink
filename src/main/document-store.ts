@@ -405,9 +405,9 @@ export class DocumentStore {
   }
 
   /** Flush and wait for one document (used when its last surface closes). */
-  flushPath(path: string): Promise<void> {
+  async flushPath(path: string, requireSaved = false): Promise<void> {
     const entry = this.entries.get(path);
-    if (!entry) return Promise.resolve();
+    if (!entry) return;
     if (entry.saveTimer !== null) {
       clearTimeout(entry.saveTimer);
       entry.saveTimer = null;
@@ -417,7 +417,10 @@ export class DocumentStore {
       entry.dirty = true;
       this.enqueueWrite(entry, true);
     }
-    return this.whenIdle(entry);
+    await this.whenIdle(entry);
+    if (requireSaved && (entry.conflicted || entry.failed || entry.persistedRevision < entry.revision)) {
+      throw new Error('Hay cambios sin guardar en el archivo.');
+    }
   }
 
   private confirmRecovery(entry: Entry): void {
@@ -525,7 +528,7 @@ export class DocumentStore {
             expectedContent: entry.lastVerifiedContent ?? undefined,
             isCurrent: () => !entry.discarded && !entry.conflicted && entry.path === path,
           });
-          if (checkpoint && entry.repo.verify && !(await entry.repo.verify(path, content))) {
+          if (entry.repo.verify && !(await entry.repo.verify(path, content))) {
             throw new WriteVerificationError(path);
           }
           if (checkpoint) entry.lastCheckpointAt = this.now();
@@ -536,7 +539,7 @@ export class DocumentStore {
           entry.retryCount = 0;
           entry.failed = false;
           performanceDiagnostics.count('documents.saves.executed');
-          this.emit({ kind: 'saved', path });
+          if (revision === entry.revision) this.emit({ kind: 'saved', path });
         } catch (error) {
           if (entry.discarded) break;
           entry.dirty = true;
