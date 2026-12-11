@@ -1,5 +1,55 @@
 # Pruebas
 
+## Fase 2.1.1: correcciones de cuadernos
+
+### Causas verificadas
+
+| Problema | Hallazgo |
+| --- | --- |
+| Orden y lápiz | La biblioteca volvía a ordenar por nombre o actividad, y las filas usaban arrastre HTML. El panel de páginas solo insertaba antes del destino o al final. |
+| Clic derecho | En Electron, el `contextmenu` abría el `popover` automático al pulsar; Chromium lo cerraba al recibir la liberación exterior del mismo gesto. Se registraron las transiciones `open` y `closed`. |
+| Trazos separados | Un gesto iniciado sobre tinta ajena dentro del marco de selección movía los trazos ya seleccionados. La regresión reproduce sus coordenadas y verifica también el archivo de otra página. |
+| Exportar y guardar | El selector nativo y la escritura funcionaron con un borrador individual y un perfil temporal. La confirmación vivía en la ventana OCR y cancelar no mostraba estado. Exportar desde la cabecera podía utilizar un borrador de otro documento. Un destino cuyo nombre acaba en un espacio también se resolvía mal por un `trim()`. No se reprodujo un fallo nativo de escritura en el recorrido original con un destino válido. |
+
+### Automatizadas
+
+- `TMPDIR=/tmp/opencode npm --prefix /mnt/LinuxData/Dev/aether-ink run check`: **190 pruebas**, incluidos los casos previos. La expectativa que antes preservaba `Q = \text{calor recibido}` se amplió: el nuevo fixture se normaliza y se comprueba por separado que unidades, matrices y condiciones legítimas no cambian.
+- Arrastre con ratón y lápiz simulado, umbral, inserción no consecutiva, cancelación con `Esc` y al perder foco. Menú con liberación, clic exterior, Escape y restitución de foco.
+- Orden de biblioteca persistido; creaciones con carpeta padre y transferencias con posición e identidad. La selección mueve solo la tinta prevista; las pruebas de espacio, grupos, lazo y rectángulo anteriores permanecen.
+- Cinco subprocesos terminaron con `SIGKILL`: antes de publicar el destino de un traslado, entre los manifiestos, tras retirar la entrada de origen, y antes/después de publicar una eliminación. En los dos últimos se interrumpió también el primer intento de restauración. Se reabrieron las bibliotecas y se comprobaron ids, orden, bytes, copia de recuperación y archivos vecinos.
+- Exportación validada en el servicio y el diálogo: cancelación, fallo parcial, rutas generadas, nombre duplicado con sufijo y SVG vectorial.
+
+### Gráficas aisladas
+
+Electron 43.8.9 en XWayland, `opencode-gui`, perfiles y destinos temporales.
+Las entradas de lápiz y ratón se inyectaron en la ventana de prueba, sin
+eventos de puntero globales.
+
+- Menú persistente al soltar ratón y lápiz, cierre por Escape, creación directa
+  de una subcarpeta, inserción antes/después y entrada en carpeta. Tras cerrar y
+  reabrir Electron se conservaron el orden, la última página de dos cuadernos
+  y el zoom del 156 % de la página Energía.
+- El selector nativo se operó mediante accesibilidad GTK sobre el diálogo del
+  perfil temporal. Se canceló y se confirmó el destino. Se guardó la nota
+  editada dos veces (`Energía.md`, `Energía 2.md`), cuatro notas en orden,
+  una nota conjunta y un SVG vectorial. El OCR controlado hizo solo dos
+  peticiones para las dos páginas con tinta; guardar no volvió a reconocer.
+  Un destino temporal sin permiso de escritura mostró `EACCES`.
+- Desde los menús se copió una pizarra al principio de un cuaderno y se
+  movió esa página después de la primera de otro cuaderno. Se verificó que
+  la copia tenía id nuevo, el movimiento lo conservó y la pizarra seguía.
+- El humo de pizarra con Ollama real y `glm-ocr:q8_0` dio `ok:true` y
+  `ocrOk:true`. Conservó también los controles de la barra, selección y paneo.
+- Capturas: [menú de carpeta](captures/phase-2.1.1/aether-211-menu-carpeta.png),
+  [línea de inserción](captures/phase-2.1.1/aether-211-insercion.png),
+  [selector de cuaderno](captures/phase-2.1.1/aether-211-transferencia.png),
+  [exportación](captures/phase-2.1.1/aether-211-exportacion.png).
+
+**Pendiente:** repetir el arrastre y los menús con la XP-Pen Star 06 física.
+SIGKILL comprueba caída de proceso, no un corte de alimentación. La
+revisión de las notas nuevas en Aether y Obsidian se apoya en la estructura
+Markdown/SVG y regresiones previas; no se abrieron los vaults reales.
+
 ## Fase 2.1: biblioteca y cuadernos
 
 `TMPDIR=/tmp/opencode npm --prefix /mnt/LinuxData/Dev/aether-ink run check`

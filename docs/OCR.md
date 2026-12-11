@@ -55,19 +55,28 @@ entrada mientras se reconoce o se revisa. Contiene:
 - comparación con la imagen procesada: miniaturas de las regiones rasterizadas;
 - copiar Markdown, exportar y cerrar sin modificar el documento.
 
-El resultado queda ligado al documento de origen: si se cambia de pizarra
-mientras se reconoce, exportar usa el nombre original, no el documento
-activo. Nada se añade al documento automáticamente.
-Si se vuelve a abrir el panel para otro OCR, se cancela la petición anterior
-y su resultado no puede reemplazar el nuevo borrador. Al pulsar Exportar
-quedan fijados el texto, el nombre de origen y los SVG antes de elegir
-carpeta.
+El resultado queda ligado al documento de origen. **Exportar** en la vista
+previa ofrece su borrador; el botón de la cabecera ofrece los alcances del
+documento activo. Los ocho últimos borradores se conservan durante la
+sesión, incluidas las correcciones manuales. Cerrar el panel durante una
+conversión solicita cancelar el reconocimiento. Nada se añade al lienzo.
 
 El modelo solo transcribe lo visible: usa `[ilegible]` cuando no puede leer
 y `[gráfico]` donde hay un diagrama. La agrupación de ecuaciones se decide
 en el ensamblador, con el mismo prompt y modelo.
 
 ## Exportación
+
+El diálogo separa Markdown de selección, página y cuaderno del SVG
+vectorial de selección o página. Un cuaderno completo y homogéneo admite
+una nota conjunta; con formatos mixtos o reconocimiento parcial se
+exporta por página en orden. Al abrir el diálogo quedan fijados el texto
+editado, el origen y los SVG. Si aún no hay borrador, se ofrece iniciar OCR.
+
+El selector nativo elige la carpeta; **Guardar** inicia la escritura.
+El diálogo indica la cantidad prevista, el avance, los archivos generados
+y, si ocurre un fallo, las salidas completadas. **Abrir carpeta** solo
+aparece después de una escritura confirmada.
 
 `exportMarkdown` escribe la nota al final, con `link` y `wx`, para no
 sobrescribir nunca un archivo existente. Si el nombre de la nota o la carpeta
@@ -84,8 +93,8 @@ datos de origen, huella y motor se conservan en memoria. El ensamblador
 anterior los serializaba como `aether_*`; además, Ollama podía generar
 sus propias clases. Ollama recibe la instrucción de transcribir solo el
 cuerpo y su respuesta se limpia antes de clasificarla, también cuando
-hay un gráfico. Cornell de página completa es la única salida con
-frontmatter (`cssclasses: [cornell-note]`).
+hay un gráfico. Una página Cornell completa y un cuaderno Cornell
+homogéneo generan únicamente `cssclasses: [cornell-note]`.
 
 En la vista previa el frontmatter inicial se oculta porque es metadato, no
 contenido; el texto del editor lo conserva y la exportación no lo recorta.
@@ -110,9 +119,13 @@ prefijos como `\Delta`. Solo promueve una expresión inline a bloque si ocupa
 el renglón completo y tiene una igualdad fuera de los grupos LaTeX.
 Las expresiones dentro de una oración conservan su formato inline.
 
-La detección de prosa combina varias palabras y señales del español. Si el
-texto es ambiguo, se conserva como fórmula. Tampoco se reescribe el contenido
-de comandos como `\text{}` ni se cambia el prompt de `glm-ocr:q8_0`.
+La detección de prosa combina varias palabras y señales del español. La
+Fase 2.1.1 añade la variante real `Q = \text{calor recibido}` y
+`W = \text{Trabajo realizado por el sistema}`: si todo el miembro derecho
+es prosa de una definición independiente, se obtiene `$Q=$ calor recibido`
+y `$W=$ Trabajo realizado por el sistema`. Las unidades, los comandos
+anidados, las condiciones, matrices y funciones por partes se conservan.
+El prompt y el modelo `glm-ocr:q8_0` son los mismos.
 
 Antes:
 
