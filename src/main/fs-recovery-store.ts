@@ -106,12 +106,11 @@ export class FsRecoveryStore {
 
   async rename(oldPath: string, newPath: string): Promise<void> {
     if (oldPath === newPath) return;
-    try {
-      const snapshot = await this.load(oldPath);
-      if (snapshot) await this.save(newPath, snapshot.content);
-    } finally {
-      await this.remove(oldPath);
+    for (const conflict of [false, true]) {
+      const snapshot = await this.load(oldPath, conflict);
+      if (snapshot) await this.save(newPath, snapshot.content, conflict);
     }
+    await this.remove(oldPath);
   }
 
   async remove(path: string): Promise<void> {

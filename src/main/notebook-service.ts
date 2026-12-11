@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { link, mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { access, link, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BlackboardFile } from '../core/entities';
 import { createDefaultFile } from '../core/entities';
@@ -17,6 +17,7 @@ import {
 } from '../core/notebook';
 import { atomicWrite } from './fs-repository';
 import type { Library } from './library';
+import type { RecoveryStore } from './document-store';
 import { sanitizeName } from './names';
 
 export interface NotebookPageInfo {
@@ -43,13 +44,24 @@ interface TrashSidecar {
   deletedAt: number;
 }
 
+interface PendingMove {
+  from: string;
+  to: string;
+  pageId: string;
+  after?: string | null;
+}
+
 /**
  * Owns notebook manifests and page files. Every page is a separate `.blackboard` with a
  * stable id, so page content can be persisted by `DocumentStore` per path: switching page,
  * notebook or view can never retarget a queued write.
  */
 export class NotebookService {
-  constructor(private readonly library: Library) {}
+  constructor(private readonly library: Library, private readonly recovery?: RecoveryStore) {}
+
+  private get moveJournal(): string {
+    return join(this.library.trashDir, 'pending-page-move.json');
+  }
 
   private async readManifest(id: string): Promise<NotebookManifest> {
     if (!this.library.notebook(id)) throw new Error('El cuaderno ya no existe.');
@@ -193,7 +205,8 @@ export class NotebookService {
   }
 
   private insertionIndex(manifest: NotebookManifest, afterPageId?: string | null): number {
-    if (!afterPageId) return manifest.pages.length;
+    if (afterPageId === undefined) return manifest.pages.length;
+    if (afterPageId === null) return 0;
     this.pageOf(manifest, afterPageId);
     return manifest.pages.findIndex((page) => page.id === afterPageId) + 1;
   }
@@ -286,19 +299,65 @@ export class NotebookService {
     afterPageId?: string | null,
   ): Promise<NotebookPageInfo> {
     if (fromNotebook === toNotebook) throw new Error('La página ya pertenece a ese cuaderno.');
+    await this.recoverPendingMove();
     const source = await this.readManifest(fromNotebook);
-    const page = this.pageOf(source, pageId);
+    this.pageOf(source, pageId);
     const target = await this.readManifest(toNotebook);
-    const previous = target.pages.findIndex((candidate) => candidate.id === pageId);
-    const index = previous < 0 ? this.insertionIndex(target, afterPageId) : previous;
-    await this.linkPage(this.pagePath(fromNotebook, pageId), this.pagePath(toNotebook, pageId));
-    if (previous < 0) {
-      target.pages.splice(index, 0, page);
-      await this.writeManifest(target);
+    if (!target.pages.some((page) => page.id === pageId)) this.insertionIndex(target, afterPageId);
+    const oldPath = this.pagePath(fromNotebook, pageId);
+    const newPath = this.pagePath(toNotebook, pageId);
+    await access(oldPath);
+    if (existsSync(newPath) && !(await readFile(oldPath)).equals(await readFile(newPath))) {
+      throw new Error('El destino ya contiene otra versión de esta página.');
     }
-    source.pages = source.pages.filter((candidate) => candidate.id !== pageId);
-    await this.writeManifest(source);
-    await rm(this.pagePath(fromNotebook, pageId), { force: true });
+    const move: PendingMove = { from: fromNotebook, to: toNotebook, pageId, after: afterPageId };
+    await atomicWrite(this.moveJournal, JSON.stringify(move));
+    return this.finishMove(move);
+  }
+
+  async recoverPendingMove(): Promise<void> {
+    let value: Partial<PendingMove> | null;
+    try {
+      value = JSON.parse(await readFile(this.moveJournal, 'utf8')) as Partial<PendingMove>;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    if (!value || typeof value.from !== 'string' || typeof value.to !== 'string' || value.from === value.to ||
+        typeof value.pageId !== 'string' || (value.after != null && typeof value.after !== 'string')) {
+      throw new Error('Hay un traslado de página pendiente inválido; se conservaron los archivos.');
+    }
+    await this.finishMove({ from: value.from, to: value.to, pageId: value.pageId, after: value.after });
+  }
+
+  private async finishMove({ from, to, pageId, after }: PendingMove): Promise<NotebookPageInfo> {
+    const source = await this.readManifest(from);
+    const target = await this.readManifest(to);
+    const original = source.pages.find((page) => page.id === pageId);
+    const previous = target.pages.findIndex((candidate) => candidate.id === pageId);
+    const page = original ?? target.pages[previous];
+    if (!page) throw new Error('No existe la página del traslado pendiente.');
+    const index = previous < 0 ? this.insertionIndex(target, after) : previous;
+    const oldPath = this.pagePath(from, pageId);
+    const newPath = this.pagePath(to, pageId);
+    if (original) {
+      await this.linkPage(oldPath, newPath);
+      if (previous < 0) {
+        target.pages.splice(index, 0, page);
+        await this.writeManifest(target);
+      }
+      source.pages = source.pages.filter((candidate) => candidate.id !== pageId);
+      await this.writeManifest(source);
+    } else {
+      // The source manifest was already committed before the process stopped.
+      const finalBytes = await readFile(newPath);
+      if (existsSync(oldPath) && !(await readFile(oldPath)).equals(finalBytes)) {
+        throw new Error('Las copias del traslado pendiente difieren; se conservaron ambos archivos.');
+      }
+    }
+    await this.recovery?.rename(oldPath, newPath);
+    await rm(oldPath, { force: true });
+    await rm(this.moveJournal, { force: true });
     return { id: page.id, name: page.name || defaultPageName(index + 1), position: index, updatedAt: page.updatedAt, available: true };
   }
 
@@ -314,7 +373,7 @@ export class NotebookService {
     const source = await this.readManifest(fromNotebook);
     const original = this.pageOf(source, pageId);
     const name = original.name || defaultPageName(source.pages.indexOf(original) + 1);
-    return this.addPage(toNotebook, { afterPageId: afterPageId ?? undefined, name: `${name} copia`, file: loaded.file });
+    return this.addPage(toNotebook, { afterPageId, name: `${name} copia`, file: loaded.file });
   }
 
   /** Copy a standalone board into a notebook page. The board is untouched. */
@@ -323,15 +382,33 @@ export class NotebookService {
     if (!entry) throw new Error('La pizarra ya no existe.');
     const content = await readFile(this.library.pathOf(boardId), 'utf8');
     const parsed = deserialize(content);
-    if (parsed.readonly) throw new Error('La pizarra no se puede importar sin pérdida.');
-    return this.addPage(notebookId, { afterPageId: afterPageId ?? undefined, name: entry.name, file: parsed.file });
+    if (parsed.readonly || !content.trim()) throw new Error('La pizarra no se puede importar sin pérdida.');
+    return this.addPage(notebookId, { afterPageId, name: entry.name, file: parsed.file });
   }
 
-  /** Explicit conversion: copy a board into a page and then move the board to the trash. */
+  /** Publish the board bytes under its existing id before retiring the independent board. */
   async convertBoard(notebookId: string, boardId: string, afterPageId?: string | null): Promise<NotebookPageInfo> {
-    const page = await this.importBoard(notebookId, boardId, afterPageId);
+    const board = this.library.entry(boardId);
+    if (!board) throw new Error('La pizarra ya no existe.');
+    const source = this.library.pathOf(boardId);
+    const content = await readFile(source, 'utf8');
+    if (!content.trim() || deserialize(content).readonly) throw new Error('La pizarra no se puede mover sin pérdida.');
+    const manifest = await this.readManifest(notebookId);
+    const existing = manifest.pages.findIndex((candidate) => candidate.id === boardId);
+    const position = existing < 0 ? this.insertionIndex(manifest, afterPageId) : existing;
+    const page: NotebookPageRef = {
+      id: board.id, name: board.name, fileName: pageFileName(boardId),
+      createdAt: board.createdAt, updatedAt: board.updatedAt,
+    };
+    await mkdir(this.library.pagesDir(notebookId), { recursive: true });
+    await this.linkPage(source, this.pagePath(notebookId, boardId));
+    if (existing < 0) {
+      manifest.pages.splice(position, 0, page);
+      await this.writeManifest(manifest);
+    }
+    await this.recovery?.rename(source, this.pagePath(notebookId, boardId));
     await this.library.moveToTrash(boardId);
-    return page;
+    return { id: page.id, name: page.name, position, updatedAt: page.updatedAt, available: true };
   }
 
   async snapshot(notebookId: string): Promise<{ name: string; pages: Array<{
