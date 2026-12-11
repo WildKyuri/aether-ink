@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promi
 import { basename, join, resolve } from 'node:path';
 import { createDefaultFile, type BlackboardFile } from '../core/entities';
 import { deserialize, serialize } from '../core/file-format';
+import { insertRelative, type LibraryPlacement } from '../core/insertion';
 import {
   createNotebookManifest,
   validateNotebookManifest,
@@ -42,6 +43,7 @@ interface LibraryIndex {
   folders: FolderEntry[];
   documents: BoardEntry[];
   notebooks: NotebookEntry[];
+  order: string[];
 }
 
 interface StoredIndex {
@@ -49,6 +51,7 @@ interface StoredIndex {
   folders?: unknown;
   documents?: unknown;
   notebooks?: unknown;
+  order?: unknown;
 }
 
 const ID = /^[a-z0-9-]{8,64}$/;
@@ -95,7 +98,7 @@ function validFolder(value: unknown): value is FolderEntry {
  * Version 2 adds folders and notebooks; boards keep their original id, file and content.
  */
 export class Library {
-  private index: LibraryIndex = { version: 2, folders: [], documents: [], notebooks: [] };
+  private index: LibraryIndex = { version: 2, folders: [], documents: [], notebooks: [], order: [] };
   private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
@@ -148,7 +151,8 @@ export class Library {
       });
     }
 
-    this.index = { version: 2, folders, documents, notebooks };
+    this.index = { version: 2, folders, documents, notebooks, order: stored.order };
+    this.index.order = this.orderedIds();
     await this.persist();
   }
 
@@ -157,7 +161,7 @@ export class Library {
     try {
       content = await readFile(this.indexFile, 'utf8');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { folders: [], documents: [], notebooks: [] };
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { folders: [], documents: [], notebooks: [], order: [] };
       throw error;
     }
     const parsed = JSON.parse(content) as StoredIndex | null;
@@ -182,7 +186,8 @@ export class Library {
     const notebooks = parsed.version === 2 && Array.isArray(parsed.notebooks)
       ? parsed.notebooks.filter(validNotebook)
       : [];
-    return { folders, documents, notebooks };
+    const order = Array.isArray(parsed.order) ? parsed.order.filter((id): id is string => typeof id === 'string') : [];
+    return { folders, documents, notebooks, order };
   }
 
   private async readManifest(id: string): Promise<NotebookManifest | null> {
@@ -204,6 +209,43 @@ export class Library {
 
   notebooks(): NotebookEntry[] {
     return [...this.index.notebooks].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  orderedIds(): string[] {
+    const remaining = new Set([...this.index.folders, ...this.index.notebooks, ...this.index.documents].map(({ id }) => id));
+    const explicit = this.index.order.filter((id) => remaining.delete(id));
+    if (!remaining.size) return explicit;
+    return explicit.concat([...this.folders(), ...this.notebooks(), ...this.list()]
+      .map(({ id }) => id).filter((id) => remaining.delete(id)));
+  }
+
+  async place(id: string, targetId: string | null, placement: LibraryPlacement): Promise<void> {
+    const source = this.folder(id) ?? this.notebook(id) ?? this.entry(id);
+    if (!source) throw new Error('El elemento ya no existe.');
+    if (id === targetId) return;
+    const target = targetId === null ? null : this.folder(targetId) ?? this.notebook(targetId) ?? this.entry(targetId);
+    if (targetId !== null && !target) throw new Error('El elemento de destino ya no existe.');
+    if (placement === 'inside' && target && !('parentId' in target)) throw new Error('El destino no es una carpeta.');
+    if (placement !== 'inside' && !target) throw new Error('Falta el elemento de destino.');
+    const parentId = placement === 'inside' ? targetId : target && ('parentId' in target ? target.parentId : target.folderId);
+    if ('parentId' in source) this.validateFolderParent(id, parentId);
+    const order = insertRelative(this.orderedIds(), id, placement === 'inside' ? null : targetId,
+      placement === 'before' ? 'before' : 'after');
+    const previousOrder = this.index.order;
+    const previousParent = 'parentId' in source ? source.parentId : source.folderId;
+    const setParent = (parent: string | null): void => {
+      if ('parentId' in source) source.parentId = parent;
+      else source.folderId = parent;
+    };
+    setParent(parentId);
+    this.index.order = order;
+    try {
+      await this.persist();
+    } catch (error) {
+      setParent(previousParent);
+      this.index.order = previousOrder;
+      throw error;
+    }
   }
 
   entry(id: string): BoardEntry | null {
@@ -246,6 +288,7 @@ export class Library {
   }
 
   async create(name: string, folderId: string | null = null): Promise<BoardEntry> {
+    if (folderId !== null && !this.folder(folderId)) throw new Error('La carpeta de destino no existe.');
     const now = Date.now();
     const fileName = basename(uniquePath(this.drawingsDir, sanitizeName(name), 'blackboard'));
     await atomicWrite(join(this.drawingsDir, fileName), serialize(createDefaultFile()));
@@ -384,15 +427,21 @@ export class Library {
   async moveFolder(id: string, parentId: string | null): Promise<void> {
     const entry = this.folder(id);
     if (!entry) throw new Error('La carpeta ya no existe.');
-    if (parentId === id) throw new Error('Una carpeta no puede contenerse a sí misma.');
-    for (let cursor = parentId; cursor !== null;) {
-      if (cursor === id) throw new Error('Una carpeta no puede moverse dentro de su propia descendencia.');
-      cursor = this.folder(cursor)?.parentId ?? null;
-    }
-    if (parentId !== null && !this.folder(parentId)) throw new Error('La carpeta de destino no existe.');
+    this.validateFolderParent(id, parentId);
     entry.parentId = parentId;
     entry.updatedAt = Date.now();
     await this.persist();
+  }
+
+  private validateFolderParent(id: string, parentId: string | null): void {
+    if (parentId === id) throw new Error('Una carpeta no puede contenerse a sí misma.');
+    const visited = new Set<string>();
+    for (let cursor = parentId; cursor !== null;) {
+      if (cursor === id || visited.has(cursor)) throw new Error('Una carpeta no puede moverse dentro de su propia descendencia.');
+      visited.add(cursor);
+      cursor = this.folder(cursor)?.parentId ?? null;
+    }
+    if (parentId !== null && !this.folder(parentId)) throw new Error('La carpeta de destino no existe.');
   }
 
   /**
@@ -430,6 +479,7 @@ export class Library {
   }
 
   private persist(): Promise<void> {
+    this.index.order = this.orderedIds();
     const content = JSON.stringify(this.index, null, 2);
     this.writeChain = this.writeChain
       .catch(() => {})

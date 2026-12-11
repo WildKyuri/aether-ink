@@ -80,6 +80,35 @@ describe('notebook manifest', () => {
 });
 
 describe('library organization', () => {
+  it('inserts across nonconsecutive siblings and restores manual interleaving after reopening', async () => {
+    const box = await sandbox();
+    try {
+      const folder = await box.library.createFolder('Carpeta');
+      const book = await box.library.createNotebook('Cuaderno');
+      const first = await box.library.create('Pizarra A');
+      const last = await box.library.create('Pizarra B');
+      const child = await box.library.createFolder('Subcarpeta', folder.id);
+      const nested = await box.library.createNotebook('Cuaderno hijo', folder.id);
+      const nestedBoard = await box.library.create('Pizarra hija', folder.id);
+      await box.library.place(last.id, folder.id, 'before');
+      await box.library.place(first.id, book.id, 'after');
+      await box.library.place(book.id, child.id, 'after');
+      await expect(box.library.place(folder.id, child.id, 'inside')).rejects.toThrow(/descendencia/);
+      const reopened = new Library(box.drawings, box.library.trashDir, box.indexFile, box.library.notebooksDir);
+      await reopened.init();
+      expect(reopened.orderedIds()).toEqual(box.library.orderedIds());
+      expect(reopened.orderedIds().filter((id) => [last.id, folder.id, first.id].includes(id))).toEqual([last.id, folder.id, first.id]);
+      expect(reopened.orderedIds().filter((id) => [child.id, book.id, nested.id, nestedBoard.id].includes(id)))
+        .toEqual([child.id, book.id, nested.id, nestedBoard.id]);
+      expect(reopened.notebook(book.id)?.folderId).toBe(folder.id);
+      expect(reopened.notebook(nested.id)?.folderId).toBe(folder.id);
+      expect(reopened.entry(nestedBoard.id)?.folderId).toBe(folder.id);
+      expect(reopened.folder(child.id)?.parentId).toBe(folder.id);
+    } finally {
+      await box.dispose();
+    }
+  });
+
   it('upgrades a version 1 index without touching the boards', async () => {
     const box = await sandbox();
     try {
@@ -331,13 +360,41 @@ describe('notebook pages', () => {
       const board = await box.library.create('Pizarra suelta');
       const imported = await box.notebooks.importBoard(notebook.id, board.id);
       expect(imported.name).toBe('Pizarra suelta');
+      expect(imported.id).not.toBe(board.id);
       expect(box.library.entry(board.id)).not.toBeNull();
 
       const second = await box.library.create('Se convierte');
       const page = await box.notebooks.convertBoard(notebook.id, second.id);
       expect(page.name).toBe('Se convierte');
+      expect(page.id).toBe(second.id);
       expect(box.library.entry(second.id)).toBeNull();
       expect((await box.notebooks.open(notebook.id)).pages).toHaveLength(2);
+    } finally {
+      await box.dispose();
+    }
+  });
+
+  it('inserts board and page transfers at explicit positions without touching neighboring files', async () => {
+    const box = await sandbox();
+    try {
+      const from = await box.library.createNotebook('Origen');
+      const to = await box.library.createNotebook('Destino');
+      const first = await box.notebooks.addPage(to.id);
+      const last = await box.notebooks.addPage(to.id);
+      const original = await box.notebooks.addPage(from.id, { file: drawing([pen('original')]) });
+      const board = await box.library.create('Pizarra');
+      await writeFile(box.library.pathOf(board.id), serialize(drawing([pen('presión')])));
+      const copy = await box.notebooks.copyPage(from.id, original.id, to.id, null);
+      const move = await box.notebooks.movePage(from.id, original.id, to.id, first.id);
+      const converted = await box.notebooks.convertBoard(to.id, board.id, move.id);
+      expect((await box.notebooks.open(to.id)).pages.map(({ id }) => id)).toEqual([
+        copy.id, first.id, move.id, converted.id, last.id,
+      ]);
+      expect(move.id).toBe(original.id);
+      expect(copy.id).not.toBe(original.id);
+      expect(converted.id).toBe(board.id);
+      expect((await box.notebooks.pageFile(to.id, converted.id)).file.strokes[0]).toMatchObject(pen('presión'));
+      expect((await box.notebooks.pageFile(to.id, first.id)).file.strokes).toEqual([]);
     } finally {
       await box.dispose();
     }
