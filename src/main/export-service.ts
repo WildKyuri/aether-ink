@@ -6,7 +6,8 @@ import type {
   MarkdownExportRequest,
   MarkdownExportResult,
 } from '../shared/api';
-import { svgColor } from '../core/export-service';
+import { exportSvg, svgColor } from '../core/export-service';
+import type { BlackboardFile } from '../core/entities';
 import { sanitizeName } from './names';
 
 const MAX_MARKDOWN = 2_000_000;
@@ -29,6 +30,35 @@ function alreadyExists(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === 'EEXIST';
 }
 
+async function publishFile(staged: string, folder: string, title: string, extension: 'md' | 'svg'): Promise<string> {
+  const base = sanitizeName(title, 'Aether Ink');
+  for (let suffix = 1; ; suffix++) {
+    const path = join(folder, `${suffix === 1 ? base : `${base} ${suffix}`}.${extension}`);
+    try {
+      await link(staged, path);
+      return path;
+    } catch (error) {
+      if (!alreadyExists(error)) throw error;
+    }
+  }
+}
+
+export async function exportVector(documentName: string, file: BlackboardFile, selectedFolder: string): Promise<string> {
+  if (!file.strokes.length) throw new Error('No hay trazos para exportar.');
+  const svg = exportSvg(file.strokes, { type: 'blank', color: file.background.color, grid: false, gridSize: 0 });
+  if (svg.length > MAX_ASSET) throw new Error('El SVG excede el tamaño permitido.');
+  const folder = await realpath(selectedFolder);
+  const staging = await mkdtemp(join(folder, '.aether-export-'));
+  const temporary = join(staging, 'vector');
+  try {
+    await writeFile(temporary, svg, { flag: 'wx', flush: true });
+    return await publishFile(temporary, folder, documentName, 'svg');
+  } finally {
+    await unlink(temporary).catch(() => {});
+    await rmdir(staging).catch(() => {});
+  }
+}
+
 /**
  * Writes a combined notebook note plus one note per page. Each note is created with the same
  * no-overwrite guarantees, in page order; a failure leaves the already-written notes intact and
@@ -38,7 +68,7 @@ export async function exportBundle(
   request: BundleExportRequest,
   defaultFolder: string,
 ): Promise<BundleExportResult> {
-  const folder = request.folder?.trim() || defaultFolder;
+  const folder = request.folder || defaultFolder;
   const note = request.note ? await exportMarkdown({ ...request.note, folder }, defaultFolder) : null;
   const pages: MarkdownExportResult[] = [];
   for (const page of request.pages) {
@@ -78,7 +108,7 @@ export async function exportMarkdown(
     if (!isDrawingSvg(asset.data)) throw new Error(`El recurso ${name} no es un SVG vectorial válido.`);
   }
 
-  const folder = await realpath(resolve(request.folder?.trim() || defaultFolder));
+  const folder = await realpath(resolve(request.folder || defaultFolder));
   const base = request.assetFolder;
   if (names.size && !SAFE_FOLDER.test(base)) throw new Error('Carpeta de recursos inválida.');
   const stagingDir = await mkdtemp(join(folder, '.aether-export-'));
@@ -116,16 +146,8 @@ export async function exportMarkdown(
       }
     }
     await writeFile(temporaryNote, `${markdown}\n`, { flag: 'wx', flush: true });
-    const noteBase = sanitizeName(request.documentName, 'Aether Ink');
-    for (let suffix = 1; ; suffix++) {
-      const notePath = join(folder, `${suffix === 1 ? noteBase : `${noteBase} ${suffix}`}.md`);
-      try {
-        await link(temporaryNote, notePath);
-        return { notePath, assetFolder, created: true };
-      } catch (error) {
-        if (!alreadyExists(error)) throw error;
-      }
-    }
+    const notePath = await publishFile(temporaryNote, folder, request.documentName, 'md');
+    return { notePath, assetFolder, created: true };
   } catch (error) {
     for (const file of written) await unlink(file).catch(() => {});
     if (assetFolder) await rmdir(join(folder, assetFolder)).catch(() => {});

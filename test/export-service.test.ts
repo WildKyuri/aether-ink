@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exportBundle, exportMarkdown } from '../src/main/export-service';
+import { exportBundle, exportMarkdown, exportVector } from '../src/main/export-service';
+import { createDefaultFile } from '../src/core/entities';
 import type { MarkdownExportRequest } from '../src/shared/api';
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0,0 L10,10" fill="#ffffff" opacity="1"/></svg>';
@@ -22,6 +23,35 @@ async function folder(): Promise<string> {
 }
 
 describe('markdown export', () => {
+  it('preserves a selected folder ending in a literal space and exposes write errors', async () => {
+    const dir = await folder();
+    try {
+      const target = `${dir} `;
+      await expect(exportMarkdown(request({ folder: target }), dir)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('exports SVG vectors with distinct names using the same no-overwrite path', async () => {
+    const dir = await folder();
+    try {
+      const file = createDefaultFile();
+      await expect(exportVector('Página', file, dir)).rejects.toThrow(/trazos/);
+      file.strokes.push({
+        id: 's', points: [[20, 30, 0.5], [50, 60, 0.7]], tool: 'pen',
+        color: '#123456', size: 2, opacity: 1, hasPressure: true, timestamp: 1,
+      });
+      const first = await exportVector('Página', file, dir);
+      const second = await exportVector('Página', file, dir);
+      expect([first, second]).toEqual([join(dir, 'Página.svg'), join(dir, 'Página 2.svg')]);
+      expect(await readFile(first, 'utf8')).toMatch(/<path d=".+?" fill="#123456"/);
+      expect(await readFile(second, 'utf8')).toBe(await readFile(first, 'utf8'));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it('never overwrites the note or the asset folder', async () => {
     const dir = await folder();
     try {
