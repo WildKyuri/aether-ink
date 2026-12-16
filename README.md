@@ -15,7 +15,7 @@ La edición funciona sin Ollama, sin Obsidian y sin conexión.
 | Versión | Disponible |
 | --- | --- |
 | **0.2.0 estable** | AppImage para Linux x86_64. Pizarras `.blackboard`, lápiz sensible a la presión, selección rectangular y lazo, plantillas Cornell y OCR de la página o selección con vista previa editable. |
-| **Fase 2.1.1, en desarrollo** | Carpetas y cuadernos multipágina, recuperación por página, reordenamiento con ratón y lápiz, OCR de cuaderno y exportación Markdown o SVG. **190 pruebas automatizadas aprobadas** y flujos gráficos comprobados en un perfil temporal. Queda pendiente la validación manual del usuario con la XP-Pen Star 06; todavía no hay un AppImage de esta rama. |
+| **Fase 2.1.1, rama de desarrollo** | Carpetas y cuadernos multipágina, recuperación por página, reordenamiento, OCR de cuaderno y exportación Markdown o SVG. El usuario confirmó **26 de 27 comprobaciones** con la XP-Pen Star 06. Se corrigió el caso restante (SVG denso) y se verificó con datos sintéticos de hasta 6.000 trazos. **194 pruebas automatizadas aprobadas**. |
 
 ![Biblioteca de Aether Ink con un cuaderno multipágina y el menú de una carpeta abierto](https://raw.githubusercontent.com/WildKyuri/aether-ink/fase-2.1.1-validacion-manual-pendiente/docs/captures/phase-2.1.1/aether-211-menu-carpeta.png)
 

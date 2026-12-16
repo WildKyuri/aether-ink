@@ -45,9 +45,10 @@ La migración se comprobó con datos temporales. Un índice ilegible o de versi�
 - Elige **Cuaderno, una nota por página** para obtener notas numeradas en el orden capturado, o **Página actual** para guardar una sola. **Elegir carpeta…** y **Guardar** son pasos separados. El diálogo muestra cuántos archivos se esperan, sus nombres reales y los errores. Tras una salida confirmada puedes abrir la carpeta explícitamente.
 - Una conversión completa y homogénea puede exportarse como una nota con títulos y rutas SVG relativas. Un cuaderno Cornell lleva un único frontmatter. Si hay mezcla de formatos o páginas pendientes, quedan disponibles los borradores individuales.
 - Cada exportación crea un archivo nuevo; si el nombre existe, añade un sufijo. Si falla una exportación por lotes, los archivos que ya terminaron permanecen. No hay sincronización con un vault.
+- El SVG de página o selección conserva la tinta vectorial y el fondo transparente. Se escribe por bloques en un archivo temporal y se publica cuando está completo. El diálogo indica el tamaño y el límite si se supera el presupuesto de exportación; se puede exportar una selección más pequeña.
 
 ## Verificación y límites
 
 - [Pruebas gráficas y de interrupción](TESTING.md#fase-211-correcciones-de-cuadernos) y [mediciones de cuadernos](TESTING.md#fase-21-biblioteca-y-cuadernos).
 - Se conserva una página editable por ventana. La captura de OCR multipágina carga todos sus archivos en memoria antes de empezar; no está pensada para cuadernos arbitrariamente grandes.
-- La validación física de la Fase 2.1 fue reportada como funcional. Queda pendiente repetir con la XP-Pen el arrastre y los menús de la Fase 2.1.1. Las interrupciones verificadas fueron de proceso (`SIGKILL`); no simulan pérdida de alimentación.
+- El usuario confirmó el arrastre, los menús y los demás flujos de cuadernos con la XP-Pen Star 06: 26 de 27 comprobaciones. El único caso parcial fue la exportación SVG densa, corregida y verificada con [páginas sintéticas](TESTING.md#svg-de-páginas-densas). Las interrupciones verificadas fueron de proceso (`SIGKILL`); no simulan pérdida de alimentación.

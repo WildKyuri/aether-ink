@@ -2,9 +2,11 @@
 
 ## Fase 2.1.1: correcciones de cuadernos
 
-**Estado de la rama `fase-2.1.1-validacion-manual-pendiente`:** el usuario
-aún no ha probado manualmente esta versión. Las pruebas automatizadas y
-gráficas de abajo no sustituyen su validación con la XP-Pen Star 06.
+**Validación física reportada por el usuario: 26 de 27 comprobaciones satisfactorias.**
+Con la XP-Pen Star 06 pasaron biblioteca, arrastre, menús, páginas,
+transferencias y selección de tinta. También confirmó navegación, OCR,
+persistencia, Markdown y el SVG sencillo. El único resultado parcial fue
+el SVG de una página con más manuscrito; el arreglo se verificó con tinta sintética.
 
 ### Causas verificadas
 
@@ -49,10 +51,104 @@ eventos de puntero globales.
   [selector de cuaderno](captures/phase-2.1.1/aether-211-transferencia.png),
   [exportación](captures/phase-2.1.1/aether-211-exportacion.png).
 
-**Pendiente:** repetir el arrastre y los menús con la XP-Pen Star 06 física.
 SIGKILL comprueba caída de proceso, no un corte de alimentación. La
 revisión de las notas nuevas en Aether y Obsidian se apoya en la estructura
 Markdown/SVG y regresiones previas; no se abrieron los vaults reales.
+
+### SVG de páginas densas
+
+El proceso principal reutilizaba el límite `MAX_ASSET` de los adjuntos
+SVG regionales de Markdown: `svg.length > 5_000_000` en `exportVector`.
+Contaba unidades UTF-16 después de construir todo el texto; con los
+SVG ASCII medidos equivalía a 5.000.000 bytes UTF-8. El tope independiente
+de entrada IPC era `json.length > 64_000_000`; la reproducción con 1.000
+trazos recibió 2.509.853 bytes de JSON, generó 13.702.895 bytes de SVG y
+falló antes de publicar. El área de la hoja no multiplica el trabajo:
+`viewBox` usa el alcance de la tinta, y las coordenadas grandes pueden
+sumar dígitos. La presión y densidad de muestras aumentan el contenido de
+los contornos: la tinta de precisión genera dos arcos por muestra y un
+cuadrilátero entre muestras cuando sus radios y distancia lo requieren.
+
+Se reutilizan los generadores de geometría de ambos motores. La salida
+de página elimina separadores y comandos repetidos de la tinta de
+precisión, sin redondear coordenadas ni cambiar el color, la opacidad
+o el orden. Se descartó el redondeo a cuatro decimales al encontrar
+diferencias en la cobertura de bordes. Fusionar trazos o repartir un
+trazo translúcido entre varios elementos podría cambiar la composición;
+deduplicar contornos de escritura libre tampoco aporta a estas muestras.
+
+La salida se genera en bloques de 512 puntos para tinta de precisión y
+se agrupa para escritura en lotes de unos 64 KiB (un bloque o contorno
+clásico puede superar ese tamaño). El límite independiente de salida es
+128.000.000 bytes UTF-8: deja margen sobre los ~80 MB del caso de 6.000
+trazos y acota la escritura temporal a ~122 MiB por exportación. Se
+conserva el presupuesto de entrada de 64.000.000, ahora en bytes, y se
+limita el trabajo a 24.000 trazos, 1.000.000 puntos por dibujo y 100.000 por
+trazo clásico, cuyo contorno se construye completo en memoria. Los topes
+de trazos y puntos dejan aproximadamente cuatro veces el volumen de entrada
+del fixture de 6.000 trazos; no sustituyen el tope de salida. La captura
+se serializa al pulsar **Guardar** y sigue viajando como un JSON por IPC;
+el SVG se escribe en el proceso principal y no cruza IPC. Una exportación
+activa a la vez, publicación con enlace sin sobrescritura y limpieza de
+temporales ante errores manejados. Una terminación forzada puede dejar un
+directorio oculto de preparación; no publica un `.svg` incompleto.
+Los topes de adjuntos OCR siguen siendo 5.000.000 caracteres por recurso
+y 30.000.000 en conjunto.
+
+Medición en Node 22.23.5, procesos separados, con `test/fixtures/svg-drawing.ts`
+y destinos temporales. Se midieron deserialización, generación y escritura
+con `flush` y publicación. La referencia escribe el SVG antiguo omitiendo
+solo el rechazo de 5 MB para poder medir y comparar los dibujos grandes.
+RSS es el máximo de todo el proceso, incluidos los datos de entrada; no
+incluye el renderer de Electron. Una muestra por caso, sin umbrales de tiempo.
+
+| Caso | Trazos / puntos / `<path>` | JSON (bytes) | SVG antes → después (bytes) | Tiempo (ms) | Pico RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vacía | 0 / 0 / 0 | 220 | Sin archivo en ambos | 0 → 0 | 87,1 → 86,9 |
+| Pocos | 8 / 320 / 8 | 20.768 | 108.450 → 105.972 | 6 → 8 | 89,4 → 95,5 |
+| 100 | 100 / 4.000 / 100 | 254.980 | 1.398.024 → 1.364.783 | 27 → 27 | 108,8 → 103,3 |
+| 1.000 | 1.000 / 40.000 / 1.000 | 2.509.853 | 13.702.895 → 13.370.211 | 192 → 193 | 208,6 → 151,9 |
+| 3.000 | 3.000 / 120.000 / 3.000 | 7.490.566 | 40.835.040 → 39.836.963 | 508 → 506 | 331,8 → 207,7 |
+| 6.000 | 6.000 / 240.000 / 6.000 | 14.986.908 | 81.737.999 → 79.741.461 | 985 → 948 | 591,0 → 274,4 |
+| Dos trazos densos | 2 / 80.000 / 2 | 4.674.956 | 14.550.772 → 14.190.778 | 273 → 218 | 272,9 → 181,6 |
+| Tinta dispersa | 100 / 4.000 / 100 | 252.070 | 1.388.810 → 1.355.569 | 26 → 29 | 108,8 → 102,8 |
+| Selección movida y escalada | 100 / 4.000 / 100 | 254.689 | 1.394.825 → 1.361.584 | 30 → 29 | 110,8 → 106,1 |
+
+- Librsvg 2.63.4 renderizó los casos de 8 a 6.000 trazos y el
+  transformado, con igualdad píxel a píxel de RGBA. La tinta dispersa
+  también coincidió en un recorte ampliado a 8×. Los fixtures incluyen
+  marcadores superpuestos, varios colores, presión variable y ambos motores.
+- En el caso de 80.000 puntos, Firefox 161.0.1 abrió los dos SVG y sus
+  capturas coincidieron píxel a píxel. Librsvg rechazó ambas versiones
+  por su límite XML de un solo atributo `d` largo; `xmllint --huge`
+  validó la estructura. Es una limitación de algunos visores.
+- Repetir 6.000 trazos produjo `6000.svg` y `6000 2.svg`, iguales byte a
+  byte. Con 12.000 trazos se alcanzaron al menos 128.003.559 bytes:
+  se mostró el tamaño y tope en castellano y no quedó salida ni temporal.
+- En Electron 43.8.9 se abrió un cuaderno temporal y se usó
+  **Exportar → SVG vectorial · Página actual** dos veces sobre una página
+  de 3.000 trazos. El selector se sustituyó por un destino temporal en
+  esa ejecución. Se generaron dos archivos idénticos de 39.837.244 bytes
+  con nombres distintos; el SHA-256 del `.blackboard` no cambió. El
+  primer intento pulsó **Exportar** antes de cargar la página; se repitió
+  esperando el título del cuaderno.
+- `TMPDIR=/tmp/opencode npm --prefix /mnt/LinuxData/Dev/aether-ink run check`:
+  **194 pruebas en 20 archivos**, tipos y build correctos. Incluye las 190
+  anteriores y regresiones de geometría, limpieza tras escritura parcial,
+  tamaño UTF-8 y error/reintento en el diálogo.
+
+### AppImage de desarrollo
+
+- `release/fase-2.1.1/Aether-Ink-fase-2.1.1-linux-x86_64.AppImage`,
+  119.601.656 bytes. Empaquetado en un árbol temporal desde el código
+  `511dcab` con Electron 43.8.9 y `appimagetool` build 370. SHA-256:
+  `7076e82f65ee0ffba39c8d538dab2222026c10e3a2c69c507e3d3e0c81b5c6c2`.
+- Se comprobó el arranque con `APPIMAGE_EXTRACT_AND_RUN=1` y un
+  `AETHER_USER_DATA` temporal. Se cotejaron con el build los tres JS
+  extraídos del paquete (`main`, `preload`, `renderer`). El compositor
+  reasignó la ventana del AppImage a su workspace habitual; se cerró
+  mediante el registro de `opencode-gui`. El AppImage estable conserva su
+  SHA-256 previo.
 
 ## Fase 2.1: biblioteca y cuadernos
 
