@@ -170,6 +170,8 @@ export interface BundleExportResult {
   readonly pages: readonly MarkdownExportResult[];
 }
 
+export type VectorExportResult = { ok: true; path: string } | { ok: false; message: string };
+
 export interface AppInfo {
   readonly version: string;
   readonly platform: NodeJS.Platform;
@@ -240,7 +242,7 @@ export interface AetherApi {
     pickFolder(): Promise<string | null>;
     markdown(request: MarkdownExportRequest): Promise<MarkdownExportResult | null>;
     bundle(request: BundleExportRequest): Promise<BundleExportResult | null>;
-    vector(documentName: string, json: string, folder: string): Promise<string>;
+    vector(documentName: string, json: string, folder: string): Promise<VectorExportResult>;
     openFolder(folder: string): Promise<void>;
   };
 }

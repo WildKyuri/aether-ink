@@ -137,4 +137,24 @@ describe('export dialog', () => {
     expect(api.markdown.mock.calls.map(([request]) => request.documentName)).toEqual(['1', '2']);
     expect(dialog.querySelector('#export-results')?.textContent).toBe('/temporal/1.md');
   });
+
+  it('serializes SVG only at save and shows a readable failure before allowing a retry', async () => {
+    const { api, show, button, progress, dialog } = setup();
+    const serialize = vi.fn(() => '{"strokes":[]}');
+    const message = 'El SVG supera el límite de 128.000.000 bytes.';
+    api.vector.mockResolvedValueOnce({ ok: false, message })
+      .mockResolvedValueOnce({ ok: true, path: '/temporal/Tinta.svg' });
+    show('Tinta', [{ label: 'SVG vectorial', content: { vector: { name: 'Tinta', serialize } } }]);
+    button('export-destination-pick').click();
+    await vi.waitFor(() => expect(button('export-save').disabled).toBe(false));
+    expect(serialize).not.toHaveBeenCalled();
+    button('export-save').click();
+    await vi.waitFor(() => expect(progress()).toBe(message));
+    expect(dialog.querySelector('#export-results')?.textContent).toBe('');
+    expect(button('export-open-folder').hidden).toBe(true);
+    button('export-save').click();
+    await vi.waitFor(() => expect(progress()).toMatch(/completada/));
+    expect(api.vector).toHaveBeenLastCalledWith('Tinta', '{"strokes":[]}', '/temporal');
+    expect(dialog.querySelector('#export-results')?.textContent).toBe('/temporal/Tinta.svg');
+  });
 });

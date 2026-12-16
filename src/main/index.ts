@@ -19,7 +19,7 @@ import { createDefaultFile } from '../core/entities';
 import { pageSize, validatePageGuide } from '../core/page-guide';
 import { DocumentStore } from './document-store';
 import type { SharedDocumentHandle } from './document-store';
-import { exportBundle, exportMarkdown, exportVector } from './export-service';
+import { exportBundle, exportMarkdown, exportVectorRequest } from './export-service';
 import { FsDrawingRepository } from './fs-repository';
 import { FsRecoveryStore } from './fs-recovery-store';
 import { Library, type LibraryEntry } from './library';
@@ -699,16 +699,25 @@ function registerIpc(): void {
     }, exportsDir);
   });
 
+  let exportingVector = false;
   ipcMain.handle('export:vector', async (event, name: unknown, json: unknown, folder: unknown) => {
     guard(event);
-    if (typeof name !== 'string' || typeof json !== 'string' || json.length > 64_000_000 ||
-        !selectedExportFolder || folder !== selectedExportFolder) throw new Error('Solicitud SVG inválida.');
+    if (typeof name !== 'string' || typeof json !== 'string') {
+      return { ok: false, message: 'No se recibieron datos válidos para exportar el dibujo.' };
+    }
+    if (!selectedExportFolder || folder !== selectedExportFolder) {
+      return { ok: false, message: 'Elige de nuevo la carpeta de exportación.' };
+    }
+    if (exportingVector) return { ok: false, message: 'Ya se está guardando un SVG; espera a que termine.' };
     const selected = selectedExportFolder;
-    const drawing = deserialize(json);
-    if (drawing.readonly || !drawing.file.strokes.length) throw new Error('No hay trazos SVG válidos para exportar.');
-    const path = await exportVector(name, drawing.file, selected);
-    writtenExportFolder = selected;
-    return path;
+    exportingVector = true;
+    try {
+      const result = await exportVectorRequest(name, json, selected);
+      if (result.ok) writtenExportFolder = selected;
+      return result;
+    } finally {
+      exportingVector = false;
+    }
   });
 
   ipcMain.handle('export:openFolder', async (event, folder: unknown) => {

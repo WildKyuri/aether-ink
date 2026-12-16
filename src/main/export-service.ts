@@ -5,14 +5,26 @@ import type {
   BundleExportResult,
   MarkdownExportRequest,
   MarkdownExportResult,
+  VectorExportResult,
 } from '../shared/api';
-import { exportSvg, svgColor } from '../core/export-service';
-import type { BlackboardFile } from '../core/entities';
+import { SvgGeometryError, svgColor, vectorSvgParts } from '../core/export-service';
+import type { BlackboardFile, Stroke } from '../core/entities';
+import { deserialize } from '../core/file-format';
 import { sanitizeName } from './names';
 
 const MAX_MARKDOWN = 2_000_000;
 const MAX_ASSET = 5_000_000;
 const SAFE_FOLDER = /^[a-zA-Z0-9_-]{1,100}$/;
+// Standalone vector output expands much more than the JSON that reached IPC.
+const MAX_VECTOR_INPUT = 64_000_000;
+const MAX_VECTOR_OUTPUT = 2 * MAX_VECTOR_INPUT;
+const MAX_VECTOR_POINTS = 1_000_000;
+const MAX_VECTOR_STROKES = 24_000;
+const MAX_CLASSIC_STROKE_POINTS = 100_000;
+const VECTOR_WRITE_BATCH = 64 * 1024;
+const formatCount = new Intl.NumberFormat('es').format;
+
+class VectorExportLimitError extends Error {}
 
 /** The regional exporter emits only a root and plain paths. */
 function isDrawingSvg(data: string): boolean {
@@ -44,18 +56,93 @@ async function publishFile(staged: string, folder: string, title: string, extens
 }
 
 export async function exportVector(documentName: string, file: BlackboardFile, selectedFolder: string): Promise<string> {
-  if (!file.strokes.length) throw new Error('No hay trazos para exportar.');
-  const svg = exportSvg(file.strokes, { type: 'blank', color: file.background.color, grid: false, gridSize: 0 });
-  if (svg.length > MAX_ASSET) throw new Error('El SVG excede el tamaño permitido.');
+  validateVectorStrokes(file.strokes);
   const folder = await realpath(selectedFolder);
   const staging = await mkdtemp(join(folder, '.aether-export-'));
   const temporary = join(staging, 'vector');
   try {
-    await writeFile(temporary, svg, { flag: 'wx', flush: true });
+    await writeFile(temporary, svgWriteBatches(file.strokes), { flag: 'wx', flush: true });
     return await publishFile(temporary, folder, documentName, 'svg');
   } finally {
     await unlink(temporary).catch(() => {});
     await rmdir(staging).catch(() => {});
+  }
+}
+
+function validateVectorStrokes(strokes: readonly Stroke[]): void {
+  if (strokes.length > MAX_VECTOR_STROKES) {
+    throw new VectorExportLimitError(
+      `El dibujo tiene ${formatCount(strokes.length)} trazos; el límite para SVG es ${formatCount(MAX_VECTOR_STROKES)}.`,
+    );
+  }
+  let pointCount = 0;
+  for (const stroke of strokes) {
+    if (!stroke.ink && stroke.points.length > MAX_CLASSIC_STROKE_POINTS) {
+      throw new VectorExportLimitError(
+        `Un trazo clásico tiene ${formatCount(stroke.points.length)} puntos; su límite es ${formatCount(MAX_CLASSIC_STROKE_POINTS)}.`,
+      );
+    }
+    pointCount += stroke.points.length;
+  }
+  if (pointCount > MAX_VECTOR_POINTS) {
+    throw new VectorExportLimitError(
+      `El dibujo tiene ${formatCount(pointCount)} puntos; el límite para SVG es ${formatCount(MAX_VECTOR_POINTS)}.`,
+    );
+  }
+  if (pointCount === 0) throw new VectorExportLimitError('No hay trazos para exportar.');
+  for (const stroke of strokes) {
+    if (!Number.isFinite(stroke.size) || stroke.size <= 0 || stroke.points.some((point) =>
+      !Array.isArray(point) || !Number.isFinite(point[0]) || !Number.isFinite(point[1]) ||
+      (point[2] !== undefined && !Number.isFinite(point[2])))) {
+      throw new SvgGeometryError();
+    }
+  }
+}
+
+function* svgWriteBatches(strokes: readonly Stroke[]): Generator<string> {
+  let totalBytes = 0;
+  let batch = '';
+  for (const part of vectorSvgParts(strokes)) {
+    totalBytes += Buffer.byteLength(part, 'utf8');
+    if (totalBytes > MAX_VECTOR_OUTPUT) {
+      throw new VectorExportLimitError(`El SVG supera el límite de ${formatCount(MAX_VECTOR_OUTPUT)} bytes ` +
+        `(se generaron al menos ${formatCount(totalBytes)} bytes). Exporta una selección más pequeña.`);
+    }
+    batch += part;
+    if (batch.length >= VECTOR_WRITE_BATCH) {
+      yield batch;
+      batch = '';
+    }
+  }
+  if (batch) yield batch;
+}
+
+export async function exportVectorRequest(name: string, json: string, folder: string): Promise<VectorExportResult> {
+  const inputBytes = Buffer.byteLength(json, 'utf8');
+  if (inputBytes > MAX_VECTOR_INPUT) {
+    return { ok: false, message: `El dibujo ocupa ${formatCount(inputBytes)} bytes de entrada; ` +
+      `el límite es ${formatCount(MAX_VECTOR_INPUT)} bytes. Exporta una selección más pequeña.` };
+  }
+  try {
+    const drawing = deserialize(json);
+    if (drawing.readonly) return { ok: false, message: 'El dibujo no tiene un formato válido para exportar como SVG.' };
+    return { ok: true, path: await exportVector(name, drawing.file, folder) };
+  } catch (error) {
+    if (error instanceof VectorExportLimitError || error instanceof SvgGeometryError) {
+      return { ok: false, message: error.message };
+    }
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    const messages: Record<string, string> = {
+      EACCES: 'No hay permiso para guardar en la carpeta elegida.',
+      EPERM: 'La carpeta elegida no permite publicar el archivo SVG.',
+      EROFS: 'La carpeta elegida es de solo lectura.',
+      ENOSPC: 'No hay espacio suficiente para guardar el archivo SVG.',
+      EDQUOT: 'Se agotó la cuota de almacenamiento de la carpeta elegida.',
+      ENOENT: 'La carpeta de exportación ya no existe.',
+      ENOTDIR: 'El destino elegido no es una carpeta.',
+      ENOTSUP: 'El sistema de archivos de la carpeta no permite guardar el SVG sin sobrescribir.',
+    };
+    return { ok: false, message: (code && messages[code]) || 'No se pudo guardar el SVG. Prueba con otra carpeta.' };
   }
 }
 

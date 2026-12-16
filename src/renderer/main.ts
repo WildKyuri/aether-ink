@@ -1401,10 +1401,10 @@ function exportCurrent(): void {
   const file = editor.buildFile();
   if (selection.length) choices.push({
     label: 'SVG vectorial · Selección actual',
-    content: { vector: { name: `${doc.name} - selección`, json: JSON.stringify({ ...file, strokes: selection }) } },
+    content: { vector: { name: `${doc.name} - selección`, serialize: () => JSON.stringify({ ...file, strokes: selection }) } },
   });
   choices.push({ label: 'SVG vectorial · Página actual', content: file.strokes.length
-    ? { vector: { name: doc.name, json: JSON.stringify(file) } } : { unavailable: 'La página no tiene trazos.' } });
+    ? { vector: { name: doc.name, serialize: () => JSON.stringify(file) } } : { unavailable: 'La página no tiene trazos.' } });
   showExport(isPage(doc) ? `${notebook?.name ?? doc.notebookName} · ${doc.name}` : doc.name, choices);
 }
 

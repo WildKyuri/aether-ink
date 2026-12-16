@@ -24,7 +24,7 @@ export function getSvgPathFromStroke(points: number[][]): string {
   return d;
 }
 
-export function getStrokeBounds(strokes: Stroke[]): { x: number; y: number; width: number; height: number } {
+export function getStrokeBounds(strokes: readonly Stroke[]): { x: number; y: number; width: number; height: number } {
   if (strokes.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
 
   let minX = Infinity;
@@ -44,15 +44,22 @@ export function getStrokeBounds(strokes: Stroke[]): { x: number; y: number; widt
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
-export function exportSvg(strokes: Stroke[], background: Background): string {
+function svgBounds(strokes: readonly Stroke[]): [number, number, number, number] {
   const bounds = getStrokeBounds(strokes);
   const padding = strokes.reduce((pad, stroke) => (
     stroke.ink && Number.isFinite(stroke.size) ? Math.max(pad, stroke.size / 2 + 1) : pad
   ), 20);
-  const vx = bounds.x - padding;
-  const vy = bounds.y - padding;
-  const vw = bounds.width + padding * 2;
-  const vh = bounds.height + padding * 2;
+  return [bounds.x - padding, bounds.y - padding, bounds.width + padding * 2, bounds.height + padding * 2];
+}
+
+function pathAppearance(stroke: Stroke): string {
+  const color = svgColor.test(stroke.color) && !/[\v\f]/.test(stroke.color) ? stroke.color : 'black';
+  const opacity = Number.isFinite(stroke.opacity) ? Math.min(1, Math.max(0, stroke.opacity)) : 1;
+  return `fill="${color}" opacity="${opacity}"`;
+}
+
+export function exportSvg(strokes: Stroke[], background: Background): string {
+  const [vx, vy, vw, vh] = svgBounds(strokes);
 
   let defs = '';
   let gridRect = '';
@@ -66,12 +73,67 @@ export function exportSvg(strokes: Stroke[], background: Background): string {
   const paths = strokes.map((stroke) => {
     const d = stroke.ink ? precisionSvgPath(stroke, stroke.ink)
       : getSvgPathFromStroke(classicOutline(stroke.points, stroke.size, stroke.hasPressure));
-    const color = svgColor.test(stroke.color) ? stroke.color : 'black';
-    const opacity = Number.isFinite(stroke.opacity) ? Math.min(1, Math.max(0, stroke.opacity)) : 1;
-    return `<path d="${d}" fill="${color}" opacity="${opacity}"/>`;
+    return `<path d="${d}" ${pathAppearance(stroke)}/>`;
   });
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}">${defs}${gridRect}${paths.join('')}</svg>`;
+}
+
+export class SvgGeometryError extends Error {
+  constructor() {
+    super('El dibujo contiene coordenadas o grosores fuera del rango que se puede representar en SVG.');
+  }
+}
+
+/** Standalone SVG: stream one path per stroke so its translucent overlaps still fill once. */
+export function* vectorSvgParts(strokes: readonly Stroke[]): Generator<string> {
+  const box = svgBounds(strokes);
+  if (!box.every(Number.isFinite)) throw new SvgGeometryError();
+  yield `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}">`;
+  for (const stroke of strokes) {
+    yield '<path d="';
+    if (stroke.ink) {
+      yield* compactPrecisionPath(stroke, stroke.ink);
+    } else {
+      const path = getSvgPathFromStroke(classicOutline(stroke.points, stroke.size, stroke.hasPressure));
+      if (/Infinity|NaN/.test(path)) throw new SvgGeometryError();
+      yield path;
+    }
+    yield `" ${pathAppearance(stroke)}/>`;
+  }
+  yield '</svg>';
+}
+
+const PRECISION_BLOCK_POINTS = 512;
+
+function* compactPrecisionPath(stroke: Stroke, style: PrecisionInk): Generator<string> {
+  const number = (value: number): string => {
+    if (!Number.isFinite(value)) throw new SvgGeometryError();
+    return String(value);
+  };
+  const point = (x: number, y: number): string => `${number(x)} ${number(y)}`;
+  for (let start = 0; start < stroke.points.length; start += PRECISION_BLOCK_POINTS) {
+    const commands: string[] = [];
+    let line = 'L';
+    tracePrecisionInk({
+      moveTo: (x, y) => {
+        commands.push(`M${point(x, y)}`);
+        line = 'L';
+      },
+      lineTo: (x, y) => {
+        commands.push(`${line}${point(x, y)}`);
+        line = ' ';
+      },
+      arc: (x, y, radius) => {
+        const radii = number(radius);
+        const arc = `${radii} ${radii} 0 1 1 `;
+        commands.push(`A${arc}${point(x - radius, y)} ${arc}${point(x + radius, y)}`);
+      },
+      closePath: () => { commands.push('Z'); },
+    }, stroke.points, stroke.size, stroke.hasPressure, style, start,
+    Math.min(start + PRECISION_BLOCK_POINTS, stroke.points.length));
+    yield commands.join('');
+  }
 }
 
 function precisionSvgPath(stroke: Stroke, style: PrecisionInk): string {

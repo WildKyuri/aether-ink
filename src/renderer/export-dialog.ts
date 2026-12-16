@@ -2,7 +2,7 @@ import type { AetherApi, MarkdownExportRequest } from '../shared/api';
 
 type ExportContent =
   | { notes: readonly MarkdownExportRequest[] }
-  | { vector: { name: string; json: string } }
+  | { vector: { name: string; serialize: () => string } }
   | { recognize: () => void }
   | { unavailable: string };
 
@@ -102,12 +102,18 @@ export function bindExportDialog(dialog: HTMLDialogElement, api: AetherApi['expo
         }
       } else {
         progress.textContent = 'Guardando SVG…';
-        published(await api.vector(content.vector.name, content.vector.json, target));
+        const result = await api.vector(content.vector.name, content.vector.serialize(), target);
+        if (!result.ok) {
+          progress.textContent = result.message;
+          return;
+        }
+        published(result.path);
         finished++;
       }
       progress.textContent = `Exportación completada: ${results.children.length} archivo(s) guardado(s).`;
     } catch (error) {
-      progress.textContent = `Error al guardar (${finished} salida(s) completada(s)): ${String(error)}`;
+      progress.textContent = 'vector' in content ? 'No se pudo completar la exportación SVG.'
+        : `Error al guardar (${finished} salida(s) completada(s)): ${String(error)}`;
     } finally {
       busy = false;
       sync();

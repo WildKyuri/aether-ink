@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exportBundle, exportMarkdown, exportVector } from '../src/main/export-service';
+import { exportBundle, exportMarkdown, exportVector, exportVectorRequest } from '../src/main/export-service';
 import { createDefaultFile } from '../src/core/entities';
+import { exportSvg } from '../src/core/export-service';
+import { moveSelected, scaleSelected } from '../src/core/selection-geometry';
 import type { MarkdownExportRequest } from '../src/shared/api';
+import { svgDrawing } from './fixtures/svg-drawing';
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0,0 L10,10" fill="#ffffff" opacity="1"/></svg>';
 
@@ -52,6 +55,58 @@ describe('markdown export', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('publishes a dense SVG that exceeded the old limit, without changing its path geometry', async () => {
+    const dir = await folder();
+    try {
+      const file = svgDrawing(400);
+      const ids = new Set([file.strokes[1].id, file.strokes[9].id]);
+      file.strokes = scaleSelected(moveSelected(file.strokes, ids, -44.25, 15), ids, { x: 6, y: 9 }, 1.5);
+      // Exercise block joins, including the segment connecting points on opposite sides of a join.
+      file.strokes[9] = { ...file.strokes[9], points: svgDrawing(2, 1100).strokes[1].points };
+      const json = JSON.stringify(file);
+      const legacy = exportSvg(file.strokes, { type: 'blank', color: 'transparent', grid: false, gridSize: 0 });
+      expect(Buffer.byteLength(legacy)).toBeGreaterThan(5_000_000);
+
+      const path = join(dir, 'Tinta.svg');
+      await expect(exportVectorRequest('Tinta', json, dir)).resolves.toEqual({ ok: true, path });
+      const actual = await readFile(path, 'utf8');
+      const compact = (svg: string) => svg.replace(/ d="[^"]*"/g, (pathData) => pathData
+        .replace(/[LA]/g, ' ')
+        .replace(/[\s,]+/g, ' ')
+        .replace(/ *([MQZ"]) */g, '$1'));
+      expect(Buffer.byteLength(actual)).toBeLessThan(Buffer.byteLength(legacy));
+      expect(compact(actual) === compact(legacy)).toBe(true);
+      expect(JSON.stringify(file)).toBe(json);
+      expect(await readdir(dir)).toEqual(['Tinta.svg']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('discards staged output when geometry fails after earlier valid paths', async () => {
+    const dir = await folder();
+    try {
+      const file = svgDrawing(10);
+      const original = join(dir, 'Tinta.svg');
+      await writeFile(original, 'exportación anterior');
+      // Bounds remain finite, but the last classic stroke's midpoint arithmetic cannot be serialized.
+      file.strokes.push({ ...file.strokes[0], points: [[1e308, 0, 0.5], [1e308, 10, 0.5]] });
+      await expect(exportVectorRequest('Tinta', JSON.stringify(file), dir)).resolves.toEqual({
+        ok: false, message: expect.stringContaining('coordenadas o grosores'),
+      });
+      expect(await readdir(dir)).toEqual(['Tinta.svg']);
+      expect(await readFile(original, 'utf8')).toBe('exportación anterior');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports the actual UTF-8 input size and limit before parsing', async () => {
+    const result = await exportVectorRequest('Tinta', 'á'.repeat(32_000_001), '/sin-uso');
+    expect(result).toEqual({ ok: false, message: expect.stringMatching(/64\.000\.002 bytes.*64\.000\.000 bytes/) });
+  });
+
   it('never overwrites the note or the asset folder', async () => {
     const dir = await folder();
     try {
